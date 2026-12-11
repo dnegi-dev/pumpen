@@ -1,6 +1,6 @@
 # Definition of Done
 
-A **task** (a spec in `docs/tasks/`) is done when the PR that finishes it meets every item below. An item that doesn't apply is marked "N/A" with a short reason. PRs that don't finish a task only need the automated checks, which GitHub enforces on every PR anyway.
+A **task** (a spec in `docs/tasks/` with its GitHub issue, see the [task template](tasks/TEMPLATE.md)) is done when the PR that finishes it meets every item below. An item that doesn't apply is marked "N/A" with a short reason. PRs that don't finish a task only need the automated checks, which GitHub enforces on every PR anyway.
 
 The proof is the checklist in the [PR template](../.github/pull_request_template.md).
 
@@ -39,7 +39,7 @@ Updated in the same PR when affected:
 
 - **ADR** (from the [template](adr/0000-template.md)) for a new architecture decision, a new crate or a new exception to "Rust only"
 - **[AGENTS.md](../AGENTS.md)** when a rule for agents changes: versions, commands or workflow
-- **Task spec** in `docs/tasks/`: marked done, with any deviations from the spec noted
+- **Task spec** in `docs/tasks/`: its "Deviations" section is filled in. The PR says `Closes #NNNN`, so merging it closes the task's issue.
 
 ## 5. Phone check
 

@@ -13,3 +13,10 @@ Instructions for AI agents working in this repository. This file grows as the ar
 
 - Pin every dependency to an exact version ([ADR 0002](docs/adr/0002-pin-dependencies-and-cache-in-ci.md)). GitHub Actions use a full commit SHA plus a `# vX.Y.Z` comment, and only GitHub's own `actions/*` are allowed. Crates use `=x.y.z` with `Cargo.lock` committed, and cargo runs with `--locked` in CI. Tools and the toolchain use exact versions.
 - Never enable auto-merge on Dependabot PRs. The owner merges them.
+
+## Tasks
+
+- Work is planned as tasks: a GitHub issue plus a spec from the [task template](docs/tasks/TEMPLATE.md), numbered after the issue (`docs/tasks/0012-…md` for issue #12).
+- When the owner gives an idea, draft the issue and the spec. The spec PR may auto-merge.
+- Implement only issues that carry the label `ready`. The owner sets it.
+- One task = one PR. The PR says `Closes #NNNN` and fills in the spec's "Deviations" section.
