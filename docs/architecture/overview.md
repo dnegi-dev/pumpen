@@ -9,7 +9,7 @@ pumpen is a personal gym tracking app. The user logs sets live during a workout,
 ## 2. Users and usage
 
 | Aspect | Decision |
-|---|---|
+| --- | --- |
 | Users | The owner plus a few friends, each on their own device. No accounts. |
 | Main situation | Standing at a machine, phone in one hand, sweaty fingers, logging each set right after doing it |
 | Devices | Phones, iOS and Android. Both must work well. |
@@ -47,7 +47,7 @@ Because all data lives only on the phone, **export/backup** is the only protecti
 ## 5. Constraints
 
 | Constraint | Consequence |
-|---|---|
+| --- | --- |
 | Hosted on **GitHub Pages** (static files only) | No backend, no server-side code, no database server. The app is plain HTML/CSS/JS assets. |
 | **Local-only data** | All data is stored in the browser on the device. The network is only used to load and update the app. |
 | **iOS and Android** browsers | Only browser features that work in iOS Safari and Android Chrome may be used. iOS is the stricter platform. |
@@ -72,7 +72,7 @@ flowchart LR
 ### 6.1 Building blocks (stack-neutral)
 
 | Block | Responsibility |
-|---|---|
+| --- | --- |
 | UI shell | Swipe navigation and focused screens. Installable and works offline (PWA). |
 | Workout logging | Active session, sets, reps, weight |
 | Plans | Routines made of exercises. Creation through machine identification. |
@@ -95,7 +95,7 @@ QR codes are one input among several; the design must not depend on them.
 These are candidates for ADRs or task specs. None of them is decided yet.
 
 | # | Topic | Why it matters |
-|---|---|---|
+| --- | --- | --- |
 | R1 | Stack / framework | Required before any code. To be decided in an ADR. |
 | R2 | Browser storage technology and eviction | iOS may clear the website data of PWAs. Local-only data then means data loss. Check the current iOS behaviour for installed PWAs. |
 | R3 | Backup strategy | Export is the only safeguard. Open: how often to remind the user, what file format, how restore merges with existing data. |
@@ -107,7 +107,7 @@ These are candidates for ADRs or task specs. None of them is decided yet.
 ## 8. Glossary
 
 | Term | Meaning |
-|---|---|
+| --- | --- |
 | Exercise | A movement, e.g. "Leg press". The unit a set belongs to. |
 | Machine | A physical device in a gym, optionally linked to one or more exercises |
 | Machine identifier | A QR payload or machine number that points to a machine |
