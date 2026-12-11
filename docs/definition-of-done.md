@@ -23,7 +23,7 @@ The PR that adds the first Rust code also adds the four Rust checks to CI and to
 - **Tests:** a bug fix adds a test that failed before the fix. A new domain rule in `pumpen-core` comes with unit tests. Refactors and small tweaks need no new tests.
 - **Crate boundary** ([ADR 0001](adr/0001-rust-core-with-leptos-ui.md)): `crates/pumpen-core/Cargo.toml` lists no crate that touches the browser or the UI (`leptos`, `web-sys`, `js-sys`, `wasm-bindgen`, `gloo-*`). `pumpen-web` depends on `pumpen-core`, never the reverse.
 - **Rust only:** no JavaScript file or npm dependency beyond the [exceptions in ADR 0001](adr/0001-rust-core-with-leptos-ui.md#exceptions-to-rust-only). The service worker still has no imports and no domain logic.
-- **Dependencies:** every new crate has its own ADR. The Leptos version stays pinned.
+- **Dependencies:** every new crate has its own ADR. Every new or changed dependency is pinned exactly ([ADR 0002](adr/0002-pin-dependencies-and-cache-in-ci.md)): a commit SHA for actions, `=x.y.z` for crates, exact versions for tools. The Leptos version stays pinned.
 
 ## 3. Data safety
 

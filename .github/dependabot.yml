@@ -1,0 +1,9 @@
+# Update PRs for pinned dependencies, see docs/adr/0002-pin-dependencies-and-cache-in-ci.md.
+# Dependabot PRs are merged by the owner, never auto-merged.
+# Add a "cargo" entry in the first Rust PR.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

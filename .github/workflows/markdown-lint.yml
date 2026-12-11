@@ -8,13 +8,22 @@ on:
 permissions:
   contents: read
 
+# Exact versions only, see docs/adr/0002-pin-dependencies-and-cache-in-ci.md
+env:
+  NODE_VERSION: 26.15.0
+  MARKDOWNLINT_CLI2_VERSION: 0.24.2
+
 jobs:
   markdownlint:
     name: markdownlint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: lts/*
-      - run: npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-markdownlint-cli2-${{ env.MARKDOWNLINT_CLI2_VERSION }}-node-${{ env.NODE_VERSION }}
+      - run: npx --yes "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}" "**/*.md"
