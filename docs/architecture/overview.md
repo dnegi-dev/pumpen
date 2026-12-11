@@ -98,7 +98,7 @@ These are candidates for ADRs or task specs. None of them is decided yet.
 | --- | --- | --- |
 | R1 | Stack / framework | Decided: [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md) (Rust domain crate + Leptos UI). |
 | R2 | Browser storage technology and eviction | Decided: [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md) (IndexedDB via `idb`, saved immediately, persistent storage requested). Eviction on iOS stays possible, so backups (R3) remain essential. |
-| R3 | Backup strategy | Export is the only safeguard. Open: how often to remind the user, what file format, how restore merges with existing data. |
+| R3 | Backup strategy | Decided: [ADR 0004](../adr/0004-json-backup-and-sets-csv-export.md) (versioned JSON backup, sets CSV, share sheet or download, 7-day reminder, restore replaces after an automatic export). |
 | R4 | QR scanning on iOS | Browser support for camera-based barcode detection differs between iOS and Android, so a library may be needed. Check this. |
 | R5 | Manufacturer QR content | It is unknown what manufacturer QR codes contain (URL, model ID, nothing usable). Fetching manufacturer pages from a static site may be blocked by the browser's cross-origin rules (CORS). Auto-fill may only work offline from the QR string itself. |
 | R6 | Swipe gestures vs. system gestures | iOS and Android use edge swipes for back navigation. pumpen's swipes must not collide with them. |
