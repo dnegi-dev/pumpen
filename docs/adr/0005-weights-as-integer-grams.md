@@ -55,7 +55,7 @@ Logging must stay fast, with swipe steps instead of typing (quality goal 1). Pla
 
 We use **Option A**.
 
-**Storage**
+### Storage
 
 - A weight is an **integer number of grams**: the newtype `Grams` in `pumpen-core`. No floating-point type is ever used for a stored or compared weight. Bodyweight in body metrics uses `Grams` too.
 - lb values are converted with 1 lb = 453.59237 g, and each value is rounded to the nearest whole gram (10 lb → 4536 g).
@@ -65,7 +65,7 @@ We use **Option A**.
   
   PRs and progress compare values only within the same exercise and measure.
 
-**Display and input**
+### Display and input
 
 - The UI shows and accepts **kg only**.
 - Weights are shown **rounded to 0.1 kg**, half up (4536 g → "4.5 kg", 22 680 g → "22.7 kg"). The stored value stays exact.
@@ -75,7 +75,9 @@ We use **Option A**.
 - Swiping moves to the next or previous weight in the list.
 - A tap allows **typing any weight** for that one set, e.g. with an add-on plate, up to 0.001 kg. It is stored exactly.
 
-**Defaults for new machines and exercises**, used in this order:
+### Defaults for new machines and exercises
+
+Used in this order:
 
 1. data from the detected machine (QR code or machine number), when it contains weights;
 2. the default list for the type of machine (e.g. a selectorized stack or a cable tower);
@@ -84,7 +86,9 @@ We use **Option A**.
 
 The default lists live in `pumpen-core`. Their values are chosen in the task that implements them.
 
-**Exports** ([ADR 0004](0004-json-backup-and-sets-csv-export.md)):
+### Exports
+
+For [ADR 0004](0004-json-backup-and-sets-csv-export.md):
 
 - The JSON backup stores `weight_g` (integer) or `level` (integer).
 - The sets CSV has a `weight_kg` column with the exact value (e.g. `61.25`), not rounded to 0.1, plus a `level` column.
