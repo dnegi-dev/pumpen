@@ -1,6 +1,6 @@
 # Architecture Overview: pumpen
 
-Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone; sending workouts and profiles between phones
+Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone; sending workouts and profiles between phones; machine identification
 
 ## 1. Purpose
 
@@ -24,7 +24,7 @@ pumpen is a personal gym tracking app. The user logs sets live during a workout,
 - **Plans / routines**: reusable workout templates, easy to create (see 6.2)
 - **Progress and PRs**: personal records, charts and volume over time
 - **Body metrics**: bodyweight and body measurements
-- **Machine identification**: scan the manufacturer QR code on a machine, or enter the machine number, to pick or create the exercise
+- **Machine identification**: scan the manufacturer QR code on a machine, or enter the machine number, to pick or create the exercise. Works offline.
 - **Machine settings**: per person and machine, e.g. seat position, back pad or handle position. They are shown when the person reaches the machine and updated for next time.
 - **Exercise variations**: a variation such as the grip (wide, narrow, neutral) is its own exercise with its own history, e.g. "Lat pulldown, wide grip"
 - **Several people, one workout**: profiles on one phone. A session logs the sets of every participant doing the same workout. Plans are shared on the phone. Each person has their own sets, PRs, progress and body metrics.
@@ -91,12 +91,18 @@ flowchart LR
 
 ### 6.2 Machine identification
 
-A machine can be identified in two ways: by **scanning the manufacturer QR code**, or by **entering the machine number** shown at the gym.
+A machine is identified within the active gym in one of two ways ([ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md)):
 
-1. **Auto-fill**: if the QR payload contains usable data (manufacturer, model, exercise), pumpen pre-fills the machine and the exercise.
-2. **Manual fallback**: if it doesn't, the user links the code or number to an exercise once. pumpen remembers the link, and later scans or entries jump straight to that exercise.
+- by **scanning its QR code**: a live camera view, or a photo if the camera fails;
+- by **entering the machine number** shown at the gym.
 
-QR codes are one input among several; the design must not depend on them.
+The gym is chosen when the workout starts, by location or picked by the user.
+
+1. **Known machine**: the scan or number jumps straight to its exercise.
+2. **Auto-fill**: if the same code is known from another gym, or matches pumpen's small built-in catalog, the new machine is pre-filled: maker, model, exercise and weight list.
+3. **Link once**: otherwise the user links the code or number to a machine once. The maker and model from the name plate are picked or typed.
+
+pumpen never fetches anything from a QR link. QR codes are one input among several; the design must not depend on them.
 
 ## 7. Risks and open decisions
 
@@ -107,10 +113,10 @@ These are candidates for ADRs or task specs. Decided ones link to their ADR.
 | R1 | Stack / framework | Decided: [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md) (Rust domain crate + Leptos UI). |
 | R2 | Browser storage technology and eviction | Decided: [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md) (IndexedDB via `idb`, saved immediately, persistent storage requested). Eviction on iOS stays possible, so backups (R3) remain essential. |
 | R3 | Backup strategy | Decided: [ADR 0004](../adr/0004-json-backup-and-sets-csv-export.md) (versioned JSON backup, sets CSV, share sheet or download, 7-day reminder, restore replaces after an automatic export). |
-| R4 | QR scanning on iOS | Browser support for camera-based barcode detection differs between iOS and Android, so a library may be needed. Check this. |
-| R5 | Manufacturer QR content | It is unknown what manufacturer QR codes contain (URL, model ID, nothing usable). Fetching manufacturer pages from a static site may be blocked by the browser's cross-origin rules (CORS). Auto-fill may only work offline from the QR string itself. |
+| R4 | QR scanning on iOS | Decided: [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md) (live camera with photo fallback, decoded in Rust with `rqrr`). |
+| R5 | Manufacturer QR content | Decided: [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md) (offline only; the QR text is an identifier; a small built-in catalog grows as real codes are recorded). |
 | R6 | Swipe gestures vs. system gestures | iOS and Android use edge swipes for back navigation. pumpen's swipes must not collide with them. |
-| R7 | Machine numbers across gyms | Machine numbers are gym-specific. [ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md) makes gyms an entity and matches a machine number only within its gym. Open: does a user train at more than one gym? |
+| R7 | Machine numbers across gyms | Decided: [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md) (numbers and QR texts are matched within the active gym, which is chosen by location or picked before the workout). |
 | R8 | Fast logging for several people | Switching between participants must not slow logging (quality goals 1–2). Open: how the active person is chosen and switched with one gesture. |
 | R9 | Per-person export vs. full restore | Decided: [ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md) (workout and profile files for one person, merged on import with matching and a conflict list; the full backup still replaces). |
 | R10 | Data model for people and settings | Persons, gyms, session participants and per-person machine settings are new entity types for [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md). Open: which settings are free text, and which are numbers with a unit. |
@@ -122,7 +128,8 @@ These are candidates for ADRs or task specs. Decided ones link to their ADR.
 | Exercise | A movement, e.g. "Leg press". The unit a set belongs to. A variation such as the grip is its own exercise, e.g. "Lat pulldown, wide grip". |
 | Gym | A place with machines. A machine number is unique only within its gym. |
 | Machine | A physical device in a gym, optionally linked to one or more exercises. Has its own list of available weights. |
-| Machine identifier | A QR payload or machine number that points to a machine |
+| Machine catalog | A small list built into pumpen of known makers, models and QR patterns, used to fill in new machines |
+| Machine identifier | A QR text or machine number that points to a machine within its gym |
 | Machine setting | A person's adjustment of a machine, e.g. seat position 4 or back pad 2. Stored per person and machine. |
 | Person | A local profile on the phone. Sets, PRs, body metrics and machine settings belong to one person. No login. Has an ID that lets other phones recognise it. |
 | Profile file | One person's machine settings, used machines with their identification, gyms and plans, for another phone ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md)) |
