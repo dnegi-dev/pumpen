@@ -5,8 +5,8 @@
 
 ## Task
 
-<!-- Link the task spec in docs/tasks/ that this PR finishes, or write "none".
-     If none, only the automated checks apply: delete the checklist below. -->
+<!-- If this PR finishes a task, write "Closes #NNNN" and link its spec in docs/tasks/.
+     Otherwise write "none": only the automated checks apply, so delete the checklist below. -->
 
 ## Definition of Done
 
@@ -19,7 +19,7 @@
 - [ ] New crate → its own ADR; every dependency pinned exactly (action SHA, `=x.y.z`, exact tool versions)
 - [ ] Storage change → migration, test that old data loads, export/import still work with old files
 - [ ] ADR and AGENTS.md updated where affected
-- [ ] Task spec marked done, deviations noted
+- [ ] Spec's "Deviations" section filled in; this PR says `Closes #NNNN`
 
 ## Try on the phone
 
