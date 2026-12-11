@@ -1,4 +1,4 @@
-# NNNN – <Decision as a short statement>
+# NNNN – {Decision as a short statement}
 
 <!--
 How to use this template
@@ -11,12 +11,12 @@ How to use this template
 -->
 
 | Field | Value |
-|---|---|
+| --- | --- |
 | Status | Proposed · Accepted · Rejected · Deprecated · Superseded by [NNNN](NNNN-title.md) |
 | Date | YYYY-MM-DD (date of the last status change) |
-| Deciders | <names> |
-| Resolves | R<n> from the [overview](../architecture/overview.md#7-risks-and-open-decisions), or — |
-| Quality goals | <numbers from [overview section 4](../architecture/overview.md#4-quality-goals), e.g. 1, 3> |
+| Deciders | {names} |
+| Resolves | R{n} from the [overview](../architecture/overview.md#7-risks-and-open-decisions), or — |
+| Quality goals | {numbers from [overview section 4](../architecture/overview.md#4-quality-goals), e.g. 1, 3} |
 | Supersedes | [NNNN](NNNN-title.md), or — |
 
 ## Context
@@ -35,19 +35,19 @@ How to use this template
 
 <!-- At least two real options. The chosen one is one of them. -->
 
-### Option A – <name>
+### Option A – {name}
 
 - Good: …
 - Bad: …
 
-### Option B – <name>
+### Option B – {name}
 
 - Good: …
 - Bad: …
 
 ## Decision
 
-<!-- "We use <option> because <the drivers it satisfies best>." One short paragraph.
+<!-- "We use {option} because {the drivers it satisfies best}." One short paragraph.
      If it isn't obvious from the options, say in one line why each other option lost. -->
 
 ## Consequences
@@ -62,7 +62,7 @@ How to use this template
 
 <!-- Required. How a violation of this decision gets noticed. Use one or more:
      - Automated: architecture test, lint rule or CI check, with its path
-       (e.g. tests/architecture/test_<rule>)
+       (e.g. tests/architecture/test_{rule})
      - Review: a checklist item in docs/definition-of-done.md
      - Not enforceable: give the reason -->
 
@@ -73,4 +73,4 @@ How to use this template
 <!-- Optional. Facts the decision depends on that can change over time (browser support,
      library versions, platform limits): link and access date. Delete this section if there are none. -->
 
-- <URL> (accessed YYYY-MM-DD): <what it shows>
+- {URL} (accessed YYYY-MM-DD): {what it shows}
