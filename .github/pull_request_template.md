@@ -16,7 +16,7 @@
 - [ ] Tests: a bug fix adds a test that failed before; a new domain rule has unit tests
 - [ ] `pumpen-core` has no browser or UI dependency
 - [ ] No JavaScript file or npm dependency beyond the ADR 0001 exceptions
-- [ ] New crate → its own ADR; Leptos version still pinned
+- [ ] New crate → its own ADR; every dependency pinned exactly (action SHA, `=x.y.z`, exact tool versions)
 - [ ] Storage change → migration, test that old data loads, export/import still work with old files
 - [ ] ADR and AGENTS.md updated where affected
 - [ ] Task spec marked done, deviations noted
