@@ -1,0 +1,9 @@
+# AGENTS.md
+
+Instructions for AI agents working in this repository. This file grows as the architecture files are written.
+
+## Pull requests
+
+- Open every pull request **ready for review, never as a draft**. GitHub refuses auto-merge on drafts.
+- Right after opening it, enable **squash auto-merge**. The PR then merges by itself once the required check `markdownlint` is green, and GitHub deletes the branch.
+- Before pushing, run the same check locally: `npx --yes markdownlint-cli2@0.24.2 "**/*.md"`.
