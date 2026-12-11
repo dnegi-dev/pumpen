@@ -102,7 +102,7 @@ Leptos wins over Dioxus (B) because its GitHub Pages path is documented for the 
 ## Enforcement
 
 - **Compiler:** `pumpen-core` cannot use UI or browser code as long as its `Cargo.toml` doesn't list those crates.
-- **Review:** a [Definition of Done](../definition-of-done.md) item (to be written) checks the following:
+- **Review:** a [Definition of Done](../definition-of-done.md) item checks the following:
   - No new dependency in `crates/pumpen-core/Cargo.toml` touches the browser or the UI.
   - No JavaScript file or npm dependency was added beyond the [exceptions](#exceptions-to-rust-only), and the service worker still has no imports and no domain logic.
   - The Leptos version stays pinned.
