@@ -97,7 +97,7 @@ These are candidates for ADRs or task specs. None of them is decided yet.
 | # | Topic | Why it matters |
 | --- | --- | --- |
 | R1 | Stack / framework | Decided: [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md) (Rust domain crate + Leptos UI). |
-| R2 | Browser storage technology and eviction | iOS may clear the website data of PWAs. Local-only data then means data loss. Check the current iOS behaviour for installed PWAs. |
+| R2 | Browser storage technology and eviction | Decided: [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md) (IndexedDB via `idb`, saved immediately, persistent storage requested). Eviction on iOS stays possible, so backups (R3) remain essential. |
 | R3 | Backup strategy | Export is the only safeguard. Open: how often to remind the user, what file format, how restore merges with existing data. |
 | R4 | QR scanning on iOS | Browser support for camera-based barcode detection differs between iOS and Android, so a library may be needed. Check this. |
 | R5 | Manufacturer QR content | It is unknown what manufacturer QR codes contain (URL, model ID, nothing usable). Fetching manufacturer pages from a static site may be blocked by the browser's cross-origin rules (CORS). Auto-fill may only work offline from the QR string itself. |
