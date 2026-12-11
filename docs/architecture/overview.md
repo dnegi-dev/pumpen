@@ -109,10 +109,10 @@ These are candidates for ADRs or task specs. None of them is decided yet.
 | Term | Meaning |
 | --- | --- |
 | Exercise | A movement, e.g. "Leg press". The unit a set belongs to. |
-| Machine | A physical device in a gym, optionally linked to one or more exercises |
+| Machine | A physical device in a gym, optionally linked to one or more exercises. Has its own list of available weights. |
 | Machine identifier | A QR payload or machine number that points to a machine |
 | Plan / routine | An ordered list of exercises with target sets/reps, reused across workouts |
 | Workout | One gym session, containing the sets that were done |
-| Set | One round of an exercise: reps × weight |
+| Set | One round of an exercise: reps × weight, or reps × level for machines that only show a pin position ([ADR 0005](../adr/0005-weights-as-integer-grams.md)) |
 | PR | Personal record, e.g. heaviest weight or most reps for an exercise |
 | Body metric | A dated measurement such as bodyweight or waist circumference |
