@@ -1,6 +1,6 @@
 # Architecture Overview: pumpen
 
-Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone; sending workouts and profiles between phones; machine identification
+Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone; sending workouts and profiles between phones; machine identification; settings and participants data model
 
 ## 1. Purpose
 
@@ -25,9 +25,9 @@ pumpen is a personal gym tracking app. The user logs sets live during a workout,
 - **Progress and PRs**: personal records, charts and volume over time
 - **Body metrics**: bodyweight and body measurements
 - **Machine identification**: scan the manufacturer QR code on a machine, or enter the machine number, to pick or create the exercise. Works offline.
-- **Machine settings**: per person and machine, e.g. seat position, back pad or handle position. They are shown when the person reaches the machine and updated for next time.
+- **Machine settings**: per person and machine, e.g. seat position, back pad or handle position, with typed values (number, letter, on/off). A multi-use machine such as a cable tower can keep other values per exercise. They are shown when the person reaches the machine; after a set, a change can be kept for next time ([ADR 0008](../adr/0008-typed-machine-settings-and-workout-participants.md)).
 - **Exercise variations**: a variation such as the grip (wide, narrow, neutral) is its own exercise with its own history, e.g. "Lat pulldown, wide grip"
-- **Several people, one workout**: profiles on one phone. A session logs the sets of every participant doing the same workout. Plans are shared on the phone. Each person has their own sets, PRs, progress and body metrics.
+- **Several people, one workout**: profiles on one phone. A session logs the sets of every participant doing the same workout. People can join late or leave early, and each person can skip or swap an exercise. Plans are shared on the phone. Each person has their own sets, PRs, progress and body metrics.
 - **Export / backup**: download all data on the phone as a file, and restore it from that file
 - **Sending between phones**: a person's workout or profile (machine settings, machines, gyms, plans) is sent to another phone as a file and merged there ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md))
 
@@ -83,7 +83,7 @@ flowchart LR
 | Workout logging | Active session with one or more participants: sets, reps, weight |
 | Plans | Routines made of exercises. Creation through machine identification. |
 | Machine identification | Turns a QR payload or machine number into an exercise (see 6.2) |
-| Machine settings | Per person and machine: seat position and similar settings |
+| Machine settings | Per person and machine, optionally per exercise: typed settings such as seat position |
 | Progress | PRs, charts, volume and body metrics, per person |
 | Storage | Local persistence and schema versioning/migrations |
 | Backup | Export of all data to a file, and restore from that file |
@@ -119,7 +119,7 @@ These are candidates for ADRs or task specs. Decided ones link to their ADR.
 | R7 | Machine numbers across gyms | Decided: [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md) (numbers and QR texts are matched within the active gym, which is chosen by location or picked before the workout). |
 | R8 | Fast logging for several people | Switching between participants must not slow logging (quality goals 1–2). Open: how the active person is chosen and switched with one gesture. |
 | R9 | Per-person export vs. full restore | Decided: [ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md) (workout and profile files for one person, merged on import with matching and a conflict list; the full backup still replaces). |
-| R10 | Data model for people and settings | Persons, gyms, session participants and per-person machine settings are new entity types for [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md). Open: which settings are free text, and which are numbers with a unit. |
+| R10 | Data model for people and settings | Decided: [ADR 0008](../adr/0008-typed-machine-settings-and-workout-participants.md) (typed setting fields per machine, per-person defaults with per-exercise overrides, a settings snapshot on every set, participants who join and leave, per-person skips and swaps). |
 
 ## 8. Glossary
 
@@ -130,12 +130,13 @@ These are candidates for ADRs or task specs. Decided ones link to their ADR.
 | Machine | A physical device in a gym, optionally linked to one or more exercises. Has its own list of available weights. |
 | Machine catalog | A small list built into pumpen of known makers, models and QR patterns, used to fill in new machines |
 | Machine identifier | A QR text or machine number that points to a machine within its gym |
-| Machine setting | A person's adjustment of a machine, e.g. seat position 4 or back pad 2. Stored per person and machine. |
+| Machine setting | A person's adjustment of a machine, e.g. seat position 4 or back pad C. A default per person and machine, optionally overridden for one exercise. |
+| Setting field | One adjustable part of a machine with its kind: whole number with a range, letter with a range, or on/off |
 | Person | A local profile on the phone. Sets, PRs, body metrics and machine settings belong to one person. No login. Has an ID that lets other phones recognise it. |
 | Profile file | One person's machine settings, used machines with their identification, gyms and plans, for another phone ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md)) |
 | Workout file | One person's sets of one workout, for their own phone; other participants by name only ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md)) |
 | Plan / routine | An ordered list of exercises with target sets/reps, reused across workouts |
-| Workout | One gym session with one or more participants doing the same exercises, containing each person's sets |
-| Set | One round of an exercise by one person: reps × weight, or reps × level for machines that only show a pin position ([ADR 0005](../adr/0005-weights-as-integer-grams.md)) |
+| Workout | One gym session with one or more participants following the same steps, containing each person's sets. A person can skip or swap a step. |
+| Set | One round of an exercise by one person: reps × weight, or reps × level for machines that only show a pin position ([ADR 0005](../adr/0005-weights-as-integer-grams.md)). Stores the settings used. |
 | PR | Personal record, e.g. heaviest weight or most reps for an exercise |
 | Body metric | A dated measurement such as bodyweight or waist circumference |
