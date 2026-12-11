@@ -1,0 +1,46 @@
+# Definition of Done
+
+A **task** (a spec in `docs/tasks/`) is done when the PR that finishes it meets every item below. An item that doesn't apply is marked "N/A" with a short reason. PRs that don't finish a task only need the automated checks, which GitHub enforces on every PR anyway.
+
+The proof is the checklist in the [PR template](../.github/pull_request_template.md).
+
+## 1. Automated checks
+
+These must be green before the PR can merge. GitHub enforces them through the ruleset on `main`.
+
+| Check | Command | Active |
+| --- | --- | --- |
+| Markdown lint | `npx --yes markdownlint-cli2@0.24.2 "**/*.md"` | now |
+| Formatting | `cargo fmt --all --check` | from the first Rust PR |
+| Lints, 0 warnings | `cargo clippy --all-targets -- -D warnings` | from the first Rust PR |
+| Tests | `cargo test --workspace` | from the first Rust PR |
+| PWA build | `trunk build --release` | from the first Rust PR |
+
+The PR that adds the first Rust code also adds the four Rust checks to CI and to the required checks of the ruleset.
+
+## 2. Code
+
+- **Tests:** a bug fix adds a test that failed before the fix. A new domain rule in `pumpen-core` comes with unit tests. Refactors and small tweaks need no new tests.
+- **Crate boundary** ([ADR 0001](adr/0001-rust-core-with-leptos-ui.md)): `crates/pumpen-core/Cargo.toml` lists no crate that touches the browser or the UI (`leptos`, `web-sys`, `js-sys`, `wasm-bindgen`, `gloo-*`). `pumpen-web` depends on `pumpen-core`, never the reverse.
+- **Rust only:** no JavaScript file or npm dependency beyond the [exceptions in ADR 0001](adr/0001-rust-core-with-leptos-ui.md#exceptions-to-rust-only). The service worker still has no imports and no domain logic.
+- **Dependencies:** every new crate has its own ADR. The Leptos version stays pinned.
+
+## 3. Data safety
+
+All data lives only on the phone, so lost data can't be recovered. If a change alters how data is stored, the PR includes:
+
+- a migration from the previous storage format,
+- a test proving that data saved in the old format still loads,
+- proof that export and import still work, including with export files from before the change.
+
+## 4. Docs
+
+Updated in the same PR when affected:
+
+- **ADR** (from the [template](adr/0000-template.md)) for a new architecture decision, a new crate or a new exception to "Rust only"
+- **[AGENTS.md](../AGENTS.md)** when a rule for agents changes: versions, commands or workflow
+- **Task spec** in `docs/tasks/`: marked done, with any deviations from the spec noted
+
+## 5. Phone check
+
+There is no automated UI test. The owner tries UI changes on an iPhone and an Android phone after deploy and reports problems as new tasks. The PR says what to try.
