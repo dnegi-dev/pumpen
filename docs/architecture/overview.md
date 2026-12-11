@@ -48,11 +48,11 @@ Because all data lives only on the phone, **export/backup** is the only protecti
 
 | Constraint | Consequence |
 | --- | --- |
-| Hosted on **GitHub Pages** (static files only) | No backend, no server-side code, no database server. The app is plain HTML/CSS/JS assets. |
+| Hosted on **GitHub Pages** (static files only) | No backend, no server-side code, no database server. The app is static HTML, CSS, JS and WebAssembly files. |
 | **Local-only data** | All data is stored in the browser on the device. The network is only used to load and update the app. |
 | **iOS and Android** browsers | Only browser features that work in iOS Safari and Android Chrome may be used. iOS is the stricter platform. |
 | **No accounts** | No identity, no auth, no multi-device sync |
-| Stack is **not decided yet** | Chosen in a dedicated ADR. This overview stays stack-neutral. |
+| Stack: **Rust + Leptos**, compiled to WebAssembly | Decided in [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md). The building blocks below stay stack-neutral. |
 
 ## 6. System context
 
@@ -96,7 +96,7 @@ These are candidates for ADRs or task specs. None of them is decided yet.
 
 | # | Topic | Why it matters |
 | --- | --- | --- |
-| R1 | Stack / framework | Required before any code. To be decided in an ADR. |
+| R1 | Stack / framework | Decided: [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md) (Rust domain crate + Leptos UI). |
 | R2 | Browser storage technology and eviction | iOS may clear the website data of PWAs. Local-only data then means data loss. Check the current iOS behaviour for installed PWAs. |
 | R3 | Backup strategy | Export is the only safeguard. Open: how often to remind the user, what file format, how restore merges with existing data. |
 | R4 | QR scanning on iOS | Browser support for camera-based barcode detection differs between iOS and Android, so a library may be needed. Check this. |
