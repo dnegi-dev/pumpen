@@ -1,0 +1,10 @@
+{
+  // Markdown lint rules for all *.md files. Run locally with:
+  //   npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+  "config": {
+    "default": true,
+    // Prose is written as one paragraph per line, so long lines are expected.
+    "MD013": false
+  },
+  "ignores": ["node_modules/**"]
+}
