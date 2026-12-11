@@ -1,17 +1,17 @@
 # Architecture Overview: pumpen
 
-Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone
+Status: Draft · Source: overview quiz, 2026-12-11 · Updated 2026-12-11: machine settings and several people per phone; sending workouts and profiles between phones
 
 ## 1. Purpose
 
-pumpen is a personal gym tracking app. The user logs sets live during a workout, follows their own plans and sees progress over time. Besides the weight, pumpen remembers **how each machine was set up**, e.g. the seat position, so the next session starts with the right settings. **Several people** who do the same workout together, such as training partners, can be logged on one phone. It is built for the owner and a few friends. Everyone installs the same app on their own phone and keeps their own data.
+pumpen is a personal gym tracking app. The user logs sets live during a workout, follows their own plans and sees progress over time. Besides the weight, pumpen remembers **how each machine was set up**, e.g. the seat position, so the next session starts with the right settings. **Several people** who do the same workout together, such as training partners, can be logged on one phone. It is built for the owner and a few friends. Everyone installs the same app on their own phone and keeps their own data. A workout logged for someone else, or a person's profile, can be sent to their phone as a file.
 
 ## 2. Users and usage
 
 | Aspect | Decision |
 | --- | --- |
 | Users | The owner plus a few friends, each on their own device. No accounts. |
-| People per phone | One phone can log a session for several people who do the same workout. Each person has a local profile, with no login. |
+| People per phone | One phone can log a session for several people who do the same workout. Each person has a local profile, with no login. If a partner forgot their phone, their workout is sent to their phone afterwards. |
 | Main situation | Standing at a machine, phone in one hand, sweaty fingers, logging each set right after doing it |
 | Devices | Phones, iOS and Android. Both must work well. |
 | Delivery | Progressive Web App (PWA), installed to the home screen |
@@ -27,12 +27,13 @@ pumpen is a personal gym tracking app. The user logs sets live during a workout,
 - **Machine identification**: scan the manufacturer QR code on a machine, or enter the machine number, to pick or create the exercise
 - **Machine settings**: per person and machine, e.g. seat position, back pad or handle position. They are shown when the person reaches the machine and updated for next time.
 - **Exercise variations**: a variation such as the grip (wide, narrow, neutral) is its own exercise with its own history, e.g. "Lat pulldown, wide grip"
-- **Several people, one workout**: profiles on one phone. A session logs the sets of every participant doing the same workout. Plans are shared on the phone. Each person has their own sets, PRs, progress and body metrics, and can export their own data.
-- **Export / backup**: download all your own data as a file, and restore it from that file
+- **Several people, one workout**: profiles on one phone. A session logs the sets of every participant doing the same workout. Plans are shared on the phone. Each person has their own sets, PRs, progress and body metrics.
+- **Export / backup**: download all data on the phone as a file, and restore it from that file
+- **Sending between phones**: a person's workout or profile (machine settings, machines, gyms, plans) is sent to another phone as a file and merged there ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md))
 
 ### Out of scope (v1)
 
-- Sharing between phones: no sync, no shared plans across devices, no leaderboards, and no viewing workouts logged on another phone
+- Live sharing between phones: no sync and no leaderboards. Phones exchange data only through files the user sends.
 - Nutrition and cardio tracking
 - Smart suggestions: no automatic progression and no AI coaching
 - Accounts, login and cloud sync between devices
@@ -85,7 +86,8 @@ flowchart LR
 | Machine settings | Per person and machine: seat position and similar settings |
 | Progress | PRs, charts, volume and body metrics, per person |
 | Storage | Local persistence and schema versioning/migrations |
-| Backup | Export of all data, or of one person's data, to a file; import of that file |
+| Backup | Export of all data to a file, and restore from that file |
+| Transfer | A person's workout or profile as a file for another phone, merged there on import |
 
 ### 6.2 Machine identification
 
@@ -108,20 +110,23 @@ These are candidates for ADRs or task specs. Decided ones link to their ADR.
 | R4 | QR scanning on iOS | Browser support for camera-based barcode detection differs between iOS and Android, so a library may be needed. Check this. |
 | R5 | Manufacturer QR content | It is unknown what manufacturer QR codes contain (URL, model ID, nothing usable). Fetching manufacturer pages from a static site may be blocked by the browser's cross-origin rules (CORS). Auto-fill may only work offline from the QR string itself. |
 | R6 | Swipe gestures vs. system gestures | iOS and Android use edge swipes for back navigation. pumpen's swipes must not collide with them. |
-| R7 | Machine numbers across gyms | Machine numbers are gym-specific. Open: does a user train at more than one gym? |
+| R7 | Machine numbers across gyms | Machine numbers are gym-specific. [ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md) makes gyms an entity and matches a machine number only within its gym. Open: does a user train at more than one gym? |
 | R8 | Fast logging for several people | Switching between participants must not slow logging (quality goals 1–2). Open: how the active person is chosen and switched with one gesture. |
-| R9 | Per-person export vs. full restore | [ADR 0004](../adr/0004-json-backup-and-sets-csv-export.md) restores by replacing all data. Open: the file format for one person's export, and what restoring it does on a phone that has other people's data. |
-| R10 | Data model for people and settings | Persons, session participants and per-person machine settings are new entity types for [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md). Open: which settings are free text, and which are numbers with a unit. |
+| R9 | Per-person export vs. full restore | Decided: [ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md) (workout and profile files for one person, merged on import with matching and a conflict list; the full backup still replaces). |
+| R10 | Data model for people and settings | Persons, gyms, session participants and per-person machine settings are new entity types for [ADR 0003](../adr/0003-indexeddb-records-saved-immediately.md). Open: which settings are free text, and which are numbers with a unit. |
 
 ## 8. Glossary
 
 | Term | Meaning |
 | --- | --- |
 | Exercise | A movement, e.g. "Leg press". The unit a set belongs to. A variation such as the grip is its own exercise, e.g. "Lat pulldown, wide grip". |
+| Gym | A place with machines. A machine number is unique only within its gym. |
 | Machine | A physical device in a gym, optionally linked to one or more exercises. Has its own list of available weights. |
 | Machine identifier | A QR payload or machine number that points to a machine |
 | Machine setting | A person's adjustment of a machine, e.g. seat position 4 or back pad 2. Stored per person and machine. |
-| Person | A local profile on the phone. Sets, PRs, body metrics and machine settings belong to one person. No login. |
+| Person | A local profile on the phone. Sets, PRs, body metrics and machine settings belong to one person. No login. Has an ID that lets other phones recognise it. |
+| Profile file | One person's machine settings, used machines with their identification, gyms and plans, for another phone ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md)) |
+| Workout file | One person's sets of one workout, for their own phone; other participants by name only ([ADR 0006](../adr/0006-send-workouts-and-profiles-between-phones.md)) |
 | Plan / routine | An ordered list of exercises with target sets/reps, reused across workouts |
 | Workout | One gym session with one or more participants doing the same exercises, containing each person's sets |
 | Set | One round of an exercise by one person: reps × weight, or reps × level for machines that only show a pin position ([ADR 0005](../adr/0005-weights-as-integer-grams.md)) |
