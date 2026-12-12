@@ -40,4 +40,9 @@ A machine can be reviewed and set up: its weight list, its setting fields (numbe
 
 ## Deviations
 
-none
+- The raw QR text is shown in the regular text style, not monospace: `pumpen-ui` has no monospace text component and `text.rs` belongs to another task. A `Code` variant of `Text` would fix it.
+- The "per exercise only" toggle, name and maker/model are shown; the name and maker/model are read-only here (editing was not in the acceptance criteria).
+- Value-by-value weights are typed in one field separated by spaces or semicolons (a comma is the decimal mark).
+- A new exercise created from this screen gets kind Machine and measure Weight.
+- Removing a setting field asks for confirmation in a dialog; the removal is a soft delete, so saved values stay.
+- Exercises can be added but not unlinked; the spec lists no remove action.
