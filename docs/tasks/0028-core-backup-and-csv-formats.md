@@ -45,4 +45,8 @@ The JSON backup and the sets CSV can be built and read in pure Rust, an older ba
 
 ## Deviations
 
-none
+- The kernel's `convert` in `migration.rs` is private, so the test-only chain cannot be passed to it from `backup.rs`. `parse_backup` calls `convert_to_current`; the version-2 test goes through an internal `parse_with_version(json, current, convert)` that takes the version and the conversion as arguments. The kernel's own chain is still tested in `migration.rs`.
+- The `format`/`format_version` check runs before the full decode, so a newer file is reported as `Newer` even if its layout changed. Malformed headers and stores report `WrongFormat`.
+- After conversion, `ParsedBackup.file.format_version` is the current version, and its stores are the converted ones.
+- `build_backup` takes `app_version` as `&str`.
+- Every CSV line ends with CRLF, the last one included (RFC 4180 allows leaving it off; the spec says lines end with CRLF).
