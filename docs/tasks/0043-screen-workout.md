@@ -45,4 +45,12 @@ At the machine, the user logs each set with one hand: start and stop with the ma
 
 ## Deviations
 
-none
+- **Finish workout is held, not a Dialog.** The "Done" that sets `ended_at` is a button that opens an inline summary with a Cancel button; the held right move ("Finish workout") confirms and the left move ("Keep going") cancels. A `Dialog` covers the magic button (z-index 1000 over 500), so a held move could not be made under it. The screen re-registers its legend while the summary is shown.
+- **The keep question and the exercise choice remain `Dialog`s**, as the spec asks. Their choices are plain taps, so the covered magic button does not matter there. Choosing the exercise of a newly added machine is an addition to the spec.
+- **A stopped set keeps the person on the exercise.** The core's current step moves on as soon as a set exists, but a person does several sets per exercise. The screen keeps them on the exercise (and the legend "Next exercise" moves on) until they press Right; after an app restart a person with only stopped sets is shown the next unlogged exercise.
+- **The settings snapshot follows changes made during the set.** `Set.settings` holds the values the set was done with, so a value changed while the set runs is written into it too. The question after the set still compares with the stored values; after a restart the unanswered changes of a running set are rebuilt from its snapshot.
+- **Late joiners:** a person swiped in later starts at the latest exercise anyone had logged or skipped before they joined (the screen hides the earlier steps from the core calls), so earlier steps are not forced on them.
+- **Adding a machine** uses the identify screen with intent `Pick` and `take_picked_machine()`: it becomes the machine of the current exercise without one, else a new step (3 sets of 10) is added; a machine with several exercises asks which.
+- **Joining and leaving** is held on the carousel; leaving is refused while the person has a running set and for the last person in the workout.
+- The carousel is the default size (the component has no small size); the legend labels are fixed, so "Start set" is shown also where a move is refused with a message.
+- Nothing was run on a real phone; see the PR.
