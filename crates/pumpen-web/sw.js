@@ -1,0 +1,63 @@
+// Service worker: caching and update logic only. No imports, no domain logic (ADR 0001).
+// All paths are relative to the worker's scope, so it works under any sub-path.
+// Bump CACHE to force a fresh cache; older caches are deleted on activate.
+const CACHE = "pumpen-v1";
+
+self.addEventListener("install", (event) => {
+  // No skipWaiting here: a new worker waits until the page sends "skip-waiting".
+  event.waitUntil(precache());
+});
+
+// Cache the shell and every file the shell names (hashed js, wasm, css, icons).
+async function precache() {
+  const cache = await caches.open(CACHE);
+  const shell = await fetch("./", { cache: "reload" });
+  const html = await shell.clone().text();
+  const urls = new Set(["./", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"]);
+  for (const m of html.matchAll(/(?:href|src)="([^"#]+)"|'([^']+\.(?:js|wasm))'/g)) {
+    urls.add(m[1] || m[2]);
+  }
+  await cache.put("./", shell);
+  await Promise.all(
+    [...urls]
+      .filter((u) => u !== "./")
+      .map((u) => new URL(u, self.registration.scope))
+      .filter((u) => u.origin === self.location.origin)
+      .map((u) => cache.add(u.href).catch(() => {})),
+  );
+}
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === "skip-waiting") self.skipWaiting();
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
+  event.respondWith(
+    caches.open(CACHE).then(async (cache) => {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      try {
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      } catch (err) {
+        if (req.mode === "navigate") {
+          const shell = await cache.match("./");
+          if (shell) return shell;
+        }
+        throw err;
+      }
+    }),
+  );
+});
