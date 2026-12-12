@@ -40,4 +40,9 @@ Starting a workout picks the gym by location (or by the user), lets the user cho
 
 ## Deviations
 
-none
+- `AppSettings` (task #38) is not in `pumpen-core` yet. `start.rs` holds a private `AppSettings` record for the `app_settings` store that reads and writes `last_gym` only and keeps every other field it finds. Replace it with the core type once #38 is merged.
+- `pumpen-web/Cargo.toml` gains `serde = "=1.0.230"` (derive), the version `pumpen-core` already uses, for that private record. `Cargo.lock` gains the matching dependency line.
+- Today's group starts with the active person already in it, and that person is selected in the carousel.
+- The person in the middle when the workout starts becomes the active person (if in the group, else the first of the group).
+- A picked gym without a position gets the position fix saved (ADR 0007); a new gym is saved with the fix when there is one.
+- The workout screen (#43) is still a stub on `main`, so "opens on the first step" was checked in the saved workout, not on screen.

@@ -1087,6 +1087,7 @@ dependencies = [
  "leptos",
  "pumpen-core",
  "pumpen-ui",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
