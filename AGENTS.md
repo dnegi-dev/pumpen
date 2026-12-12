@@ -25,3 +25,4 @@ Instructions for AI agents working in this repository. This file grows as the ar
 - When the owner gives an idea, draft the issue and the spec. The spec PR may auto-merge.
 - Implement only issues that carry the label `ready`. The owner sets it.
 - One task = one PR. The PR says `Closes #NNNN` and fills in the spec's "Deviations" section.
+- Tasks for a release are mapped in [docs/tasks/v0.1-plan.md](docs/tasks/v0.1-plan.md): waves, dependencies and the rules for working in parallel. Start a task only when everything it depends on is merged.
