@@ -41,4 +41,4 @@ pumpen ships a small offline catalog of makers and models that can pre-fill a ne
 
 ## Deviations
 
-none
+none. The built-in model and QR tables are empty: no official maker page for a model or a QR format could be verified, so none was invented (AC 5 allows empty tables). `Technogym` and `gym80` are listed as makers. Contract strings are `&'static str` so tables can be `const`.
