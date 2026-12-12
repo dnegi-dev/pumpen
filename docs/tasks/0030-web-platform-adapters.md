@@ -43,4 +43,8 @@ The browser services that the core's ports and the export flow need exist behind
 
 ## Deviations
 
-none
+- `GeoPoint` is a local struct `{ lat, lon }` in `geo.rs` because task #25 runs in parallel. Swap it for the core type when #25 is merged.
+- Each file has `#![allow(dead_code)]` until the app shell uses the adapters.
+- `BrowserIdSource::new_id` panics with a clear message if `crypto.randomUUID` is missing, because the `IdSource` port cannot return an error. `try_new_id` returns the message as `Err` instead.
+- Step 2 of `share_file` shares the content as a `text/plain` file named `<name>.txt`. If nothing can deliver the file (no document), it returns `Cancelled`.
+- Checked in headless Chromium with a temporary harness (not committed): two ids differ and match UUID v4, `read_file_text` and `read_file_bytes` return the file content, the download fallback saves the exact content, a stubbed `canShare` that refuses JSON shares `b.json.txt` as `text/plain`, a stubbed `AbortError` gives `Cancelled`, geolocation without permission gives `Denied` and with a granted fake position gives the point. Not checked: the real iOS and Android share sheets and a real GPS fix.
