@@ -1,4 +1,212 @@
-//! Text components. Owned by task #21.
+//! Text, button and list components. Generic, no domain words (ADR 0010).
+
+use leptos::prelude::*;
 
 /// CSS of this module, collected by `style::stylesheet`.
-pub const CSS: &str = "";
+pub const CSS: &str = r##"
+.pu-heading {
+  margin: 0;
+  font-size: var(--pu-text-large);
+  line-height: 1.2;
+  font-weight: 700;
+}
+.pu-text {
+  margin: 0;
+  font-size: var(--pu-text);
+  line-height: 1.35;
+}
+.pu-text-caption {
+  font-size: var(--pu-text-caption);
+  color: var(--pu-muted);
+}
+.pu-text-large {
+  font-size: var(--pu-text-large);
+}
+.pu-button {
+  box-sizing: border-box;
+  min-height: var(--pu-touch);
+  min-width: var(--pu-touch);
+  padding: 0 var(--pu-pad);
+  border: 0;
+  border-radius: var(--pu-radius);
+  font: inherit;
+  font-size: var(--pu-text);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pu-button-primary {
+  background: var(--pu-primary);
+  color: var(--pu-primary-fg);
+}
+.pu-button-plain {
+  background: transparent;
+  color: var(--pu-fg);
+  box-shadow: inset 0 0 0 2px var(--pu-muted);
+}
+.pu-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pu-gap-s);
+}
+.pu-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--pu-gap-m);
+  min-width: 0;
+  padding-right: var(--pu-pad);
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+}
+.pu-list-main {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: var(--pu-touch);
+  padding: var(--pu-gap-s) var(--pu-pad);
+  border: 0;
+  background: transparent;
+  color: var(--pu-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pu-list-title {
+  font-size: var(--pu-text);
+}
+.pu-list-subtitle {
+  font-size: var(--pu-text-caption);
+  color: var(--pu-muted);
+}
+.pu-list-trailing {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+"##;
+
+/// Size and emphasis of a `Text`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextVariant {
+    /// The default, large body text.
+    #[default]
+    Body,
+    /// Smaller, muted text for hints and secondary information.
+    Caption,
+    /// Text as big as a heading, without heading semantics.
+    Large,
+}
+
+impl TextVariant {
+    fn class(self) -> &'static str {
+        match self {
+            TextVariant::Body => "pu-text",
+            TextVariant::Caption => "pu-text pu-text-caption",
+            TextVariant::Large => "pu-text pu-text-large",
+        }
+    }
+}
+
+/// A heading. `level` 1, 2 or 3 gives `h1`, `h2` or `h3`; other values give `h2`.
+#[component]
+pub fn Heading(#[prop(default = 2)] level: u8, children: Children) -> impl IntoView {
+    match level {
+        1 => view! { <h1 class="pu-heading">{children()}</h1> }.into_any(),
+        3 => view! { <h3 class="pu-heading">{children()}</h3> }.into_any(),
+        _ => view! { <h2 class="pu-heading">{children()}</h2> }.into_any(),
+    }
+}
+
+/// A paragraph of text.
+#[component]
+pub fn Text(#[prop(optional)] variant: TextVariant, children: Children) -> impl IntoView {
+    view! { <p class=variant.class()>{children()}</p> }
+}
+
+/// Emphasis of a `Button`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    /// The default: filled with the primary color.
+    #[default]
+    Primary,
+    /// Outlined, for less important actions.
+    Plain,
+}
+
+impl ButtonVariant {
+    fn class(self) -> &'static str {
+        match self {
+            ButtonVariant::Primary => "pu-button pu-button-primary",
+            ButtonVariant::Plain => "pu-button pu-button-plain",
+        }
+    }
+}
+
+/// A button at least 48 CSS px high. `on_press` runs on a tap, unless the button is disabled.
+#[component]
+pub fn Button(
+    #[prop(into)] label: String,
+    on_press: Callback<()>,
+    #[prop(optional)] variant: ButtonVariant,
+    #[prop(into, optional)] disabled: Signal<bool>,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class=variant.class()
+            disabled=move || disabled.get()
+            on:click=move |_| on_press.run(())
+        >
+            {label}
+        </button>
+    }
+}
+
+/// A list of rows.
+#[component]
+pub fn List(children: Children) -> impl IntoView {
+    view! { <ul class="pu-list">{children()}</ul> }
+}
+
+/// A tappable row with a title and an optional subtitle. The optional children are shown
+/// at the end of the row, outside the tap area, so they may hold their own buttons.
+#[component]
+pub fn ListItem(
+    #[prop(into)] title: String,
+    on_press: Callback<()>,
+    #[prop(optional, into)] subtitle: Option<String>,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    let subtitle_view = subtitle.map(|text| {
+        view! { <span class="pu-list-subtitle">{text}</span> }
+    });
+    let trailing_view = children.map(|children| {
+        view! { <div class="pu-list-trailing">{children()}</div> }
+    });
+    view! {
+        <li class="pu-list-item">
+            <button
+                type="button"
+                class="pu-list-main"
+                on:click=move |_| on_press.run(())
+            >
+                <span class="pu-list-title">{title}</span>
+                {subtitle_view}
+            </button>
+            {trailing_view}
+        </li>
+    }
+}
