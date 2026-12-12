@@ -44,4 +44,8 @@ Every record is saved in the browser's IndexedDB the moment it changes, survives
 
 ## Deviations
 
-none
+- `storage/mod.rs` has `#![allow(dead_code, unused_imports)]` because nothing uses the adapter until the shell task wires it in. Remove it then.
+- `export_all` only reads, in one transaction. It makes no safety copy because it writes nothing.
+- Failure points are debug-only: `force_next_write_failure()` (compiled out of release builds) and `Database::open_with(target, convert)`, which lets a debug build simulate an upgrade from an older format with a test chain. `open()` calls `open_with(FORMAT_VERSION, convert_to_current)`.
+- The safety copy is written before the conversion runs, so a failing conversion also leaves the copy behind. The upgrade itself runs inside IndexedDB's own version-change transaction, so a failure rolls the version and the data back.
+- No browser test is committed (Definition of Done section 5). The adapter was checked in headless Chromium with a temporary harness that is not part of the PR; no real phone.
