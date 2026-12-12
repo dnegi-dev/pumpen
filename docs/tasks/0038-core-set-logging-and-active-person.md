@@ -48,4 +48,9 @@ Sets can be started and stopped per person with a settings snapshot, the next ex
 
 ## Deviations
 
-none
+- `start_set` takes no `measure` argument: weight and level start empty and `update_values` validates them. It takes the `workout` and the existing `sets`, and also errors with `WorkoutEnded` and `UnknownStep`.
+- `update_values(set, measure, reps, load, clock)` takes the exercise's `Measure` and a `Load` enum (`Weight(Grams)` or `Level(Level)`) as the weight-or-level value. It also takes the clock to touch the record.
+- `stop_set` mutates the set in place and returns `Result<(), LogError>`; stopping twice is `AlreadyStopped`. The caller saves the set.
+- `next_exercise` also takes `workout` and returns `Finished` when the skip cannot be made (person never in the workout, or the workout ended). `Moved` is returned only if the current step already has a set, which `current_step` never yields, so it is kept for the contract but not reachable in practice.
+- `SamePerson` falls back to the next active participant when the current person has left.
+- Added `running_set`, `Set::is_running` and `AppSettings::new`.
