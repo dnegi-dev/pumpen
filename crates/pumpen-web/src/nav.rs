@@ -1,1 +1,335 @@
 //! Navigation and history. Owned by task #37.
+//!
+//! The shell keeps the list of screens the user has opened and mirrors it in the browser
+//! history: every `navigate` adds an entry, so the system back goes back one pumpen screen
+//! and lands where the magic button's left move would (ADR 0009). Each entry carries its
+//! index in `history.state`; a `popstate` looks the screen up by that index.
+//!
+//! Screens register what the magic button's directions do with `use_moves`. The shell owns the
+//! single `MagicButton` and maps Left to back unless a screen registers its own Left.
+
+// The screen tasks (#39 to #45) construct the variants and call what the shell does not.
+#![allow(dead_code)]
+
+use std::rc::Rc;
+
+use leptos::prelude::*;
+use pumpen_core::record::RecordId;
+use pumpen_ui::gesture::Direction;
+use pumpen_ui::magic_button::MoveSpec;
+use wasm_bindgen::JsValue;
+
+/// Why the identify screen is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentifyIntent {
+    /// Open the machine that was identified (from Home or a workout).
+    Open,
+    /// Pick a machine and return it to the caller (from the plan wizard).
+    Pick,
+}
+
+/// A screen of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    FirstStart,
+    Identify(IdentifyIntent),
+    Machine(RecordId),
+    StartWorkout,
+    Workout(RecordId),
+    PlanWizard,
+    Backup,
+}
+
+/// The screens opened so far and the one shown. Plain data, so it is tested natively.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct History {
+    entries: Vec<Screen>,
+    index: usize,
+}
+
+impl History {
+    fn new(first: Screen) -> Self {
+        Self {
+            entries: vec![first],
+            index: 0,
+        }
+    }
+
+    fn current(&self) -> &Screen {
+        &self.entries[self.index]
+    }
+
+    /// Opens `screen` after the current one and drops any screens that were ahead.
+    fn push(&mut self, screen: Screen) {
+        self.entries.truncate(self.index + 1);
+        self.entries.push(screen);
+        self.index += 1;
+    }
+
+    /// Swaps the current screen without adding an entry.
+    fn replace(&mut self, screen: Screen) {
+        self.entries[self.index] = screen;
+    }
+
+    /// Moves to `index`. An index this session never saw (an entry from before a reload)
+    /// starts over at Home; the `bool` says whether the index was known.
+    fn go_to(&mut self, index: usize) -> bool {
+        if index < self.entries.len() {
+            self.index = index;
+            true
+        } else {
+            *self = History::new(Screen::Home);
+            false
+        }
+    }
+}
+
+type Handler = Rc<dyn Fn(Direction)>;
+
+/// Navigation state, provided through context by the shell.
+#[derive(Clone, Copy)]
+pub struct Nav {
+    screen: RwSignal<Screen>,
+    index: RwSignal<usize>,
+    history: StoredValue<History, LocalStorage>,
+    moves: RwSignal<Vec<MoveSpec>>,
+    handler: StoredValue<Option<Handler>, LocalStorage>,
+    token: StoredValue<u32>,
+}
+
+thread_local! {
+    static NAV: std::cell::Cell<Option<Nav>> = const { std::cell::Cell::new(None) };
+}
+
+fn browser_history() -> Option<web_sys::History> {
+    web_sys::window().and_then(|w| w.history().ok())
+}
+
+fn push_entry(index: usize) {
+    if let Some(h) = browser_history() {
+        let _ = h.push_state_with_url(&JsValue::from_f64(index as f64), "", None);
+    }
+}
+
+fn replace_entry(index: usize) {
+    if let Some(h) = browser_history() {
+        let _ = h.replace_state_with_url(&JsValue::from_f64(index as f64), "", None);
+    }
+}
+
+fn entry_index() -> usize {
+    browser_history()
+        .and_then(|h| h.state().ok())
+        .and_then(|s| s.as_f64())
+        .map_or(0, |n| n.max(0.0) as usize)
+}
+
+impl Nav {
+    /// Creates the navigation at `first`, provides it through context and listens to `popstate`.
+    pub fn install(first: Screen) -> Nav {
+        let nav = Nav {
+            screen: RwSignal::new(first.clone()),
+            index: RwSignal::new(0),
+            history: StoredValue::new_local(History::new(first)),
+            moves: RwSignal::new(Vec::new()),
+            handler: StoredValue::new_local(None),
+            token: StoredValue::new(0),
+        };
+        replace_entry(0);
+        NAV.with(|n| n.set(Some(nav)));
+        provide_context(nav);
+        let handle = window_event_listener(leptos::ev::popstate, move |_| nav.on_popstate());
+        // The listener lives as long as the page.
+        std::mem::forget(handle);
+        nav
+    }
+
+    /// The screen to show.
+    pub fn screen(&self) -> ReadSignal<Screen> {
+        self.screen.read_only()
+    }
+
+    /// True when the system back or the back move has a pumpen screen to go to.
+    pub fn can_back(&self) -> bool {
+        self.index.get() > 0
+    }
+
+    fn show(&self) {
+        let (screen, index) = self.history.with_value(|h| (h.current().clone(), h.index));
+        self.index.set(index);
+        self.screen.set(screen);
+    }
+
+    fn on_popstate(&self) {
+        let known = self
+            .history
+            .try_update_value(|h| h.go_to(entry_index()))
+            .unwrap_or(true);
+        if !known {
+            replace_entry(0);
+        }
+        self.show();
+    }
+
+    fn navigate(&self, screen: Screen) {
+        if self.screen.get_untracked() == screen {
+            return;
+        }
+        self.history.update_value(|h| h.push(screen));
+        push_entry(self.history.with_value(|h| h.index));
+        self.show();
+    }
+
+    fn replace(&self, screen: Screen) {
+        self.history.update_value(|h| h.replace(screen));
+        self.show();
+    }
+
+    fn back(&self) {
+        if self.index.get_untracked() > 0
+            && let Some(h) = browser_history()
+        {
+            let _ = h.back();
+            return;
+        }
+        // Nothing before this screen (the app opened here): go home instead of leaving.
+        if self.screen.get_untracked() != Screen::Home {
+            self.replace(Screen::Home);
+        }
+    }
+
+    /// The moves the magic button offers: the screen's own, plus Back on Left when the screen
+    /// did not register a Left of its own and there is a screen to go back to.
+    pub fn moves(&self) -> Signal<Vec<MoveSpec>> {
+        let nav = *self;
+        Signal::derive(move || {
+            let mut moves = nav.moves.get();
+            if !moves.iter().any(|m| m.direction == Direction::Left) && nav.can_back() {
+                moves.insert(
+                    0,
+                    MoveSpec {
+                        direction: Direction::Left,
+                        label: "Back".to_string(),
+                    },
+                );
+            }
+            moves
+        })
+    }
+
+    /// Runs a confirmed move of the magic button.
+    pub fn on_move(&self, direction: Direction) {
+        let registered = self
+            .moves
+            .with_untracked(|m| m.iter().any(|m| m.direction == direction));
+        if registered && let Some(handler) = self.handler.get_value() {
+            handler(direction);
+        } else if direction == Direction::Left {
+            self.back();
+        }
+    }
+}
+
+fn nav() -> Nav {
+    NAV.with(|n| n.get())
+        .expect("Nav::install runs before any screen")
+}
+
+/// Opens `screen` and adds a history entry, so the system back returns here.
+pub fn navigate(screen: Screen) {
+    nav().navigate(screen);
+}
+
+/// Opens `screen` in place of the current one, without a history entry. For a screen the user
+/// must not return to, such as the first-start screen once a person exists.
+pub fn replace(screen: Screen) {
+    nav().replace(screen);
+}
+
+/// Goes back one screen, like the system back.
+pub fn back() {
+    nav().back();
+}
+
+/// Registers what the magic button's directions do on the calling screen, and clears them when
+/// the screen goes away. A Left move that is not registered goes back; register Left to
+/// override its label and action.
+pub fn use_moves(moves: Vec<MoveSpec>, on_move: impl Fn(Direction) + 'static) {
+    let nav = nav();
+    let token = nav.token.try_update_value(|t| {
+        *t = t.wrapping_add(1);
+        *t
+    });
+    let token = token.unwrap_or_default();
+    nav.moves.set(moves);
+    nav.handler.set_value(Some(Rc::new(on_move)));
+    on_cleanup(move || {
+        // A newer screen may already have registered its moves.
+        if nav.token.try_get_value() == Some(token) {
+            nav.moves.set(Vec::new());
+            nav.handler.set_value(None);
+        }
+    });
+}
+
+/// Registers Left = Back and nothing else. What a stub screen needs.
+pub fn use_back_move() {
+    use_moves(
+        vec![MoveSpec {
+            direction: Direction::Left,
+            label: "Back".to_string(),
+        }],
+        |_| back(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workout(id: &str) -> Screen {
+        Screen::Workout(RecordId::new(id))
+    }
+
+    #[test]
+    fn push_adds_entries_and_back_returns() {
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Backup);
+        h.push(workout("w"));
+        assert_eq!(h.index, 2);
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Backup);
+        assert!(h.go_to(0));
+        assert_eq!(h.current(), &Screen::Home);
+    }
+
+    #[test]
+    fn push_after_back_drops_the_screens_ahead() {
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Backup);
+        h.push(Screen::PlanWizard);
+        h.go_to(1);
+        h.push(Screen::StartWorkout);
+        assert_eq!(
+            h.entries,
+            vec![Screen::Home, Screen::Backup, Screen::StartWorkout]
+        );
+    }
+
+    #[test]
+    fn replace_keeps_the_depth() {
+        let mut h = History::new(Screen::FirstStart);
+        h.replace(Screen::Home);
+        assert_eq!(h.index, 0);
+        assert_eq!(h.current(), &Screen::Home);
+    }
+
+    #[test]
+    fn unknown_index_starts_over_at_home() {
+        let mut h = History::new(workout("w"));
+        assert!(!h.go_to(5));
+        assert_eq!(h.current(), &Screen::Home);
+        assert_eq!(h.index, 0);
+    }
+}

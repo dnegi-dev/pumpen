@@ -1,1 +1,75 @@
 //! App root. Owned by task #37.
+//!
+//! Opens the database, then shows the screen for the current navigation state with the single
+//! magic button on top. Screens only combine `pumpen-ui` components.
+
+use leptos::prelude::*;
+use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::magic_button::MagicButton;
+use pumpen_ui::style::Styles;
+use pumpen_ui::text::{Heading, Text};
+
+use crate::nav::{Nav, Screen};
+use crate::screens;
+use crate::state::AppState;
+
+#[derive(Clone)]
+enum Boot {
+    Loading,
+    Failed(String),
+    Ready(AppState, Screen),
+}
+
+/// The app: styles, then the shell once the database is open.
+#[component]
+pub fn App() -> impl IntoView {
+    let boot = RwSignal::new_local(Boot::Loading);
+    wasm_bindgen_futures::spawn_local(async move {
+        boot.set(match AppState::open().await {
+            Ok((state, screen)) => Boot::Ready(state, screen),
+            Err(e) => Boot::Failed(e.to_string()),
+        });
+    });
+    view! {
+        <Styles />
+        {move || match boot.get() {
+            Boot::Loading => view! { <Page><Text>"Loading"</Text></Page> }.into_any(),
+            Boot::Failed(message) => view! {
+                <Page>
+                    <Stack>
+                        <Heading>"pumpen cannot open its data"</Heading>
+                        <Text>{message}</Text>
+                    </Stack>
+                </Page>
+            }
+            .into_any(),
+            Boot::Ready(state, screen) => view! { <Shell state=state screen=screen /> }.into_any(),
+        }}
+    }
+}
+
+/// Provides the state and navigation, shows the current screen and the magic button.
+#[component]
+fn Shell(state: AppState, screen: Screen) -> impl IntoView {
+    let hold_time = state.hold_time;
+    provide_context(state);
+    let nav = Nav::install(screen);
+    let current = nav.screen();
+    view! {
+        {move || match current.get() {
+            Screen::Home => screens::home::View().into_any(),
+            Screen::FirstStart => screens::first_start::View().into_any(),
+            Screen::Identify(_) => screens::identify::View().into_any(),
+            Screen::Machine(_) => screens::machine::View().into_any(),
+            Screen::StartWorkout => screens::start::View().into_any(),
+            Screen::Workout(_) => screens::workout::View().into_any(),
+            Screen::PlanWizard => screens::plan::View().into_any(),
+            Screen::Backup => screens::backup::View().into_any(),
+        }}
+        <MagicButton
+            moves=nav.moves()
+            hold_ms=Signal::from(hold_time)
+            on_move=Callback::new(move |direction| nav.on_move(direction))
+        />
+    }
+}
