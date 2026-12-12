@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/pumpen-core", "crates/pumpen-ui", "crates/pumpen-web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+# Dependencies are declared up front so parallel tasks do not all edit the manifests
+# (docs/tasks/v0.1-plan.md). Remove this once v0.1 uses all of them.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
