@@ -95,11 +95,17 @@ pub(crate) fn gray_pixels(
     // Sizes are at most a few thousand pixels here, so the i32 conversion cannot fail in practice.
     let w = i32::try_from(width).unwrap_or(i32::MAX);
     let h = i32::try_from(height).unwrap_or(i32::MAX);
-    let data = ctx
-        .get_image_data(0, 0, w, h)
-        .map_err(browser_error)?
-        .data();
-    rgba_to_gray(width, height, &data.0).map_err(|e| ImageError::Browser(e.to_string()))
+    // `get_image_data` is an unstable web-sys API. Calling it through `Reflect` avoids the global
+    // `web_sys_unstable_apis` cfg, which changes other web-sys signatures workspace-wide.
+    let args = js_sys::Array::of4(&0.into(), &0.into(), &w.into(), &h.into());
+    let method = js_sys::Reflect::get(ctx, &"getImageData".into()).map_err(browser_error)?;
+    let method: js_sys::Function = method
+        .dyn_into()
+        .map_err(|_| ImageError::Browser("getImageData missing".to_string()))?;
+    let image_data = method.apply(ctx, &args).map_err(browser_error)?;
+    let pixels = js_sys::Reflect::get(&image_data, &"data".into()).map_err(browser_error)?;
+    let data = js_sys::Uint8ClampedArray::new(&pixels).to_vec();
+    rgba_to_gray(width, height, &data).map_err(|e| ImageError::Browser(e.to_string()))
 }
 
 /// A new canvas of the given size and its 2D context. Shared with the live camera view.

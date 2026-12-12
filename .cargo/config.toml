@@ -1,5 +1,0 @@
-# web-sys marks `CanvasRenderingContext2d::get_image_data` as unstable: it needs this cfg (ADR 0007).
-# It is set for every target, not only wasm32: `cargo clippy --workspace` also compiles the
-# browser adapters on the host, and the call must compile there too.
-[build]
-rustflags = ["--cfg=web_sys_unstable_apis"]
