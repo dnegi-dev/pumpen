@@ -44,4 +44,9 @@ Scanning a machine's QR code or typing its number leads straight to its exercise
 
 ## Deviations
 
-none
+- **Active gym.** The shell has no active-gym state yet (the start-workout screen, #42, owns the position and picking flow). The screen uses the gym of the running workout; with no workout it uses the only gym, or asks which gym with a list (`order_for_picking`). It does not take a position fix. When #42 stores an active gym, this lookup should read it.
+- **Pick intent.** `nav.rs` has no way to return a value. For `IdentifyIntent::Pick` the screen stores the machine id and goes back; the plan wizard (#44) reads it once with `screens::identify::take_picked_machine()`. If a machine has several exercises, the wizard asks (as its spec says).
+- **Intent source.** `app.rs` calls `identify::View()` without the intent, so the screen reads it from `Nav::screen()`.
+- **Open intent replaces the screen.** A known machine opens with `replace`, so Back from the machine goes to where Identify was opened, not to the camera.
+- **Catalog pre-fill.** The built-in catalog has no models yet, so this path is covered by core tests only. The screen creates the catalog model's exercise when the machine has none.
+- **No change to other files.** No missing `pumpen-ui` component was found. The raw QR text is shown on the confirm and link steps; the copy button belongs to the machine screen (#41).
