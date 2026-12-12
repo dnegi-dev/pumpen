@@ -39,4 +39,8 @@ pumpen can be installed to the home screen on iOS and Android, starts offline, a
 
 ## Deviations
 
-none
+- `pwa.rs` reads the worker state via `js_sys::Reflect` because the web-sys feature `ServiceWorkerState` is not declared in the scaffold's `Cargo.toml`, which this task does not own.
+- `pwa.rs` carries `#![allow(dead_code)]` until the shell task (#37) calls it; remove it there.
+- `sw.js` finds the hashed files to precache by reading the file names out of `index.html` at install time, because Trunk hashes them. Everything is cached under `pumpen-v1`; bump that name to force a refresh.
+- No `actions/configure-pages` step: it is not needed for a Trunk build. Verified SHAs (lightweight tags, so the tag commit): `upload-pages-artifact` v5.0.0 and `deploy-pages` v5.0.1.
+- Checked locally in headless Chromium (build served under `/pumpen/`, with a temporary call to `register_service_worker()` in `main`, not committed): the worker registers, precaches, controls the page after a reload and the app starts offline. Not checked: the update flow (`update_available()`, `apply_update()`), installation on iPhone and Android, and the deploy workflow itself. These need the phone and a run on `main`.
