@@ -1,0 +1,11 @@
+//! Screens. They combine `pumpen-ui` components and use no HTML tags. Each file is owned by one task.
+
+pub mod backup;
+pub mod first_start;
+pub mod home;
+pub mod identify;
+pub mod machine;
+pub mod plan;
+pub mod reminder;
+pub mod start;
+pub mod workout;

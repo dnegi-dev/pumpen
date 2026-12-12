@@ -1,0 +1,15 @@
+//! Generic Leptos components of pumpen. No domain words, no dependency on `pumpen-core` (ADR 0010).
+//!
+//! Every module below is owned by one task and starts empty; see `docs/tasks/v0.1-plan.md`.
+
+pub mod avatar;
+pub mod camera;
+pub mod carousel;
+pub mod feedback;
+pub mod gesture;
+pub mod input;
+pub mod layout;
+pub mod magic_button;
+pub mod style;
+pub mod text;
+pub mod wizard;

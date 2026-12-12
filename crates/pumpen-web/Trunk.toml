@@ -1,0 +1,5 @@
+# Run Trunk from this folder: `cd crates/pumpen-web && trunk build --release --locked`.
+# Trunk finds the root package from the working directory, not from the workspace root.
+[build]
+target = "index.html"
+dist = "../../dist"

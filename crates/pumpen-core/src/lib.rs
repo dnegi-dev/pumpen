@@ -1,0 +1,24 @@
+//! Pure domain crate of pumpen: rules, records and ports. No browser or UI code (ADR 0001).
+//!
+//! Every module below is owned by one task and starts empty; see `docs/tasks/v0.1-plan.md`.
+
+pub mod backup;
+pub mod catalog;
+pub mod csv;
+pub mod exercise;
+pub mod gym;
+pub mod kinds;
+pub mod logging;
+pub mod machine;
+pub mod memory;
+pub mod migration;
+pub mod person;
+pub mod plan;
+pub mod ports;
+pub mod qr;
+pub mod record;
+pub mod settings;
+pub mod testing;
+pub mod units;
+pub mod weights;
+pub mod workout;

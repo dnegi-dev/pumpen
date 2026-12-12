@@ -6,7 +6,7 @@ Instructions for AI agents working in this repository. This file grows as the ar
 
 - Open every pull request **ready for review, never as a draft**. GitHub refuses auto-merge on drafts.
 - Right after opening it, enable **squash auto-merge**. The PR then merges by itself once the required check `markdownlint` is green, and GitHub deletes the branch.
-- Before pushing, run the same check locally: `npx --yes markdownlint-cli2@0.24.2 "**/*.md"`.
+- Before pushing, run the same checks locally: `npx --yes markdownlint-cli2@0.24.2 "**/*.md"` and, once Rust code changed, the Rust commands below.
 - Fill in the [PR template](.github/pull_request_template.md). If the PR finishes a task, complete the [Definition of Done](docs/definition-of-done.md) checklist; otherwise delete it.
 
 ## Dependencies
@@ -26,3 +26,17 @@ Instructions for AI agents working in this repository. This file grows as the ar
 - Implement only issues that carry the label `ready`. The owner sets it.
 - One task = one PR. The PR says `Closes #NNNN` and fills in the spec's "Deviations" section.
 - Tasks for a release are mapped in [docs/tasks/v0.1-plan.md](docs/tasks/v0.1-plan.md): waves, dependencies and the rules for working in parallel. Start a task only when everything it depends on is merged.
+
+## Rust
+
+- The toolchain is pinned in `rust-toolchain.toml`. Run these before pushing a PR with Rust changes (CI runs the same jobs: `fmt`, `clippy`, `test`, `trunk-build`):
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+- Trunk must run inside the app crate, because it finds the root package from the working directory: `cd crates/pumpen-web && trunk build --release --locked`. Trunk 0.22.2 is pinned in `.github/workflows/rust.yml`.
+- **Styling stays in Rust.** CSS is not a file ([ADR 0001](docs/adr/0001-rust-core-with-leptos-ui.md)). Each `pumpen-ui` module exports `pub const CSS: &str`, and `crates/pumpen-ui/src/style.rs` joins them.
+- **Parallel work:** one task owns its files only. Do not edit another task's file, a crate's `lib.rs`, or `style.rs`. Dependencies are declared up front; if you add one, pin it exactly and keep the list sorted. On a `Cargo.lock` conflict take `main`'s file and run `cargo check --workspace` (never `cargo update`). Details: [docs/tasks/v0.1-plan.md](docs/tasks/v0.1-plan.md).

@@ -1,0 +1,27 @@
+[package]
+name = "pumpen-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Generic components: never depend on pumpen-core or pumpen-web (ADR 0010).
+[dependencies]
+leptos = { version = "=0.8.23", features = ["csr"] }
+web-sys = { version = "=0.3.107", features = [
+    "Clipboard",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlVideoElement",
+    "PointerEvent",
+    "Window",
+] }

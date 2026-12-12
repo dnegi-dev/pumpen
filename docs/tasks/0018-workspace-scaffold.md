@@ -53,4 +53,9 @@ A Cargo workspace with the three crates builds, tests and lints in CI, and every
 
 ## Deviations
 
-none
+- **Trunk runs in `crates/pumpen-web`.** Trunk 0.22.2 finds the root package from the working directory, so a root `index.html` fails with "could not find the root package". `index.html` and a `Trunk.toml` (`dist = "../../dist"`) are in `crates/pumpen-web/`, and the build command is `cd crates/pumpen-web && trunk build --release --locked`. Task #22 owns these two files at that path.
+- **Toolchain 1.100.1** (newest stable on 2026-12-12). It has a new `unused_dependencies` cargo lint that warns for dependencies declared up front, so the workspace sets `[workspace.lints.cargo] unused_dependencies = "allow"` with a comment to remove it when v0.1 uses them all. The `web-sys` feature list was adjusted: `Coordinates`, `Blob` and `BlobPropertyBag` were added and `Position`-style names follow the current `web-sys` naming.
+- **Web crate has no `lib.rs`.** `pumpen-web` is a binary, so its modules are declared in `main.rs`. The rule "do not edit `lib.rs`" applies to `main.rs` of `pumpen-web` as well, except for the shell task (#37) which owns it.
+- **Extra files:** `.gitignore` (`/target`, `/dist`), `Cargo.lock`, and ADR 0011 (`docs/adr/0011-web-platform-crates.md`).
+- **Trunk install in CI** downloads the pinned release tarball from GitHub and checks its SHA-256 instead of using a third-party action.
+- **Ruleset:** the four checks are not required yet; they can be added after this PR's first run.
