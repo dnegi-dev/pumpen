@@ -44,4 +44,10 @@ A live camera view can scan QR codes, falls back to a photo when the camera does
 
 ## Deviations
 
-none
+- **`next_code` is `async`.** It waits between frames (about 8 per second) and loops until a code is found or `stop()` is called, so it returns a future. Callers `await` it. The contract's `next_code(&self) -> Option<String>` is kept otherwise; it returns `None` only after `stop()`. Affects the identify screen (#40).
+- **`ScanSession::start` waits for the first frame.** It returns `CameraError::NoFrames` after 3 s without a frame and releases the stream. A camera that freezes after start is not detected. Not in the contract.
+- **The `web_sys_unstable_apis` cfg is set for every target** (`[build] rustflags` in `.cargo/config.toml`), not only wasm32. `cargo clippy --workspace` compiles `pumpen-web` on the host too, and `get_image_data` must compile there.
+- **Media element properties go through `js_sys::Reflect`** (`muted`, `srcObject`, `readyState`). Their web-sys methods need the `HtmlMediaElement` feature, which `pumpen-web/Cargo.toml` does not enable. That file is not this task's, so the feature is not added here. A later task may add it and switch to the methods.
+- **Where the contract types live.** `CameraError` is in `platform/camera.rs`. `ImageError` (`Unreadable`, `Browser`) and `decode_photo` / `scale_to_square_jpeg` are in `platform/image.rs`. The image module also exports `pub(crate)` canvas helpers for the camera module.
+- **Sizes chosen:** live frames are scaled so the longer side is at most 800 px before decoding. A photo for `decode_photo` is scaled to at most 1600 px on its longer side. `scale_to_square_jpeg` fills transparent areas with white, because JPEG has no alpha.
+- **Clippy on `main` fails in files this task does not own.** `carousel.rs`, `input.rs` and `magic_button.rs` (`unnecessary_cast`, `useless_conversion`) fail `cargo clippy -D warnings` with Rust 1.100.1. This PR leaves them unchanged. The owners of those tasks need to fix them before the `clippy` CI job goes green.
