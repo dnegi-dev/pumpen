@@ -45,4 +45,12 @@ Screens can collect text, step through a list of values with one swipe, toggle, 
 
 ## Deviations
 
-none
+- **Stepping needs no hold** (as the spec assumed): a `ValueField` swipe or − / + press changes the value at once. The owner may overrule this; the hold would then go into `ValueField` using the gesture engine's `DragState`.
+- `ValueField.selected` is `Option<usize>`: `None` means a typed value that is not in the list, shown with `custom_label`. From `None`, swipe up or + goes to the first entry and swipe down or − to the last.
+- A swipe up steps to the next entry, a swipe down to the previous one.
+- `ValueField` also takes `inputmode` (keyboard of the typed value) and `decrease_label` / `increase_label` (accessible names of the buttons), all optional.
+- `Choice` and `ValueField` use indexes; `ColorChoice` uses the `#rrggbb` string itself. `Toggle` and the chooser components take an `on_change` / `on_select` callback next to the signal, so the screen owns the state.
+- `FileInput` takes a `label` for its button and renders a `<label>` styled as a button around a visually hidden file input, so iOS opens the picker without JavaScript.
+- `StepView.count` is a plain number, `index` and `title` are signals.
+- Added the web-sys feature `SubmitEvent` to `crates/pumpen-ui/Cargo.toml`.
+- Checked in headless Chromium with touch emulation (not on a real phone, not on iOS): step by swipe and buttons, ends hold, horizontal and short swipes ignored, swipe starting 5 px from the edge ignored, tap opens the input with focus and `on_edit` gets the typed text, toggle, choice, color, file selection via `setInputFiles`, `capture`/`accept` attributes present. Not checked: the camera or gallery opening, the iOS keyboard and the no-zoom behavior (fonts are at least 16 px, but this is unverified on iOS).

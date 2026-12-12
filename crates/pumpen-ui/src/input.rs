@@ -1,4 +1,585 @@
-//! Input components. Owned by task #31.
+//! Input components: text field, value field, toggle, choice, color choice and file input.
+//! Generic, no domain words (ADR 0010).
+//!
+//! A `ValueField` steps through a list of labels with one swipe. Stepping is data entry and
+//! needs no hold (see the spec's "Deviations"); the swipe rules come from `gesture::classify_swipe`.
+
+use crate::gesture::{Direction, Point, SwipeConfig, classify_swipe};
+use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
 
 /// CSS of this module, collected by `style::stylesheet`.
-pub const CSS: &str = "";
+pub const CSS: &str = r##"
+.pu-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pu-field-label {
+  font-size: var(--pu-text-caption);
+  color: var(--pu-muted);
+}
+.pu-input {
+  box-sizing: border-box;
+  min-height: var(--pu-touch);
+  width: 100%;
+  padding: 0 var(--pu-pad);
+  border: 2px solid var(--pu-muted);
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: max(16px, var(--pu-text));
+}
+.pu-input:focus {
+  outline: none;
+  border-color: var(--pu-primary);
+}
+.pu-value-field {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: var(--pu-gap-s);
+}
+.pu-value-step {
+  flex: none;
+  box-sizing: border-box;
+  width: 64px;
+  min-height: 64px;
+  border: 0;
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: var(--pu-text-large);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pu-value-step:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pu-value-zone {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pu-value-text {
+  font-size: var(--pu-text-large);
+  font-weight: 700;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--pu-gap-s);
+}
+.pu-value-zone-editing {
+  touch-action: auto;
+}
+.pu-value-zone-editing .pu-value-text {
+  visibility: hidden;
+}
+.pu-value-edit {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 2px solid var(--pu-primary);
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: max(16px, var(--pu-text-large));
+  font-weight: 700;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.pu-value-zone-editing .pu-value-edit {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pu-value-edit:focus {
+  outline: none;
+}
+.pu-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pu-gap-m);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--pu-touch);
+  padding: 0 var(--pu-pad);
+  border: 0;
+  border-radius: var(--pu-radius);
+  background: var(--pu-surface);
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: var(--pu-text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pu-toggle-track {
+  flex: none;
+  position: relative;
+  width: 52px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--pu-muted);
+  transition: background-color var(--pu-ease);
+}
+.pu-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--pu-fg);
+  transition: transform var(--pu-ease);
+}
+.pu-toggle-on .pu-toggle-track {
+  background: var(--pu-primary);
+}
+.pu-toggle-on .pu-toggle-knob {
+  transform: translateX(22px);
+}
+.pu-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--pu-gap-s);
+}
+.pu-chip {
+  box-sizing: border-box;
+  min-height: var(--pu-touch);
+  min-width: var(--pu-touch);
+  padding: 0 var(--pu-pad);
+  border: 2px solid var(--pu-muted);
+  border-radius: calc(var(--pu-touch) / 2);
+  background: transparent;
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: var(--pu-text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pu-chip-selected {
+  border-color: var(--pu-primary);
+  background: var(--pu-primary);
+  color: var(--pu-primary-fg);
+}
+.pu-swatch {
+  box-sizing: border-box;
+  width: var(--pu-touch);
+  height: var(--pu-touch);
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pu-swatch-selected {
+  border-color: var(--pu-fg);
+  box-shadow: 0 0 0 2px var(--pu-bg) inset;
+}
+.pu-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pu-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pu-file-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+"##;
+
+/// A single-line text input with a label. Its font is at least 16 px so iOS does not zoom
+/// the page on focus. `inputmode` and `enterkeyhint` are passed to the browser as given.
+#[component]
+pub fn TextField(
+    #[prop(into)] label: String,
+    #[prop(into)] value: Signal<String>,
+    on_input: Callback<String>,
+    #[prop(into, optional)] placeholder: String,
+    #[prop(into, default = "text".to_string())] inputmode: String,
+    #[prop(into, default = "done".to_string())] enterkeyhint: String,
+) -> impl IntoView {
+    view! {
+        <label class="pu-field">
+            <span class="pu-field-label">{label}</span>
+            <input
+                class="pu-input"
+                type="text"
+                placeholder=placeholder
+                inputmode=inputmode
+                enterkeyhint=enterkeyhint
+                prop:value=move || value.get()
+                on:input=move |ev| on_input.run(event_target_value(&ev))
+            />
+        </label>
+    }
+}
+
+/// The index after one step, or `None` when the value stays (at an end, or the list is empty).
+/// From a value that is not in the list (`None`), either direction goes to the nearest end:
+/// up to the first entry, down to the last.
+fn step_index(current: Option<usize>, len: usize, up: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match (current, up) {
+        (None, true) => Some(0),
+        (None, false) => Some(len - 1),
+        (Some(i), true) if i + 1 < len => Some(i + 1),
+        (Some(i), false) if i > 0 => Some(i - 1),
+        _ => None,
+    }
+}
+
+/// How far a pointer may move and still count as a tap, in CSS px.
+const TAP_SLOP_PX: f64 = 10.0;
+
+fn viewport_width() -> f64 {
+    window()
+        .inner_width()
+        .ok()
+        .and_then(|w| w.as_f64())
+        .unwrap_or(f64::MAX)
+}
+
+/// Steps through a list of labels. Swipe up (or press +) for the next entry, swipe down
+/// (or press -) for the previous one; at the ends the value stays. Swipes that start within
+/// 48 CSS px of the left or right screen edge are ignored. No hold is needed.
+///
+/// `selected` is `None` for a value that is not in the list, e.g. one typed by the user; then
+/// `custom_label` is shown. With `on_edit`, a tap on the value opens a text input, and
+/// submitting it calls `on_edit` with the text.
+#[component]
+pub fn ValueField(
+    #[prop(into)] labels: Signal<Vec<String>>,
+    #[prop(into)] selected: Signal<Option<usize>>,
+    on_change: Callback<usize>,
+    #[prop(optional)] on_edit: Option<Callback<String>>,
+    #[prop(into, optional)] custom_label: Signal<String>,
+    #[prop(into, default = "text".to_string())] inputmode: String,
+    #[prop(into, default = "Less".to_string())] decrease_label: String,
+    #[prop(into, default = "More".to_string())] increase_label: String,
+) -> impl IntoView {
+    let start: RwSignal<Option<Point>> = RwSignal::new(None);
+    let editing = RwSignal::new(false);
+    let draft = RwSignal::new(String::new());
+    let input_ref = NodeRef::<leptos::html::Input>::new();
+
+    let shown = move || match selected.get() {
+        Some(i) => labels.get().get(i).cloned().unwrap_or_default(),
+        None => custom_label.get(),
+    };
+    let step = move |up: bool| {
+        if let Some(i) = step_index(
+            selected.get_untracked(),
+            labels.with_untracked(Vec::len),
+            up,
+        ) {
+            on_change.run(i);
+        }
+    };
+    let at_start = move || selected.get() == Some(0);
+    let at_end = move || {
+        selected
+            .get()
+            .is_some_and(|i| i + 1 >= labels.with(Vec::len))
+    };
+
+    let begin_edit = move || {
+        let text = shown();
+        draft.set(text.clone());
+        editing.set(true);
+        if let Some(input) = input_ref.get_untracked() {
+            input.set_value(&text);
+            // Focus inside the tap handler, or iOS does not open the keyboard.
+            let _ = input.focus();
+            input.select();
+        }
+    };
+
+    let on_down = move |ev: web_sys::PointerEvent| {
+        if editing.get_untracked() {
+            return;
+        }
+        start.set(Some(Point {
+            x: ev.client_x() as f64,
+            y: ev.client_y() as f64,
+        }));
+        if let Some(target) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = target.set_pointer_capture(ev.pointer_id());
+        }
+    };
+    let on_up = move |ev: web_sys::PointerEvent| {
+        let Some(from) = start.get_untracked() else {
+            return;
+        };
+        start.set(None);
+        let to = Point {
+            x: ev.client_x() as f64,
+            y: ev.client_y() as f64,
+        };
+        let swipe = classify_swipe(
+            from,
+            to,
+            viewport_width(),
+            &[Direction::Up, Direction::Down],
+            SwipeConfig::default(),
+        );
+        match swipe {
+            Some(Direction::Up) => step(true),
+            Some(Direction::Down) => step(false),
+            _ => {
+                let moved = (to.x - from.x).hypot(to.y - from.y);
+                if moved <= TAP_SLOP_PX && on_edit.is_some() {
+                    begin_edit();
+                }
+            }
+        }
+    };
+
+    let submit = move |ev: web_sys::SubmitEvent| {
+        ev.prevent_default();
+        editing.set(false);
+        if let (Some(cb), Some(input)) = (on_edit, input_ref.get_untracked()) {
+            let text = input.value();
+            let _ = input.blur();
+            cb.run(text);
+        }
+    };
+
+    view! {
+        <div class="pu-value-field">
+            <button
+                type="button"
+                class="pu-value-step"
+                aria-label=decrease_label
+                disabled=at_start
+                on:click=move |_| step(false)
+            >
+                "\u{2212}"
+            </button>
+            <div
+                class="pu-value-zone"
+                class:pu-value-zone-editing=move || editing.get()
+                on:pointerdown=on_down
+                on:pointerup=on_up
+                on:pointercancel=move |_| start.set(None)
+            >
+                <span class="pu-value-text">{shown}</span>
+                <form on:submit=submit>
+                    <input
+                        node_ref=input_ref
+                        class="pu-value-edit"
+                        type="text"
+                        inputmode=inputmode
+                        enterkeyhint="done"
+                        prop:value=move || draft.get()
+                        on:input=move |ev| draft.set(event_target_value(&ev))
+                        on:blur=move |_| editing.set(false)
+                    />
+                </form>
+            </div>
+            <button
+                type="button"
+                class="pu-value-step"
+                aria-label=increase_label
+                disabled=at_end
+                on:click=move |_| step(true)
+            >
+                "+"
+            </button>
+        </div>
+    }
+}
+
+/// A switch with a label.
+#[component]
+pub fn Toggle(
+    #[prop(into)] label: String,
+    #[prop(into)] checked: Signal<bool>,
+    on_change: Callback<bool>,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            role="switch"
+            class="pu-toggle"
+            class:pu-toggle-on=move || checked.get()
+            aria-checked=move || checked.get().to_string()
+            on:click=move |_| on_change.run(!checked.get_untracked())
+        >
+            <span>{label}</span>
+            <span class="pu-toggle-track">
+                <span class="pu-toggle-knob"></span>
+            </span>
+        </button>
+    }
+}
+
+/// Labeled options as chips; one can be selected. `selected` is the index, `None` for none.
+#[component]
+pub fn Choice(
+    #[prop(into)] options: Signal<Vec<String>>,
+    #[prop(into)] selected: Signal<Option<usize>>,
+    on_select: Callback<usize>,
+) -> impl IntoView {
+    view! {
+        <div class="pu-chips" role="radiogroup">
+            <For
+                each=move || options.get().into_iter().enumerate()
+                key=|(i, label)| (*i, label.clone())
+                children=move |(i, label)| {
+                    view! {
+                        <button
+                            type="button"
+                            role="radio"
+                            class="pu-chip"
+                            class:pu-chip-selected=move || selected.get() == Some(i)
+                            aria-checked=move || (selected.get() == Some(i)).to_string()
+                            on:click=move |_| on_select.run(i)
+                        >
+                            {label}
+                        </button>
+                    }
+                }
+            />
+        </div>
+    }
+}
+
+/// Color swatches given as `#rrggbb`; one can be selected. `selected` holds the chosen color.
+#[component]
+pub fn ColorChoice(
+    #[prop(into)] colors: Signal<Vec<String>>,
+    #[prop(into)] selected: Signal<String>,
+    on_select: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <div class="pu-chips" role="radiogroup">
+            <For
+                each=move || colors.get()
+                key=|color| color.clone()
+                children=move |color| {
+                    let picked = color.clone();
+                    let compare = color.clone();
+                    let is_selected = move || selected.get().eq_ignore_ascii_case(&compare);
+                    view! {
+                        <button
+                            type="button"
+                            role="radio"
+                            class="pu-swatch"
+                            class:pu-swatch-selected=is_selected.clone()
+                            aria-label=color.clone()
+                            aria-checked=move || is_selected().to_string()
+                            style:background-color=color
+                            on:click=move |_| on_select.run(picked.clone())
+                        ></button>
+                    }
+                }
+            />
+        </div>
+    }
+}
+
+/// A button that opens the file picker. `accept` is a file type filter such as `image/*`;
+/// `capture` (for example `user` or `environment`) asks phones to open the camera.
+/// `on_file` gets the chosen file.
+#[component]
+pub fn FileInput(
+    #[prop(into)] label: String,
+    on_file: Callback<web_sys::File>,
+    #[prop(into, optional)] accept: Option<String>,
+    #[prop(into, optional)] capture: Option<String>,
+) -> impl IntoView {
+    let on_change = move |ev: web_sys::Event| {
+        let Some(input) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        if let Some(file) = input.files().and_then(|files| files.get(0)) {
+            on_file.run(file);
+        }
+        // Clear it so choosing the same file again fires another change.
+        input.set_value("");
+    };
+    view! {
+        <label class="pu-button pu-button-primary pu-file-label">
+            {label}
+            <input
+                class="pu-file-input"
+                type="file"
+                accept=accept
+                capture=capture
+                on:change=on_change
+            />
+        </label>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_index;
+
+    #[test]
+    fn steps_by_one() {
+        assert_eq!(step_index(Some(2), 5, true), Some(3));
+        assert_eq!(step_index(Some(2), 5, false), Some(1));
+    }
+
+    #[test]
+    fn stays_at_the_ends() {
+        assert_eq!(step_index(Some(0), 5, false), None);
+        assert_eq!(step_index(Some(4), 5, true), None);
+        assert_eq!(step_index(Some(0), 5, true), Some(1));
+        assert_eq!(step_index(Some(4), 5, false), Some(3));
+    }
+
+    #[test]
+    fn a_typed_value_goes_to_the_nearest_end() {
+        assert_eq!(step_index(None, 5, true), Some(0));
+        assert_eq!(step_index(None, 5, false), Some(4));
+    }
+
+    #[test]
+    fn an_empty_list_never_steps() {
+        assert_eq!(step_index(None, 0, true), None);
+        assert_eq!(step_index(Some(0), 0, false), None);
+    }
+}
