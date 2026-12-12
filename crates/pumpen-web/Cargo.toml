@@ -15,6 +15,7 @@ js-sys = "=0.3.107"
 leptos = { version = "=0.8.23", features = ["csr"] }
 pumpen-core = { path = "../pumpen-core" }
 pumpen-ui = { path = "../pumpen-ui" }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
