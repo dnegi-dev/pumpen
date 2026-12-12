@@ -41,4 +41,7 @@ After installing, the user sets up everyone who trains on this phone (name, colo
 
 ## Deviations
 
-none
+- `AppSettings.last_gym` is not set. `AppSettings` does not exist in `pumpen-core` yet (it belongs to #38, not merged), so there is no type to write. #42 must treat a missing `last_gym` as "no gym used yet" until a later change sets it; the gym is saved and is the only one.
+- The Left move is registered only from the person step on. On the welcome step there is nothing to go back to, and the shell's own Back would open Home without a person.
+- A refused or failed position fix saves the gym without a position and shows no message (criterion 5). The fix is requested when Finish is held, not when the toggle is switched.
+- Not verified on a real phone: the camera capture for the photo and the real location prompt. A headless Chromium run covered the steps, refusal messages, going back to edit the same person, and the saved records.
