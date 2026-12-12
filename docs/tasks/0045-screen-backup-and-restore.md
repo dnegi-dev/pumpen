@@ -39,4 +39,10 @@ All data on the phone can be exported as a JSON backup or a sets CSV through the
 
 ## Deviations
 
-none
+- **No `Dialog` for the restore and clean-up confirm.** The `Dialog` layer (z-index 1000) covers the magic button (z-index 500), so a held move cannot be made while it is open, and a tap on a dialog button would break the AGENTS.md rule that every move changing data is held. The summary (date, workouts, sets, people) and the clean-up question show inline on the screen with a Cancel button; the magic button's right move, held, confirms. Left stays Back.
+- **Clean up** also needs the held right move, for the same reason.
+- **CSV columns.** The `workout` column holds the gym name of the workout (the spec lists no other workout label), and `date` is the UTC date of the workout start. The set number counts per workout and exercise, as specified, over all people of the workout.
+- **Stopped restore.** If the share sheet is closed during the export before a restore, nothing is replaced, because the current data is then not saved anywhere.
+- **Restore leaves the app state in sync:** the active person and running workout are re-read, and the app goes to the first-start screen if the file holds no person.
+- `storage/mod.rs` still needs `#![allow(dead_code, unused_imports)]` after this task, because `force_next_write_failure`, `Database::close` and one import in `database.rs` stay unused; `replace_all`, `export_all` and `purge_deleted` are now used. Left to task #72.
+- The export before a restore asks for the share sheet after reading the database, so on a strict browser the tap may have expired; the download fallback then still works. Not testable without a phone.
