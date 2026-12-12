@@ -42,4 +42,8 @@ A row of avatars where the middle one is large and the neighbours smaller and ti
 
 ## Deviations
 
-none
+- `Avatar` also has a small `AvatarSize` enum (`Small` 40 px, `Medium` 64 px, `Large` 96 px); the carousel draws every item as `Large` and scales the neighbours with CSS.
+- `Avatar.image` is a plain `Option<String>` prop (pass `None` or `Some(src)`), not `Into`.
+- When `items` changes, the carousel keeps the same item selected by its `key` (it moves `selected` if the item's index shifts) and clamps `selected` if that item is gone. The spec only asked that `selected` is not lost.
+- Only the selected avatar can be dragged down or up; neighbours are not draggable.
+- Added the `Performance` web-sys feature to `crates/pumpen-ui/Cargo.toml` for the timestamps the gesture engine needs.
