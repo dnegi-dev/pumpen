@@ -39,4 +39,9 @@ A plan is created step by step by identifying machines (scan or number) instead 
 
 ## Deviations
 
-none
+- The draft (name, steps, the pending machine) lives in a `thread_local` in `plan.rs`, because the screen is rebuilt when the identify screen goes back. It is kept only while the identify screen is open and dropped otherwise.
+- A plan without a name or without steps is refused when Next is held on the step that needs it (name on step 1, steps on step 2), not only on the last step; the last step checks again with the core `validate`.
+- Opening a saved plan loads it into the wizard (at the add-exercises step) and saving puts the same record, so it is an edit, not a copy. Delete asks first in a dialog, then soft-deletes.
+- A machine without a live exercise is refused with a message instead of offering an empty choice.
+- Order and remove use plain Up, Down and Remove buttons, not a swipe, since `pumpen-ui` has no reorder component. No component was missing for the screen itself.
+- The magic button overlapping the end of a scrolled page is not worked around (a later UI task).
