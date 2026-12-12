@@ -14,6 +14,11 @@ Instructions for AI agents working in this repository. This file grows as the ar
 - Pin every dependency to an exact version ([ADR 0002](docs/adr/0002-pin-dependencies-and-cache-in-ci.md)). GitHub Actions use a full commit SHA plus a `# vX.Y.Z` comment, and only GitHub's own `actions/*` are allowed. Crates use `=x.y.z` with `Cargo.lock` committed, and cargo runs with `--locked` in CI. Tools and the toolchain use exact versions.
 - Never enable auto-merge on Dependabot PRs. The owner merges them.
 
+## UI
+
+- Every UI element is a generic component in `crates/pumpen-ui` ([ADR 0010](docs/adr/0010-generic-ui-components-in-pumpen-ui.md)). Screens in `pumpen-web` only combine components and use no HTML element tags in `view!`. If a component is missing, add it to `pumpen-ui` first, with no domain words in its name, props or text.
+- Gestures follow [ADR 0009](docs/adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md): the magic button's left move is always back, every move that changes data is held to confirm, and no swipe starts within 48 CSS px of the left or right edge.
+
 ## Tasks
 
 - Work is planned as tasks: a GitHub issue plus a spec from the [task template](docs/tasks/TEMPLATE.md), numbered after the issue (`docs/tasks/0012-…md` for issue #12).

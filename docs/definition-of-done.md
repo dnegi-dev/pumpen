@@ -21,7 +21,9 @@ The PR that adds the first Rust code also adds the four Rust checks to CI and to
 ## 2. Code
 
 - **Tests:** a bug fix adds a test that failed before the fix. A new domain rule in `pumpen-core` comes with unit tests. Refactors and small tweaks need no new tests.
-- **Crate boundary** ([ADR 0001](adr/0001-rust-core-with-leptos-ui.md)): `crates/pumpen-core/Cargo.toml` lists no crate that touches the browser or the UI (`leptos`, `web-sys`, `js-sys`, `wasm-bindgen`, `gloo-*`). `pumpen-web` depends on `pumpen-core`, never the reverse.
+- **Crate boundary** ([ADR 0001](adr/0001-rust-core-with-leptos-ui.md)): `crates/pumpen-core/Cargo.toml` lists no crate that touches the browser or the UI (`leptos`, `web-sys`, `js-sys`, `wasm-bindgen`, `gloo-*`). `pumpen-web` depends on `pumpen-core`, never the reverse. `crates/pumpen-ui/Cargo.toml` lists neither `pumpen-core` nor `pumpen-web`.
+- **UI components** ([ADR 0010](adr/0010-generic-ui-components-in-pumpen-ui.md)): screens in `pumpen-web` use no HTML element tags in `view!`, only `pumpen-ui` components. `pumpen-ui` uses no domain words.
+- **Gestures** ([ADR 0009](adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md)): every move that changes data goes through the magic button or the avatar carousel with hold to confirm. No swipe handler exists outside `pumpen-ui`.
 - **Rust only:** no JavaScript file or npm dependency beyond the [exceptions in ADR 0001](adr/0001-rust-core-with-leptos-ui.md#exceptions-to-rust-only). The service worker still has no imports and no domain logic.
 - **Dependencies:** every new crate has its own ADR. Every new or changed dependency is pinned exactly ([ADR 0002](adr/0002-pin-dependencies-and-cache-in-ci.md)): a commit SHA for actions, `=x.y.z` for crates, exact versions for tools. The Leptos version stays pinned.
 
