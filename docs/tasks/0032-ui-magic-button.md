@@ -43,4 +43,7 @@ A floating round button that is dragged in four directions, shows a legend when 
 
 ## Deviations
 
-none
+- Added the `Performance` feature to `web-sys` in `crates/pumpen-ui/Cargo.toml` (for `performance.now()`, the clock of the hold ring). No new crate.
+- The legend is toggled by a release that moved at most 10 CSS px; a longer movement in a disallowed direction neither moves the button nor toggles the legend.
+- `pointerdown` inside the 48 px edge guard is ignored without `preventDefault`, so the system keeps the gesture.
+- Checked in headless Chromium with emulated touch (criteria 1 to 5 and 7), not on a real iPhone; criterion 6 is left to the phone check.
