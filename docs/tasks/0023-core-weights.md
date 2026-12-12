@@ -45,4 +45,9 @@ All weight arithmetic and formatting is exact integer grams, a machine offers ex
 
 ## Deviations
 
-none
+No change to a Contract name. Choices the spec left open:
+
+- `generate_kg(start, step, count)` takes `start` and `step` as `Grams`. A kg value in grams is exact, so no rounding is needed.
+- `nearest(g)` returns `Grams`, not an `Option`, because a list is never empty. A tie goes to the smaller value.
+- `parse_kg` ignores spaces at the start and end. It rejects a missing digit on either side of the decimal mark (`5.`, `.5`) and a leading `+`.
+- `WeightListError` has the variants `Empty`, `NotStrictlyAscending { index }` and `OutOfRange` (a generated value does not fit in `u32`). Deserializing a `WeightList` runs the same check.
