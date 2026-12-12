@@ -42,4 +42,9 @@ Screens can be written without a single HTML tag, because every basic element ex
 
 ## Deviations
 
-none
+- The test in `style.rs` that asserted an empty stylesheet is no longer true once CSS exists. It is replaced by a test that checks the stylesheet is non-empty and contains the component classes. No test was removed or skipped.
+- Props not named in the spec: enums `Gap`, `Align`, `Justify`, `TextVariant` and `ButtonVariant` (with defaults), `Heading` takes `level` (default 2), `Image` takes `size` in CSS px (default 96), and `DialogAction` carries label, variant and handler.
+- `Button` and `ListItem` take a required `on_press` callback, not an optional one, because a tappable control without an action has no use.
+- `ListItem` shows its optional children after the tap area, not inside the button, so the children may hold their own buttons (a button inside a button is invalid HTML).
+- `Dialog` has no open prop: the caller renders it inside a `Show`.
+- **Phone checks not done.** Criteria 1 to 4 were not tried on an iPhone or an Android phone; no device was available to the agent. The 48 px target size is set in CSS (`--pu-touch`), not measured on a device.

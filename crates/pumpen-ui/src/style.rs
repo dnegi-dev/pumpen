@@ -3,6 +3,14 @@
 //! Each component module exports `pub const CSS: &str`. This function joins them in a fixed order;
 //! the `Styles` component (task #21) injects the result once.
 
+use leptos::prelude::*;
+
+/// Injects the whole stylesheet. Render it once, at the root of the app.
+#[component]
+pub fn Styles() -> impl IntoView {
+    view! { <style>{stylesheet()}</style> }
+}
+
 /// All component CSS joined into one string.
 pub fn stylesheet() -> String {
     let mut css = String::new();
@@ -23,7 +31,12 @@ mod tests {
     use super::stylesheet;
 
     #[test]
-    fn stylesheet_is_empty_until_components_add_css() {
-        assert!(stylesheet().is_empty());
+    fn stylesheet_has_the_component_classes() {
+        let css = stylesheet();
+        assert!(!css.is_empty());
+        assert!(css.contains(".pu-page"));
+        assert!(css.contains(".pu-button"));
+        assert!(css.contains(".pu-dialog"));
+        assert!(css.contains(".pu-list-item"));
     }
 }
