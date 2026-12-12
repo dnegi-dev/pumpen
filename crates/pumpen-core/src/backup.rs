@@ -1,1 +1,348 @@
 //! Backup file and reminder rule. Owned by task #28.
+//!
+//! The backup is one JSON file ([ADR 0004](../../../docs/adr/0004-json-backup-and-sets-csv-export.md)).
+//! It holds every store, soft-deleted records included, so a restore gives back the exact state.
+//! This module knows no concrete record type: it works on [`StoreData`] from the kernel.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::migration::{FORMAT_VERSION, MigrationError, StoreData, convert_to_current};
+use crate::record::{Timestamp, stores};
+
+/// Value of the `format` field in every backup file.
+pub const BACKUP_FORMAT: &str = "pumpen-backup";
+
+/// A reminder is due when the last JSON export is more than this many milliseconds old.
+const REMINDER_AFTER_MS: i64 = 7 * 86_400_000;
+
+/// The backup file as written and read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackupFile {
+    pub format: String,
+    pub format_version: u32,
+    pub app_version: String,
+    /// RFC 3339 UTC with milliseconds.
+    pub exported_at: String,
+    pub stores: StoreData,
+}
+
+/// Counts shown to the user before a restore. Live records only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSummary {
+    pub exported_at: String,
+    pub workouts: usize,
+    pub sets: usize,
+    pub people: usize,
+}
+
+/// A backup file read and converted to the current format version.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedBackup {
+    /// The file with its stores converted to the current version.
+    pub file: BackupFile,
+    pub summary: BackupSummary,
+}
+
+/// Why a backup file cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupError {
+    /// The text is not JSON.
+    NotJson,
+    /// JSON, but not a pumpen backup (wrong or missing `format`, or a malformed header or stores).
+    WrongFormat,
+    /// Written by a newer app: `file` is its format version, `supported` the current one.
+    Newer { file: u32, supported: u32 },
+    /// The stores could not be converted to the current version.
+    Migration(MigrationError),
+}
+
+impl fmt::Display for BackupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BackupError::NotJson => write!(f, "the file is not JSON"),
+            BackupError::WrongFormat => write!(f, "the file is not a pumpen backup"),
+            BackupError::Newer { file, supported } => write!(
+                f,
+                "the backup has format version {file}, newer than {supported}: update the app"
+            ),
+            BackupError::Migration(e) => write!(f, "the backup cannot be converted: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for BackupError {}
+
+/// Builds the file for the current format version. `stores` must contain every record,
+/// soft-deleted ones included.
+pub fn build_backup(app_version: &str, now: Timestamp, stores: StoreData) -> BackupFile {
+    BackupFile {
+        format: BACKUP_FORMAT.to_owned(),
+        format_version: FORMAT_VERSION,
+        app_version: app_version.to_owned(),
+        exported_at: now.to_rfc3339(),
+        stores,
+    }
+}
+
+/// Pretty-printed JSON text of the file.
+pub fn backup_to_json(file: &BackupFile) -> String {
+    // A BackupFile holds only strings, integers and JSON values, so serialization cannot fail.
+    serde_json::to_string_pretty(file).unwrap_or_default()
+}
+
+/// File name for a backup taken at `now`, from its UTC date.
+pub fn backup_file_name(now: Timestamp) -> String {
+    let (y, m, d) = now.to_utc_ymd();
+    format!("pumpen-backup-{y:04}-{m:02}-{d:02}.json")
+}
+
+/// Reads a backup file and converts it to the current format version.
+pub fn parse_backup(json: &str) -> Result<ParsedBackup, BackupError> {
+    parse_with_version(json, FORMAT_VERSION, convert_to_current)
+}
+
+/// [`parse_backup`] with the current version and the conversion passed in, so tests can use a
+/// test-only chain. The kernel's own chain is private to `migration`, so it is not reachable here.
+fn parse_with_version<F>(json: &str, current: u32, convert: F) -> Result<ParsedBackup, BackupError>
+where
+    F: FnOnce(u32, &mut StoreData) -> Result<(), MigrationError>,
+{
+    let value: Value = serde_json::from_str(json).map_err(|_| BackupError::NotJson)?;
+    if value.get("format").and_then(Value::as_str) != Some(BACKUP_FORMAT) {
+        return Err(BackupError::WrongFormat);
+    }
+    let version = value
+        .get("format_version")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or(BackupError::WrongFormat)?;
+    // Checked before the full decode, so a newer file is reported as newer even if its layout changed.
+    if version > current {
+        return Err(BackupError::Newer {
+            file: version,
+            supported: current,
+        });
+    }
+    let mut file: BackupFile =
+        serde_json::from_value(value).map_err(|_| BackupError::WrongFormat)?;
+    convert(file.format_version, &mut file.stores).map_err(BackupError::Migration)?;
+    file.format_version = current;
+
+    let summary = BackupSummary {
+        exported_at: file.exported_at.clone(),
+        workouts: count_live(&file.stores, stores::WORKOUTS),
+        sets: count_live(&file.stores, stores::SETS),
+        people: count_live(&file.stores, stores::PEOPLE),
+    };
+    Ok(ParsedBackup { file, summary })
+}
+
+/// Number of records in `store` whose `deleted_at` is absent or null.
+fn count_live(data: &StoreData, store: &str) -> usize {
+    data.get(store).map_or(0, |records| {
+        records
+            .iter()
+            .filter(|r| r.get("deleted_at").is_none_or(Value::is_null))
+            .count()
+    })
+}
+
+/// Whether to show the export reminder. Needs data; due when the last JSON export is missing
+/// or more than 7 days old.
+pub fn needs_reminder(has_data: bool, last_json_export: Option<Timestamp>, now: Timestamp) -> bool {
+    if !has_data {
+        return false;
+    }
+    match last_json_export {
+        None => true,
+        Some(last) => now.0.saturating_sub(last.0) > REMINDER_AFTER_MS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::migration::Step;
+    use serde_json::json;
+
+    /// 2026-12-12 00:00 UTC.
+    const DAY_2026_12_12: Timestamp = Timestamp(1_797_033_600_000);
+
+    fn sample_stores() -> StoreData {
+        let mut data = StoreData::new();
+        data.insert(
+            stores::WORKOUTS.into(),
+            vec![
+                json!({"id": "w1", "updated_at": 1, "deleted_at": null, "date": "2026-12-01"}),
+                json!({"id": "w2", "updated_at": 2, "deleted_at": null, "date": "2026-12-02"}),
+                json!({"id": "w3", "updated_at": 3, "deleted_at": null, "date": "2026-12-03"}),
+                json!({"id": "w4", "updated_at": 9, "deleted_at": 9, "date": "2026-12-04"}),
+            ],
+        );
+        data.insert(
+            stores::SETS.into(),
+            vec![json!({"id": "s1", "updated_at": 4, "deleted_at": null, "reps": 10})],
+        );
+        data.insert(
+            stores::PEOPLE.into(),
+            vec![json!({"id": "p1", "updated_at": 5, "name": "Ana", "weight_grams": 61250})],
+        );
+        data
+    }
+
+    fn fixture_v1() -> String {
+        json!({
+            "format": BACKUP_FORMAT,
+            "format_version": 1,
+            "app_version": "0.1.0",
+            "exported_at": "2026-12-01T10:00:00.000Z",
+            "stores": {
+                "workouts": [
+                    {"id": "w1", "updated_at": 1, "deleted_at": null},
+                    {"id": "w2", "updated_at": 2, "deleted_at": 3}
+                ]
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn backup_keeps_soft_deleted_records_and_round_trips() {
+        let input = sample_stores();
+        let text = backup_to_json(&build_backup("0.1.0", DAY_2026_12_12, input.clone()));
+        let parsed = parse_backup(&text).expect("own backup parses");
+
+        assert_eq!(parsed.file.stores, input);
+        let deleted = &parsed.file.stores[stores::WORKOUTS][3];
+        assert_eq!(deleted["id"], json!("w4"));
+        assert_eq!(deleted["deleted_at"], json!(9));
+        assert_eq!(parsed.file.format, BACKUP_FORMAT);
+        assert_eq!(parsed.file.format_version, FORMAT_VERSION);
+        assert_eq!(parsed.file.app_version, "0.1.0");
+        assert_eq!(parsed.file.exported_at, DAY_2026_12_12.to_rfc3339());
+    }
+
+    #[test]
+    fn older_version_is_converted_by_the_chain() {
+        // Test-only chain: version 1 to 2 adds a field to every workout.
+        let step: Step = |data: &mut StoreData| {
+            for record in data.entry(stores::WORKOUTS.into()).or_default() {
+                record["note"] = json!("converted");
+            }
+        };
+        let chain = |from: u32, data: &mut StoreData| {
+            if from == 1 {
+                step(data);
+            }
+            Ok(())
+        };
+
+        let parsed = parse_with_version(&fixture_v1(), 2, chain).expect("v1 converts");
+        assert_eq!(parsed.file.format_version, 2);
+        assert_eq!(
+            parsed.file.stores[stores::WORKOUTS][0]["note"],
+            json!("converted")
+        );
+        assert_eq!(parsed.summary.workouts, 1);
+    }
+
+    #[test]
+    fn version_1_fixture_parses_with_the_kernel_chain() {
+        let parsed = parse_backup(&fixture_v1()).expect("v1 fixture parses");
+        assert_eq!(parsed.file.format_version, FORMAT_VERSION);
+        assert_eq!(parsed.summary.exported_at, "2026-12-01T10:00:00.000Z");
+    }
+
+    #[test]
+    fn newer_version_is_refused() {
+        let newer = fixture_v1().replace("\"format_version\":1", "\"format_version\":3");
+        assert_eq!(
+            parse_with_version(&newer, 2, |_, _| Ok(())).map(|_| ()),
+            Err(BackupError::Newer {
+                file: 3,
+                supported: 2
+            })
+        );
+        let newer_real = fixture_v1().replace("\"format_version\":1", "\"format_version\":2");
+        assert_eq!(
+            parse_backup(&newer_real).map(|_| ()),
+            Err(BackupError::Newer {
+                file: 2,
+                supported: FORMAT_VERSION
+            })
+        );
+    }
+
+    #[test]
+    fn version_zero_is_a_migration_error() {
+        let zero = fixture_v1().replace("\"format_version\":1", "\"format_version\":0");
+        assert_eq!(
+            parse_backup(&zero).map(|_| ()),
+            Err(BackupError::Migration(MigrationError::Unsupported(0)))
+        );
+    }
+
+    #[test]
+    fn not_json_and_wrong_format_are_told_apart() {
+        assert_eq!(
+            parse_backup("this is not json").map(|_| ()),
+            Err(BackupError::NotJson)
+        );
+        let other = fixture_v1().replace(BACKUP_FORMAT, "pumpen-sets");
+        assert_eq!(
+            parse_backup(&other).map(|_| ()),
+            Err(BackupError::WrongFormat)
+        );
+        assert_eq!(
+            parse_backup(r#"{"stores": {}}"#).map(|_| ()),
+            Err(BackupError::WrongFormat)
+        );
+    }
+
+    #[test]
+    fn summary_counts_live_records_only() {
+        let text = backup_to_json(&build_backup("0.1.0", DAY_2026_12_12, sample_stores()));
+        let parsed = parse_backup(&text).unwrap();
+        assert_eq!(parsed.summary.workouts, 3);
+        assert_eq!(parsed.summary.sets, 1);
+        assert_eq!(parsed.summary.people, 1);
+        assert_eq!(parsed.summary.exported_at, DAY_2026_12_12.to_rfc3339());
+    }
+
+    #[test]
+    fn reminder_is_due_after_seven_days_only() {
+        let day = 86_400_000;
+        let last = Timestamp(DAY_2026_12_12.0 - 7 * day);
+        let last_plus_1ms = Timestamp(DAY_2026_12_12.0 - 7 * day - 1);
+
+        assert!(!needs_reminder(true, Some(last), DAY_2026_12_12));
+        assert!(needs_reminder(true, Some(last_plus_1ms), DAY_2026_12_12));
+        assert!(needs_reminder(true, None, DAY_2026_12_12));
+    }
+
+    #[test]
+    fn reminder_never_shows_without_data() {
+        let day = 86_400_000;
+        let old = Timestamp(DAY_2026_12_12.0 - 30 * day);
+        assert!(!needs_reminder(false, None, DAY_2026_12_12));
+        assert!(!needs_reminder(false, Some(old), DAY_2026_12_12));
+        assert!(!needs_reminder(false, Some(DAY_2026_12_12), DAY_2026_12_12));
+    }
+
+    #[test]
+    fn reminder_is_not_due_for_a_recent_export() {
+        let recent = Timestamp(DAY_2026_12_12.0 - 86_400_000);
+        assert!(!needs_reminder(true, Some(recent), DAY_2026_12_12));
+    }
+
+    #[test]
+    fn backup_file_name_uses_utc_date() {
+        assert_eq!(
+            backup_file_name(DAY_2026_12_12),
+            "pumpen-backup-2026-12-12.json"
+        );
+    }
+}
