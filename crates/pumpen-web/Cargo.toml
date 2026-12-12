@@ -1,0 +1,61 @@
+[package]
+name = "pumpen-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+console_error_panic_hook = "=0.1.7"
+idb = "=0.6.5"
+js-sys = "=0.3.107"
+leptos = { version = "=0.8.23", features = ["csr"] }
+pumpen-core = { path = "../pumpen-core" }
+pumpen-ui = { path = "../pumpen-ui" }
+serde_json = "=1.0.157"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+web-sys = { version = "=0.3.107", features = [
+    "CanvasRenderingContext2d",
+    "Clipboard",
+    "Coordinates",
+    "Crypto",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "FileReader",
+    "Geolocation",
+    "GeolocationCoordinates",
+    "GeolocationPosition",
+    "GeolocationPositionError",
+    "History",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlVideoElement",
+    "ImageBitmap",
+    "ImageData",
+    "Location",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "Navigator",
+    "PointerEvent",
+    "PositionOptions",
+    "ServiceWorker",
+    "ServiceWorkerContainer",
+    "ServiceWorkerRegistration",
+    "ShareData",
+    "StorageManager",
+    "Url",
+    "Window",
+    "Blob",
+    "BlobPropertyBag",
+] }

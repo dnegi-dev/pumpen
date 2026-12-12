@@ -11,12 +11,12 @@ These must be green before the PR can merge. GitHub enforces them through the ru
 | Check | Command | Active |
 | --- | --- | --- |
 | Markdown lint | `npx --yes markdownlint-cli2@0.24.2 "**/*.md"` | now |
-| Formatting | `cargo fmt --all --check` | from the first Rust PR |
-| Lints, 0 warnings | `cargo clippy --all-targets -- -D warnings` | from the first Rust PR |
-| Tests | `cargo test --workspace` | from the first Rust PR |
-| PWA build | `trunk build --release` | from the first Rust PR |
+| Formatting | `cargo fmt --all --check` | now |
+| Lints, 0 warnings | `cargo clippy --workspace --all-targets --locked -- -D warnings` | now |
+| Tests | `cargo test --workspace --locked` | now |
+| PWA build | `cd crates/pumpen-web && trunk build --release --locked` | now |
 
-The PR that adds the first Rust code also adds the four Rust checks to CI and to the required checks of the ruleset.
+The four Rust checks run in CI as the jobs `fmt`, `clippy`, `test` and `trunk-build`. The owner adds them to the required checks of the ruleset once they have run on a PR.
 
 ## 2. Code
 
