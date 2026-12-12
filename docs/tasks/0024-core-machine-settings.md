@@ -48,4 +48,6 @@ Setting values such as seat 4 or back pad C are valid by construction, can be st
 
 ## Deviations
 
-none
+- `apply_keep` takes an extra first argument `scope: &SettingScope` (person, machine, optional exercise) and the clock and id source as `&dyn Clock` / `&dyn IdSource`. The contract's argument list has no person, machine or exercise, which a new `MachineSetting` record needs when no default or override exists yet. `KeepResult` holds `default` and `exercise_override`, each `Option<MachineSetting>`.
+- `Machine` also removes the field from an existing override, so the new default is not shadowed.
+- Added `SettingsError` variants `InvalidRange`, `WrongKind`, `OutOfRange`, `MachineDefaultNotAllowed` and `MissingExercise`.
