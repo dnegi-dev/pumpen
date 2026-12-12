@@ -45,4 +45,7 @@ A scanned QR text or a typed machine number is turned into a known machine, a co
 
 ## Deviations
 
-none
+- `Machine.exercises` is empty in a catalog draft and in `new_from_name_plate`. The catalog only has an exercise name, and exercise records are created by the screen tasks ([#40](0040-screen-identify-machine.md), [#41](0041-screen-machine-detail-and-setup.md)), not by this task. A copy from another gym keeps the source's exercise ids.
+- `link_identifier` returns `LinkError::AlreadyLinked(RecordId)` (the other machine's id) and ignores machines of other gyms and the machine itself. Linking an identifier the machine already has is not an error.
+- `new_from_name_plate` also copies setting fields and `per_exercise_only` from a catalog model when one matches (maker and model, ignoring case). Without a match the machine type is `Other`.
+- Added a `Display` and `Error` impl for `LinkError`, and `Serialize`/`Deserialize` for `Identifier` and `Machine`.
