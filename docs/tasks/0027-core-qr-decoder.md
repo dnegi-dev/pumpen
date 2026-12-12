@@ -39,4 +39,7 @@ A greyscale camera frame or photo can be decoded to the QR text in pure Rust, na
 
 ## Deviations
 
-none
+- **White clamps to 255.** The weights add up to 270, so the formula gives 268 for a white pixel, which does not fit a byte. `rgba_to_gray` clamps the result to 255, which is what acceptance criterion 5 asks for. Other values are unchanged.
+- **Empty text is no code.** If a code decodes to text that is empty after trimming, `decode_qr` treats it as no code and looks at the next grid. The spec does not say this.
+- **Error type.** `QrError` has two variants, `BufferLength` and `TooLarge` (the size overflows `usize`). The spec named only the type.
+- **Fixtures.** Generated once outside the repo with the `qrcode` Python package and Pillow; the generator is not committed. One extra fixture (`pumpen_test_001_padded_240x240.gray`, text with spaces around it) tests the trimming in the contract.
