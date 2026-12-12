@@ -44,4 +44,12 @@ People with a color and hold time, gyms with an optional position, and exercises
 
 ## Deviations
 
-none
+The contract names and signatures are kept. The spec left these open, so the code decides:
+
+- `choose_gym` returns `GymChoice<'a>`, a struct with `gym: &'a Gym` and `distance_m: f64`. Distance equal to 150 m counts as within range.
+- `confirm_position(gym: &mut Gym, position: GeoPoint, now: Timestamp)` takes the gym mutably and touches its `updated_at`.
+- `validate_name` is generic over a new trait `Named` (implemented by `Person`, `Gym` and `Exercise`) and takes `existing: &[T]`. It skips soft-deleted records itself. It lives in `person.rs`, next to the rules that use it.
+- `next_free_color(existing_people: &[Person])` cycles by the number of live people once all eight colors are used.
+- `HoldTime` is `u32` milliseconds with `HoldTime::new` and `HoldTimeError`. Deserializing an out-of-range value fails, so stored data cannot break the range.
+- `order_for_picking` leaves out soft-deleted gyms. Names are compared ignoring case.
+- Extra helpers: `is_valid_color` (checks `#rrggbb`), `distance_m`, `GYM_RADIUS_M`, `NAME_MAX_CHARS`.
