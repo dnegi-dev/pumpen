@@ -44,4 +44,14 @@ A plan is a reusable ordered list of exercises, a workout copies its steps at th
 
 ## Deviations
 
-none
+The contract's names are kept. The spec left these details open; the simplest choice was made:
+
+- **Time is passed as `&dyn Clock`,** as in `settings.rs`, and new ids as `&dyn IdSource`. `Workout::start`, `Plan::create` and `skip` take them; the other functions take `clock` too.
+- **Ad-hoc steps:** `Workout::add_step` takes a `PlanStep` (exercise, machine, targets), so the caller gives the targets. Targets below 1 are an error.
+- **`Workout::start` returns a `Workout`** (no `Result`). The group joins at the start in the given order; a person listed twice joins once.
+- **`end()` ends every active stay at the same time.** After `end()`, `active_participants()` is empty. Join, leave, `add_step`, `end` and a new skip are errors on an ended workout (`WorkoutError::Ended`). Editing the plan never touches a workout.
+- **`skip` returns the existing live skip** for the same workout, person and step. A soft-deleted skip does not count. A person who was never in the workout, or a step not in it, is an error. The new `skips_of(skips, workout, person)` reads one person's live skips, for the acceptance check.
+- **Plan helpers:** `validate(&Plan)` checks a non-empty name after trimming, at least one step and targets of at least 1. `Plan::create` trims the name and validates it before it returns. `add_step` rejects zero targets. `remove_step` returns the removed step and does not refuse to empty the plan; `validate` catches that on save. `move_step(from, to)` puts the step at index `from` at index `to`. Out-of-range indexes are `PlanError::IndexOutOfRange`.
+- **No migration:** the plan and workout records are new in code, and the storage format is unchanged.
+
+Affected tasks: #38 (set logging) and #42 (start workout) use `Workout::start`, `join`, `leave` and `skip`; #44 (plan wizard) uses `Plan::create`, `add_step`, `remove_step`, `move_step` and `validate`. The signatures above are what they will code against.
