@@ -1,22 +1,887 @@
 //! Screen `identify`. Owned by task #40.
 //!
-//! Stub from task #37: shows the screen name and registers Left = Back. The owning task replaces it.
+//! Scan a machine's QR code or type its number. The core's `identify` decides what the code
+//! means; this screen shows the camera, the number field and the outcome:
+//!
+//! - a known machine opens (intent `Open`) or is handed back to the caller (intent `Pick`),
+//! - a copy from another gym or a catalog pre-fill is confirmed and saved with the code linked,
+//! - a code nobody knows is linked once, to an existing machine or to a new one made from the
+//!   name plate.
+//!
+//! The screen uses `pumpen-ui` components only (ADR 0010).
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use leptos::prelude::*;
+use pumpen_core::catalog::Catalog;
+use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::{Gym, order_for_picking};
+use pumpen_core::kinds::{ExerciseKind, Measure};
+use pumpen_core::machine::{
+    Identification, Identifier, Machine, Scanned, identify, link_identifier, new_from_name_plate,
+};
+use pumpen_core::person::validate_name;
+use pumpen_core::ports::Repository;
+use pumpen_core::record::{RecordId, RecordMeta};
+use pumpen_core::weights::format_kg;
+use pumpen_core::workout::Workout;
+use pumpen_ui::camera::VideoView;
+use pumpen_ui::feedback::Banner;
+use pumpen_ui::input::{Choice, FileInput, TextField};
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::text::Heading;
+use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::use_back_move;
+use crate::nav::{IdentifyIntent, Nav, Screen, back, replace, use_back_move};
+use crate::platform::camera::ScanSession;
+use crate::platform::image::decode_photo;
+use crate::state::AppState;
+
+thread_local! {
+    static PICKED: RefCell<Option<RecordId>> = const { RefCell::new(None) };
+}
+
+/// The machine the identify screen handed back for intent `Pick`, once. The caller (the plan
+/// wizard) reads it when its screen is shown again after the identify screen went back.
+#[allow(dead_code)] // Read by the plan wizard (#44).
+pub fn take_picked_machine() -> Option<RecordId> {
+    PICKED.with(|p| p.borrow_mut().take())
+}
+
+/// What the screen shows.
+#[derive(Clone)]
+enum Step {
+    Loading,
+    /// More than one gym and no running workout: ask which gym this is.
+    PickGym(Vec<(RecordId, String)>),
+    Input,
+    Scanning,
+    Photo,
+    Confirm(Box<Pending>),
+    Link(Identifier),
+}
+
+/// A machine offered for confirmation, with the exercise to create for it when it has none.
+#[derive(Clone)]
+struct Pending {
+    machine: Machine,
+    exercise: Option<(String, ExerciseKind)>,
+    /// Names shown in the confirm step.
+    exercise_names: Vec<String>,
+}
+
+/// Which gym the identification works in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GymChoice {
+    Chosen(RecordId),
+    Ask(Vec<(RecordId, String)>),
+    None,
+}
+
+/// The running workout's gym if it is a live gym, else the only gym, else ask.
+fn choose_active_gym(workout_gym: Option<&RecordId>, gyms: &[Gym]) -> GymChoice {
+    let ordered = order_for_picking(gyms, None);
+    if let Some(id) = workout_gym
+        && ordered.iter().any(|g| &g.meta.id == id)
+    {
+        return GymChoice::Chosen(id.clone());
+    }
+    match ordered.as_slice() {
+        [] => GymChoice::None,
+        [only] => GymChoice::Chosen(only.meta.id.clone()),
+        many => GymChoice::Ask(
+            many.iter()
+                .map(|g| (g.meta.id.clone(), g.name.clone()))
+                .collect(),
+        ),
+    }
+}
+
+/// A short description of a weight list: `"10.0 kg to 50.0 kg, 5 steps"`.
+fn describe_weights(machine: &Machine) -> String {
+    let values = machine.weights.values();
+    match (values.first(), values.last()) {
+        (Some(first), Some(last)) => format!(
+            "{} to {}, {} steps",
+            format_kg(*first),
+            format_kg(*last),
+            values.len()
+        ),
+        _ => "no weights".to_string(),
+    }
+}
+
+/// The text shown for an identifier.
+fn describe_identifier(identifier: &Identifier) -> String {
+    match identifier {
+        Identifier::QrText(t) => format!("QR text: {t}"),
+        Identifier::Number(n) => format!("Machine number: {n}"),
+    }
+}
+
+fn store_error(e: impl std::fmt::Display) -> String {
+    format!("Could not save: {e}")
+}
+
+/// Opens the machine or hands it back, depending on the intent.
+fn finish(intent: IdentifyIntent, id: RecordId) {
+    match intent {
+        IdentifyIntent::Open => replace(Screen::Machine(id)),
+        IdentifyIntent::Pick => {
+            PICKED.with(|p| *p.borrow_mut() = Some(id));
+            back();
+        }
+    }
+}
+
+/// The id of the live exercise called `name`, or a new exercise saved under that name.
+async fn ensure_exercise(
+    state: &AppState,
+    name: &str,
+    kind: ExerciseKind,
+) -> Result<RecordId, String> {
+    let repo = state.exercises();
+    let existing = repo.list().await.map_err(store_error)?;
+    let key = name.trim().to_lowercase();
+    if let Some(found) = existing
+        .iter()
+        .find(|e| e.name.trim().to_lowercase() == key)
+    {
+        return Ok(found.meta.id.clone());
+    }
+    let name = validate_name(name, &existing, None).map_err(|e| e.to_string())?;
+    let exercise = Exercise {
+        meta: RecordMeta::new(
+            pumpen_core::ports::IdSource::new_id(&state.ids),
+            pumpen_core::ports::Clock::now(&state.clock),
+        ),
+        name,
+        kind,
+        measure: Measure::Weight,
+        aliases: Vec::new(),
+    };
+    repo.put(&exercise).await.map_err(store_error)?;
+    Ok(exercise.meta.id)
+}
+
+/// Saves the confirmed machine (and its exercise, when one is to be created).
+async fn save_pending(state: &AppState, pending: Pending) -> Result<RecordId, String> {
+    let mut machine = pending.machine;
+    if machine.exercises.is_empty()
+        && let Some((name, kind)) = pending.exercise
+    {
+        machine
+            .exercises
+            .push(ensure_exercise(state, &name, kind).await?);
+    }
+    state
+        .repository::<Machine>()
+        .put(&machine)
+        .await
+        .map_err(store_error)?;
+    Ok(machine.meta.id)
+}
 
 /// The Identify machine screen.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
     use_back_move();
+    let state = expect_context::<AppState>();
+    let intent = match expect_context::<Nav>().screen().get_untracked() {
+        Screen::Identify(intent) => intent,
+        _ => IdentifyIntent::Open,
+    };
+    let step = RwSignal::new(Step::Loading);
+    let gym: RwSignal<Option<RecordId>> = RwSignal::new(None);
+    let gym_name = RwSignal::new(String::new());
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+
+    let load_state = state.clone();
+    leptos::task::spawn_local(async move {
+        let gyms = match load_state.gyms().list().await {
+            Ok(g) => g,
+            Err(e) => {
+                error.set(Some(format!("Could not read gyms: {e}")));
+                step.set(Step::Input);
+                return;
+            }
+        };
+        let workout_gym = match load_state.active_workout.get_untracked() {
+            Some(id) => load_state
+                .repository::<Workout>()
+                .get(&id)
+                .await
+                .ok()
+                .flatten()
+                .map(|w| w.gym),
+            None => None,
+        };
+        match choose_active_gym(workout_gym.as_ref(), &gyms) {
+            GymChoice::Chosen(id) => {
+                gym_name.set(
+                    gyms.iter()
+                        .find(|g| g.meta.id == id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_default(),
+                );
+                gym.set(Some(id));
+                step.set(Step::Input);
+            }
+            GymChoice::Ask(list) => step.set(Step::PickGym(list)),
+            GymChoice::None => {
+                error.set(Some("Add a gym first.".to_string()));
+                step.set(Step::Input);
+            }
+        }
+    });
+
+    let lookup_state = state.clone();
+    let lookup = Callback::new(move |scanned: Scanned| {
+        let Some(active) = gym.get_untracked() else {
+            error.set(Some("Choose a gym first.".to_string()));
+            return;
+        };
+        error.set(None);
+        let state = lookup_state.clone();
+        leptos::task::spawn_local(async move {
+            let machines = match state.repository::<Machine>().list().await {
+                Ok(m) => m,
+                Err(e) => {
+                    error.set(Some(format!("Could not read machines: {e}")));
+                    step.set(Step::Input);
+                    return;
+                }
+            };
+            let catalog = Catalog::builtin();
+            let result = identify(
+                &scanned,
+                &active,
+                &machines,
+                catalog,
+                &state.ids,
+                &state.clock,
+            );
+            match result {
+                Identification::Known(id) => finish(intent, id),
+                Identification::CopyFromOtherGym(draft) => {
+                    let names = exercise_names(&state, &draft.machine).await;
+                    step.set(Step::Confirm(Box::new(Pending {
+                        machine: draft.machine,
+                        exercise: None,
+                        exercise_names: names,
+                    })));
+                }
+                Identification::FromCatalog(draft) => {
+                    let exercise = draft
+                        .machine
+                        .identifiers
+                        .iter()
+                        .find_map(|i| match i {
+                            Identifier::QrText(t) => catalog.find_by_code(t),
+                            Identifier::Number(_) => None,
+                        })
+                        .map(|m| (m.exercise_name.to_string(), m.exercise_kind));
+                    let names = exercise.iter().map(|(n, _)| n.clone()).collect();
+                    step.set(Step::Confirm(Box::new(Pending {
+                        machine: draft.machine,
+                        exercise,
+                        exercise_names: names,
+                    })));
+                }
+                Identification::LinkOnce => step.set(Step::Link(
+                    match scanned {
+                        Scanned::Qr(t) => Identifier::QrText(t),
+                        Scanned::Number(n) => Identifier::Number(n),
+                    }
+                    .normalized(),
+                )),
+            }
+        });
+    });
+
+    let title = match intent {
+        IdentifyIntent::Open => "Identify machine",
+        IdentifyIntent::Pick => "Pick a machine",
+    };
+    let number = RwSignal::new(String::new());
+    let content_state = state.clone();
     view! {
-        <Page>
+        <Page scroll=true>
             <Stack>
-                <Heading>"Identify machine"</Heading>
+                <Heading level=1>{title}</Heading>
+                {move || {
+                    error.get().map(|message| view! { <Banner message=message /> })
+                }}
+                {move || {
+                    match step.get() {
+                        Step::Loading => view! { <Text>"Loading"</Text> }.into_any(),
+                        Step::PickGym(list) => {
+                            let items = list
+                                .into_iter()
+                                .map(|(id, name)| {
+                                    let shown = name.clone();
+                                    view! {
+                                        <ListItem
+                                            title=shown
+                                            on_press=Callback::new(move |()| {
+                                                gym.set(Some(id.clone()));
+                                                gym_name.set(name.clone());
+                                                step.set(Step::Input);
+                                            })
+                                        />
+                                    }
+                                })
+                                .collect_view();
+                            view! {
+                                <Text>"Which gym are you in?"</Text>
+                                <List>{items}</List>
+                            }
+                            .into_any()
+                        }
+                        Step::Input => view! {
+                            <Text variant=TextVariant::Caption>{gym_name.get()}</Text>
+                            <Button
+                                label="Scan QR code"
+                                on_press=Callback::new(move |()| {
+                                    error.set(None);
+                                    step.set(Step::Scanning);
+                                })
+                            />
+                            <Text>"Or type the number on the machine."</Text>
+                            <TextField
+                                label="Machine number"
+                                value=number
+                                on_input=Callback::new(move |v| number.set(v))
+                                enterkeyhint="go"
+                            />
+                            <Button
+                                label="Look up"
+                                variant=ButtonVariant::Plain
+                                disabled=Signal::derive(move || number.get().trim().is_empty())
+                                on_press=Callback::new(move |()| {
+                                    let typed = number.get_untracked();
+                                    if !typed.trim().is_empty() {
+                                        lookup.run(Scanned::Number(typed));
+                                    }
+                                })
+                            />
+                        }
+                        .into_any(),
+                        Step::Scanning => view! {
+                            <ScanStep
+                                on_code=Callback::new(move |text: String| {
+                                    lookup.run(Scanned::Qr(text));
+                                })
+                                on_fail=Callback::new(move |()| {
+                                    error.set(Some(
+                                        "The camera is not available. Take a photo of the code instead."
+                                            .to_string(),
+                                    ));
+                                    step.set(Step::Photo);
+                                })
+                                on_cancel=Callback::new(move |()| step.set(Step::Input))
+                            />
+                        }
+                        .into_any(),
+                        Step::Photo => view! {
+                            <PhotoStep
+                                on_code=Callback::new(move |text: String| {
+                                    lookup.run(Scanned::Qr(text));
+                                })
+                                on_error=Callback::new(move |message: String| error.set(Some(message)))
+                                on_cancel=Callback::new(move |()| step.set(Step::Input))
+                            />
+                        }
+                        .into_any(),
+                        Step::Confirm(pending) => view! {
+                            <ConfirmStep
+                                state=content_state.clone()
+                                pending=*pending
+                                intent=intent
+                                error=error
+                                on_cancel=Callback::new(move |()| step.set(Step::Input))
+                            />
+                        }
+                        .into_any(),
+                        Step::Link(identifier) => view! {
+                            <LinkStep
+                                state=content_state.clone()
+                                gym=gym.get_untracked().unwrap_or_else(|| RecordId::new(""))
+                                identifier=identifier
+                                intent=intent
+                                error=error
+                                on_cancel=Callback::new(move |()| step.set(Step::Input))
+                            />
+                        }
+                        .into_any(),
+                    }
+                }}
             </Stack>
         </Page>
+    }
+}
+
+/// The names of the exercises a machine is linked to.
+async fn exercise_names(state: &AppState, machine: &Machine) -> Vec<String> {
+    let all = state.exercises().list().await.unwrap_or_default();
+    machine
+        .exercises
+        .iter()
+        .filter_map(|id| all.iter().find(|e| &e.meta.id == id))
+        .map(|e| e.name.clone())
+        .collect()
+}
+
+/// The live camera. Starts on show, stops when the step goes away.
+#[component]
+fn ScanStep(
+    on_code: Callback<String>,
+    on_fail: Callback<()>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
+    let alive = StoredValue::new(true);
+    let session: StoredValue<Option<Rc<ScanSession>>, LocalStorage> = StoredValue::new_local(None);
+    on_cleanup(move || {
+        alive.try_set_value(false);
+        if let Some(Some(s)) = session.try_get_value() {
+            s.stop();
+        }
+    });
+    let started = StoredValue::new(false);
+    let on_ready = Callback::new(move |video: web_sys::HtmlVideoElement| {
+        if started.get_value() {
+            return;
+        }
+        started.set_value(true);
+        leptos::task::spawn_local(async move {
+            let scan = match ScanSession::start(&video).await {
+                Ok(s) => Rc::new(s),
+                Err(_) => {
+                    if alive.try_get_value() == Some(true) {
+                        on_fail.run(());
+                    }
+                    return;
+                }
+            };
+            if alive.try_get_value() != Some(true) {
+                scan.stop();
+                return;
+            }
+            session.set_value(Some(scan.clone()));
+            let code = scan.next_code().await;
+            scan.stop();
+            if let Some(text) = code
+                && alive.try_get_value() == Some(true)
+            {
+                on_code.run(text);
+            }
+        });
+    });
+    view! {
+        <Text>"Point the camera at the QR code on the machine."</Text>
+        <VideoView on_ready=on_ready />
+        <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+    }
+}
+
+/// The photo path: a picture of the QR code, read in the page.
+#[component]
+fn PhotoStep(
+    on_code: Callback<String>,
+    on_error: Callback<String>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
+    let on_file = Callback::new(move |file: web_sys::File| {
+        leptos::task::spawn_local(async move {
+            match decode_photo(&file).await {
+                Ok(Some(text)) => on_code.run(text),
+                Ok(None) => on_error.run(
+                    "No QR code found in the photo. Try again or type the number.".to_string(),
+                ),
+                Err(e) => on_error.run(e.to_string()),
+            }
+        });
+    });
+    view! {
+        <Text>"Take a photo of the QR code."</Text>
+        <FileInput label="Take photo" accept="image/*" capture="environment" on_file=on_file />
+        <Button label="Back" variant=ButtonVariant::Plain on_press=on_cancel />
+    }
+}
+
+/// Shows a pre-filled machine; confirming saves it with the code linked.
+#[component]
+fn ConfirmStep(
+    state: AppState,
+    pending: Pending,
+    intent: IdentifyIntent,
+    error: RwSignal<Option<String>>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
+    let busy = RwSignal::new(false);
+    let machine = &pending.machine;
+    let name = machine.name.clone();
+    let exercises = if pending.exercise_names.is_empty() {
+        "no exercise yet".to_string()
+    } else {
+        pending.exercise_names.join(", ")
+    };
+    let weights = describe_weights(machine);
+    let codes = machine
+        .identifiers
+        .iter()
+        .map(describe_identifier)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let save = Callback::new(move |()| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let state = state.clone();
+        let pending = pending.clone();
+        leptos::task::spawn_local(async move {
+            match save_pending(&state, pending).await {
+                Ok(id) => finish(intent, id),
+                Err(message) => {
+                    error.set(Some(message));
+                    busy.set(false);
+                }
+            }
+        });
+    });
+    view! {
+        <Heading level=2>{name}</Heading>
+        <Text>"Exercise: " {exercises}</Text>
+        <Text>"Weights: " {weights}</Text>
+        <Text variant=TextVariant::Caption>{codes}</Text>
+        <Text>"Save this machine for this gym?"</Text>
+        <Button label="Save machine" on_press=save disabled=busy />
+        <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+    }
+}
+
+/// A code nobody knows: link it to a machine of this gym, or make a new machine.
+#[component]
+fn LinkStep(
+    state: AppState,
+    gym: RecordId,
+    identifier: Identifier,
+    intent: IdentifyIntent,
+    error: RwSignal<Option<String>>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
+    let machines: RwSignal<Vec<Machine>> = RwSignal::new(Vec::new());
+    let exercises: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
+    let busy = RwSignal::new(false);
+    let maker = RwSignal::new(String::new());
+    let model = RwSignal::new(String::new());
+    let new_exercise = RwSignal::new(String::new());
+    let picked_exercise: RwSignal<Option<usize>> = RwSignal::new(None);
+
+    let load_state = state.clone();
+    leptos::task::spawn_local(async move {
+        machines.set(
+            load_state
+                .repository::<Machine>()
+                .list()
+                .await
+                .unwrap_or_default(),
+        );
+        exercises.set(load_state.exercises().list().await.unwrap_or_default());
+    });
+
+    let gym_machines = {
+        let gym = gym.clone();
+        Signal::derive(move || {
+            machines
+                .get()
+                .into_iter()
+                .filter(|m| m.gym == gym)
+                .collect::<Vec<_>>()
+        })
+    };
+
+    let link_state = state.clone();
+    let link_identifier_value = identifier.clone();
+    let link_existing = Callback::new(move |machine: Machine| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let state = link_state.clone();
+        let identifier = link_identifier_value.clone();
+        let all = machines.get_untracked();
+        leptos::task::spawn_local(async move {
+            let linked = match link_identifier(&machine, identifier, &all) {
+                Ok(m) => m,
+                Err(e) => {
+                    error.set(Some(e.to_string()));
+                    busy.set(false);
+                    return;
+                }
+            };
+            match state.repository::<Machine>().put(&linked).await {
+                Ok(()) => finish(intent, linked.meta.id),
+                Err(e) => {
+                    error.set(Some(store_error(e)));
+                    busy.set(false);
+                }
+            }
+        });
+    });
+
+    let create_state = state.clone();
+    let create_identifier = identifier.clone();
+    let create_gym = gym.clone();
+    let create = Callback::new(move |()| {
+        if busy.get_untracked() {
+            return;
+        }
+        let (maker_text, model_text) = (maker.get_untracked(), model.get_untracked());
+        if maker_text.trim().is_empty() || model_text.trim().is_empty() {
+            error.set(Some(
+                "Type the maker and the model from the name plate.".to_string(),
+            ));
+            return;
+        }
+        let typed = new_exercise.get_untracked();
+        let chosen = picked_exercise
+            .get_untracked()
+            .and_then(|i| exercises.get_untracked().get(i).map(|e| e.name.clone()));
+        let catalog = Catalog::builtin();
+        let found = catalog
+            .models_of(maker_text.trim())
+            .into_iter()
+            .find(|m| m.name.eq_ignore_ascii_case(model_text.trim()));
+        let from_catalog = found.map(|m| (m.exercise_name.to_string(), m.exercise_kind));
+        let (exercise_name, kind) = if !typed.trim().is_empty() {
+            (
+                typed,
+                from_catalog.map_or(ExerciseKind::Machine, |(_, k)| k),
+            )
+        } else if let Some(name) = chosen {
+            (name, ExerciseKind::Machine)
+        } else if let Some((name, kind)) = from_catalog {
+            (name, kind)
+        } else {
+            error.set(Some("Pick an exercise or type a new one.".to_string()));
+            return;
+        };
+        busy.set(true);
+        error.set(None);
+        let state = create_state.clone();
+        let identifier = create_identifier.clone();
+        let gym = create_gym.clone();
+        let all = machines.get_untracked();
+        leptos::task::spawn_local(async move {
+            let result: Result<RecordId, String> = async {
+                let exercise = ensure_exercise(&state, &exercise_name, kind).await?;
+                let mut machine = new_from_name_plate(
+                    &gym,
+                    &maker_text,
+                    &model_text,
+                    Catalog::builtin(),
+                    &state.ids,
+                    &state.clock,
+                );
+                machine.exercises.push(exercise);
+                let machine =
+                    link_identifier(&machine, identifier, &all).map_err(|e| e.to_string())?;
+                state
+                    .repository::<Machine>()
+                    .put(&machine)
+                    .await
+                    .map_err(store_error)?;
+                Ok(machine.meta.id)
+            }
+            .await;
+            match result {
+                Ok(id) => finish(intent, id),
+                Err(message) => {
+                    error.set(Some(message));
+                    busy.set(false);
+                }
+            }
+        });
+    });
+
+    let makers: Vec<String> = Catalog::builtin()
+        .makers()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let maker_options = makers.clone();
+    let maker_selected = Signal::derive(move || {
+        let current = maker.get();
+        makers
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(current.trim()))
+    });
+    let suggestions = Signal::derive(move || {
+        let maker_text = maker.get();
+        let query = model.get();
+        Catalog::builtin()
+            .search_models(maker_text.trim(), query.trim())
+            .into_iter()
+            .map(|m| m.name.to_string())
+            .collect::<Vec<_>>()
+    });
+    let exercise_names = Signal::derive(move || {
+        exercises
+            .get()
+            .into_iter()
+            .map(|e| e.name)
+            .collect::<Vec<_>>()
+    });
+
+    let existing_items = move || {
+        gym_machines
+            .get()
+            .into_iter()
+            .map(|machine| {
+                let title = machine.name.clone();
+                view! {
+                    <ListItem
+                        title=title
+                        on_press=Callback::new(move |()| link_existing.run(machine.clone()))
+                    />
+                }
+            })
+            .collect_view()
+    };
+    let suggestion_items = move || {
+        suggestions
+            .get()
+            .into_iter()
+            .map(|name| {
+                let shown = name.clone();
+                view! {
+                    <ListItem
+                        title=shown
+                        on_press=Callback::new(move |()| model.set(name.clone()))
+                    />
+                }
+            })
+            .collect_view()
+    };
+
+    view! {
+        <Text>"This code is new here."</Text>
+        <Text variant=TextVariant::Caption>{describe_identifier(&identifier)}</Text>
+        <Show when=move || !gym_machines.get().is_empty()>
+            <Heading level=2>"Link it to a machine you have"</Heading>
+            <List>{existing_items}</List>
+        </Show>
+        <Heading level=2>"Or make a new machine"</Heading>
+        <Text variant=TextVariant::Caption>"Copy the name plate."</Text>
+        <Choice
+            options=maker_options
+            selected=maker_selected
+            on_select=Callback::new(move |i: usize| {
+                if let Some(m) = Catalog::builtin().makers().get(i) {
+                    maker.set((*m).to_string());
+                }
+            })
+        />
+        <TextField
+            label="Maker"
+            value=maker
+            on_input=Callback::new(move |v| maker.set(v))
+        />
+        <TextField
+            label="Model"
+            value=model
+            on_input=Callback::new(move |v| model.set(v))
+        />
+        <List>{suggestion_items}</List>
+        <Text>"Exercise"</Text>
+        <Choice
+            options=exercise_names
+            selected=picked_exercise
+            on_select=Callback::new(move |i: usize| picked_exercise.set(Some(i)))
+        />
+        <TextField
+            label="New exercise"
+            value=new_exercise
+            on_input=Callback::new(move |v| new_exercise.set(v))
+        />
+        <Button label="Create machine" on_press=create disabled=busy />
+        <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpen_core::record::Timestamp;
+
+    fn gym(id: &str, name: &str) -> Gym {
+        Gym {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            name: name.to_string(),
+            position: None,
+            aliases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_only_gym_is_chosen() {
+        let gyms = vec![gym("a", "Alpha")];
+        assert_eq!(
+            choose_active_gym(None, &gyms),
+            GymChoice::Chosen(RecordId::new("a"))
+        );
+    }
+
+    #[test]
+    fn the_running_workouts_gym_wins() {
+        let gyms = vec![gym("a", "Alpha"), gym("b", "Beta")];
+        assert_eq!(
+            choose_active_gym(Some(&RecordId::new("b")), &gyms),
+            GymChoice::Chosen(RecordId::new("b"))
+        );
+    }
+
+    #[test]
+    fn several_gyms_without_a_workout_ask() {
+        let gyms = vec![gym("b", "Beta"), gym("a", "Alpha")];
+        assert_eq!(
+            choose_active_gym(None, &gyms),
+            GymChoice::Ask(vec![
+                (RecordId::new("a"), "Alpha".to_string()),
+                (RecordId::new("b"), "Beta".to_string()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_deleted_workout_gym_is_ignored() {
+        let mut gone = gym("x", "Gone");
+        gone.meta.soft_delete(Timestamp(2));
+        let gyms = vec![gone, gym("a", "Alpha")];
+        assert_eq!(
+            choose_active_gym(Some(&RecordId::new("x")), &gyms),
+            GymChoice::Chosen(RecordId::new("a"))
+        );
+    }
+
+    #[test]
+    fn no_gym_means_none() {
+        assert_eq!(choose_active_gym(None, &[]), GymChoice::None);
+    }
+
+    #[test]
+    fn identifiers_are_described() {
+        assert_eq!(
+            describe_identifier(&Identifier::Number("12".into())),
+            "Machine number: 12"
+        );
+        assert_eq!(
+            describe_identifier(&Identifier::QrText("X1".into())),
+            "QR text: X1"
+        );
     }
 }
