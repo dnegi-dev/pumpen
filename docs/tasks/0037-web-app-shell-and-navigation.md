@@ -44,4 +44,13 @@ The app starts, opens the database, shows the home screen with the magic button 
 
 ## Deviations
 
-none
+- **`IdentifyIntent`** is `Open` (open the identified machine) and `Pick` (return the machine to the caller). The spec names the type but not its variants; task #40 uses it as is.
+- **`nav::replace(Screen)`** is added beside `navigate` and `back`: it swaps the current screen without a history entry, for example first start to Home. Also `nav::use_back_move()` (Left = Back, nothing else), which every stub calls.
+- **Back at the first screen:** when nothing lies behind the current screen (the app opened on it, for example on the running workout), the back move goes to Home instead of leaving the app. At that depth Home itself offers no moves.
+- **`AppState` repositories:** the generic `repository::<T>()` plus getters for the record types that exist in `pumpen-core` today (`people`, `gyms`, `exercises`, `machine_settings`). Machines, plans, workouts and sets have no record type on `main` yet; their tasks add a getter call with `repository::<T>()`, not a change to `state.rs`. `db` is held in a `StoredValue` (read it with `db()`), because Leptos context needs `Send + Sync`.
+- **Running workout** is found in the raw `workouts` store (live record without `ended_at`, newest `updated_at`), because the `Workout` type is not on `main` yet (#35). Replace it with the typed repository when that lands.
+- **Active person** at start is the first live person; the screens that switch people call `AppState::set_active_person`, which also sets `hold_time`.
+- **`reminder.rs`** (task #45's file) got a stub `ReminderBanner` that renders nothing, as the spec asks, so Home compiles.
+- **`pwa.rs` (task #22):** its update signal is created on first use and is then owned by the screen that read it first, so it was disposed with Home and the system back panicked. `main.rs` now creates it before the first screen. A fix inside `pwa.rs` (create it without an owner) is the clean solution, left to #22's owner.
+- **`storage/mod.rs`:** its `#![allow(dead_code, unused_imports)]` (task #29) cannot be removed yet. The shell uses `Database::open`, `export_all` and `repository`, but `close`, `replace_all` (backup screens, #45), `force_next_write_failure` and an import in `database.rs` are still unused, so clippy fails without it. Remove it when #45 is merged.
+- **`dead_code` allows:** `nav.rs` and `state.rs` carry a module-level `#![allow(dead_code)]` because the screen tasks use parts of the contract that the shell does not. Remove them in the last screen task.

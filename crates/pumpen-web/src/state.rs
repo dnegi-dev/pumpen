@@ -1,1 +1,157 @@
 //! App state. Owned by task #37.
+//!
+//! `AppState` is provided through context by the shell. It owns the open database, the browser
+//! adapters and the signals every screen reads: the active person, the hold time and the
+//! running workout.
+
+// The screen tasks (#39 to #45) use what the shell itself does not.
+#![allow(dead_code)]
+
+use leptos::prelude::*;
+use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::Gym;
+use pumpen_core::person::{HoldTime, Person};
+use pumpen_core::ports::Repository;
+use pumpen_core::record::{Record, RecordId, stores};
+use pumpen_core::settings::MachineSetting;
+
+use crate::nav::Screen;
+use crate::platform::clock::BrowserClock;
+use crate::platform::ids::BrowserIdSource;
+use crate::storage::{Database, IdbRepository, StorageError};
+
+/// What every screen shares.
+#[derive(Clone)]
+pub struct AppState {
+    // The handle is `Send + Sync` (context needs it) while `Database` itself is not.
+    db: StoredValue<Database, LocalStorage>,
+    pub clock: BrowserClock,
+    pub ids: BrowserIdSource,
+    /// The person whose turn it is. `None` until a person exists.
+    pub active_person: RwSignal<Option<Person>>,
+    /// Hold time of the active person in ms; the default while there is none.
+    pub hold_time: RwSignal<u32>,
+    /// The workout without `ended_at`, if any.
+    pub active_workout: RwSignal<Option<RecordId>>,
+}
+
+impl AppState {
+    /// Opens the database and reads what the first screen depends on. Returns the state and the
+    /// screen to start on.
+    pub async fn open() -> Result<(AppState, Screen), StorageError> {
+        let db = Database::open().await?;
+        let people = db.repository::<Person>().list().await.map_err(storage)?;
+        let mut data = db.export_all().await?;
+        let workouts = data.remove(stores::WORKOUTS).unwrap_or_default();
+        let running = running_workout(&workouts);
+        let first = people.into_iter().next();
+        let screen = start_screen(first.is_some(), running.clone());
+        let state = AppState {
+            db: StoredValue::new_local(db),
+            clock: BrowserClock,
+            ids: BrowserIdSource,
+            active_person: RwSignal::new(None),
+            hold_time: RwSignal::new(HoldTime::DEFAULT_MS),
+            active_workout: RwSignal::new(running),
+        };
+        state.set_active_person(first);
+        Ok((state, screen))
+    }
+
+    /// Makes `person` the active one and takes over their hold time.
+    pub fn set_active_person(&self, person: Option<Person>) {
+        self.hold_time.set(
+            person
+                .as_ref()
+                .map_or(HoldTime::DEFAULT_MS, |p| p.hold_time.millis()),
+        );
+        self.active_person.set(person);
+    }
+
+    /// The open database.
+    pub fn db(&self) -> Database {
+        self.db.get_value()
+    }
+
+    /// The repository of one record type.
+    pub fn repository<T: Record>(&self) -> IdbRepository<T> {
+        self.db().repository::<T>()
+    }
+
+    pub fn people(&self) -> IdbRepository<Person> {
+        self.repository()
+    }
+
+    pub fn gyms(&self) -> IdbRepository<Gym> {
+        self.repository()
+    }
+
+    pub fn exercises(&self) -> IdbRepository<Exercise> {
+        self.repository()
+    }
+
+    pub fn machine_settings(&self) -> IdbRepository<MachineSetting> {
+        self.repository()
+    }
+}
+
+fn storage(e: pumpen_core::ports::StoreError) -> StorageError {
+    StorageError::Idb(e.to_string())
+}
+
+/// The screen the app opens on: first start without a person, else the running workout, else Home.
+fn start_screen(has_person: bool, running: Option<RecordId>) -> Screen {
+    match (has_person, running) {
+        (false, _) => Screen::FirstStart,
+        (true, Some(id)) => Screen::Workout(id),
+        (true, None) => Screen::Home,
+    }
+}
+
+/// The newest live workout that has no `ended_at`.
+fn running_workout(workouts: &[serde_json::Value]) -> Option<RecordId> {
+    let absent = |v: &serde_json::Value, key: &str| v.get(key).is_none_or(|x| x.is_null());
+    workouts
+        .iter()
+        .filter(|w| absent(w, "deleted_at") && absent(w, "ended_at"))
+        .max_by_key(|w| w.get("updated_at").and_then(|t| t.as_i64()).unwrap_or(0))
+        .and_then(|w| w.get("id")?.as_str())
+        .map(RecordId::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn no_person_means_first_start_even_with_a_workout() {
+        assert_eq!(start_screen(false, None), Screen::FirstStart);
+        assert_eq!(
+            start_screen(false, Some(RecordId::new("w"))),
+            Screen::FirstStart
+        );
+    }
+
+    #[test]
+    fn running_workout_opens_its_screen() {
+        assert_eq!(
+            start_screen(true, Some(RecordId::new("w"))),
+            Screen::Workout(RecordId::new("w"))
+        );
+        assert_eq!(start_screen(true, None), Screen::Home);
+    }
+
+    #[test]
+    fn finds_the_newest_workout_without_ended_at() {
+        let workouts = vec![
+            json!({"id": "done", "updated_at": 9, "ended_at": 8}),
+            json!({"id": "old", "updated_at": 1}),
+            json!({"id": "new", "updated_at": 5, "ended_at": null}),
+            json!({"id": "gone", "updated_at": 7, "deleted_at": 7}),
+        ];
+        assert_eq!(running_workout(&workouts), Some(RecordId::new("new")));
+        assert_eq!(running_workout(&workouts[..1]), None);
+        assert_eq!(running_workout(&[]), None);
+    }
+}
