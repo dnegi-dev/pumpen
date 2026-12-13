@@ -42,4 +42,4 @@ Home shows its entries as large icon tiles that are easy to hit and recognise at
 
 - `Tile` has an extra `wide` prop (spans the full grid row, primary colour); the grid uses `repeat(auto-fit, minmax(150px, 1fr))`, which gives two columns on a phone.
 - `Tile` and `TileGrid` render `li` and `ul` so the grid is a list for assistive technology.
-- The wasm size growth was not measured against `main` (no baseline build).
+- Wasm size: release build grows by 5087 bytes (1221429 to 1226516) against `main`, under the 8 kB limit.
