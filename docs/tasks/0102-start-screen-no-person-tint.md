@@ -1,4 +1,4 @@
-# 00102 – Start workout: no full-screen person color
+# 0102 – Start workout: no full-screen person color
 
 | Field | Value |
 | --- | --- |
