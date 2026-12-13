@@ -2,8 +2,9 @@
 
 use leptos::prelude::*;
 use pumpen_ui::feedback::Banner;
+use pumpen_ui::icon::{IconName, Tile, TileGrid};
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::text::{Heading, List, ListItem, Text, TextVariant};
+use pumpen_ui::text::{Heading, Text, TextVariant};
 
 use super::reminder::ReminderBanner;
 use crate::nav::{IdentifyIntent, Screen, navigate};
@@ -25,26 +26,31 @@ pub fn View() -> impl IntoView {
                 </Show>
                 <ReminderBanner />
                 <Heading level=1>"pumpen"</Heading>
-                <List>
-                    <ListItem
-                        title="Start workout"
+                <TileGrid>
+                    <Tile
+                        icon=IconName::Dumbbell
+                        label="Start workout"
+                        wide=true
                         on_press=Callback::new(|()| navigate(Screen::StartWorkout))
                     />
-                    <ListItem
-                        title="Machines"
+                    <Tile
+                        icon=IconName::Scan
+                        label="Machines"
                         on_press=Callback::new(|()| {
                             navigate(Screen::Identify(IdentifyIntent::Open))
                         })
                     />
-                    <ListItem
-                        title="Plans"
+                    <Tile
+                        icon=IconName::List
+                        label="Plans"
                         on_press=Callback::new(|()| navigate(Screen::PlanWizard))
                     />
-                    <ListItem
-                        title="Backup"
+                    <Tile
+                        icon=IconName::Archive
+                        label="Backup"
                         on_press=Callback::new(|()| navigate(Screen::Backup))
                     />
-                </List>
+                </TileGrid>
                 <Text variant=TextVariant::Caption>
                     {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
                 </Text>

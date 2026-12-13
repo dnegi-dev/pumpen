@@ -23,6 +23,7 @@ pub fn stylesheet() -> String {
     css.push_str(crate::carousel::CSS);
     css.push_str(crate::avatar::CSS);
     css.push_str(crate::camera::CSS);
+    css.push_str(crate::icon::CSS);
     css.push_str(crate::card::CSS);
     css.push_str(crate::motion::CSS);
     css
