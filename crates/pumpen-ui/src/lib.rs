@@ -11,6 +11,7 @@ pub mod gesture;
 pub mod input;
 pub mod layout;
 pub mod magic_button;
+pub mod motion;
 pub mod style;
 pub mod text;
 pub mod wizard;

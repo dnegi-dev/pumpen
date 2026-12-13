@@ -45,4 +45,6 @@ Moving through the app feels smooth: screens slide or fade instead of jumping, t
 
 ## Deviations
 
-none
+- `layout.rs` only has the single `--pu-ease` token (no duration tokens), so `motion.rs` declares its own `--pu-motion-*` custom properties (screen 220 ms, enter 200 ms, press 80 ms) in an additive `:root` block.
+- `Transition` takes a `Change` (direction plus a counter) instead of a bare direction. The counter restarts the animation for two changes in the same direction. The screens are not remounted by the transition; only the wrapper's class changes, so the old screen is gone at once.
+- Browser forward (a `popstate` to a higher index) plays the forward slide; an unknown history index fades.

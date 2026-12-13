@@ -1,7 +1,9 @@
 // Service worker: caching and update logic only. No imports, no domain logic (ADR 0001).
 // All paths are relative to the worker's scope, so it works under any sub-path.
-// Bump CACHE to force a fresh cache; older caches are deleted on activate.
-const CACHE = "pumpen-v1";
+// The Pages workflow stamps the cache name below as pumpen-<short commit> in dist/sw.js, so every
+// deploy has different bytes and browsers install the new worker. Older caches are deleted on
+// activate.
+const CACHE = "pumpen-dev";
 
 self.addEventListener("install", (event) => {
   // No skipWaiting here: a new worker waits until the page sends "skip-waiting".
