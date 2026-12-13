@@ -6,6 +6,7 @@
 use leptos::prelude::*;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
+use pumpen_ui::motion::Transition;
 use pumpen_ui::style::Styles;
 use pumpen_ui::text::{Heading, Text};
 
@@ -56,6 +57,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let nav = Nav::install(screen);
     let current = nav.screen();
     view! {
+        <Transition change=nav.change()>
         {move || match current.get() {
             Screen::Home => screens::home::View().into_any(),
             Screen::FirstStart => screens::first_start::View().into_any(),
@@ -66,6 +68,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::PlanWizard => screens::plan::View().into_any(),
             Screen::Backup => screens::backup::View().into_any(),
         }}
+        </Transition>
         <MagicButton
             moves=nav.moves()
             hold_ms=Signal::from(hold_time)

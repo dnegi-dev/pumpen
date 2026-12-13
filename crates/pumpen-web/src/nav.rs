@@ -17,6 +17,7 @@ use leptos::prelude::*;
 use pumpen_core::record::RecordId;
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::magic_button::MoveSpec;
+use pumpen_ui::motion::{Change, Slide};
 use wasm_bindgen::JsValue;
 
 /// Why the identify screen is opened.
@@ -92,6 +93,7 @@ type Handler = Rc<dyn Fn(Direction)>;
 pub struct Nav {
     screen: RwSignal<Screen>,
     index: RwSignal<usize>,
+    change: RwSignal<Change>,
     history: StoredValue<History, LocalStorage>,
     moves: RwSignal<Vec<MoveSpec>>,
     handler: StoredValue<Option<Handler>, LocalStorage>,
@@ -131,6 +133,7 @@ impl Nav {
         let nav = Nav {
             screen: RwSignal::new(first.clone()),
             index: RwSignal::new(0),
+            change: RwSignal::new(Change::INITIAL),
             history: StoredValue::new_local(History::new(first)),
             moves: RwSignal::new(Vec::new()),
             handler: StoredValue::new_local(None),
@@ -150,18 +153,25 @@ impl Nav {
         self.screen.read_only()
     }
 
+    /// The latest screen change, for the `Transition` that wraps the screens.
+    pub fn change(&self) -> Signal<Change> {
+        self.change.read_only().into()
+    }
+
     /// True when the system back or the back move has a pumpen screen to go to.
     pub fn can_back(&self) -> bool {
         self.index.get() > 0
     }
 
-    fn show(&self) {
+    fn show(&self, slide: Slide) {
         let (screen, index) = self.history.with_value(|h| (h.current().clone(), h.index));
         self.index.set(index);
+        self.change.update(|c| *c = c.next(slide));
         self.screen.set(screen);
     }
 
     fn on_popstate(&self) {
+        let before = self.index.get_untracked();
         let known = self
             .history
             .try_update_value(|h| h.go_to(entry_index()))
@@ -169,7 +179,13 @@ impl Nav {
         if !known {
             replace_entry(0);
         }
-        self.show();
+        let slide = match self.history.with_value(|h| h.index) {
+            _ if !known => Slide::None,
+            now if now < before => Slide::Back,
+            now if now > before => Slide::Forward,
+            _ => Slide::None,
+        };
+        self.show(slide);
     }
 
     fn navigate(&self, screen: Screen) {
@@ -178,12 +194,12 @@ impl Nav {
         }
         self.history.update_value(|h| h.push(screen));
         push_entry(self.history.with_value(|h| h.index));
-        self.show();
+        self.show(Slide::Forward);
     }
 
     fn replace(&self, screen: Screen) {
         self.history.update_value(|h| h.replace(screen));
-        self.show();
+        self.show(Slide::None);
     }
 
     fn back(&self) {
