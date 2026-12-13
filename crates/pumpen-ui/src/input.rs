@@ -18,7 +18,39 @@ pub const CSS: &str = r##"
 }
 .pu-field-label {
   font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  font-weight: 600;
   color: var(--pu-muted);
+}
+.pu-field-error {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--pu-gap-s);
+  margin: 0;
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  font-weight: 600;
+  color: var(--pu-danger);
+}
+.pu-field-error::before {
+  content: "!";
+  flex: none;
+  box-sizing: border-box;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 50%;
+  background: var(--pu-danger);
+  color: var(--pu-danger-fg);
+  font-size: 0.85em;
+  line-height: 1.25em;
+  text-align: center;
+}
+.pu-field-invalid .pu-input {
+  border-color: var(--pu-danger);
+}
+.pu-field-invalid .pu-input:focus {
+  box-shadow: 0 0 0 3px var(--pu-accent-tint);
 }
 .pu-input {
   box-sizing: border-box;
@@ -36,7 +68,11 @@ pub const CSS: &str = r##"
 .pu-input:focus {
   outline: none;
   border-color: var(--pu-accent);
-  box-shadow: 0 0 0 3px var(--pu-accent-tint);
+  box-shadow: 0 0 0 4px var(--pu-accent-tint);
+}
+.pu-input::placeholder {
+  color: var(--pu-muted);
+  opacity: 0.8;
 }
 .pu-value-field {
   display: flex;
@@ -46,11 +82,13 @@ pub const CSS: &str = r##"
 }
 .pu-value-step {
   flex: none;
+  align-self: center;
   box-sizing: border-box;
-  width: 64px;
-  min-height: 64px;
+  width: 56px;
+  height: 56px;
+  padding: 0;
   border: 0;
-  border-radius: var(--pu-radius-m);
+  border-radius: 50%;
   background: var(--pu-surface-raised);
   box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
   color: var(--pu-fg);
@@ -62,6 +100,13 @@ pub const CSS: &str = r##"
   -webkit-user-select: none;
   user-select: none;
 }
+.pu-value-step:active:not(:disabled) {
+  background: var(--pu-accent-tint);
+}
+.pu-value-step:focus-visible, .pu-toggle:focus-visible, .pu-chip:focus-visible, .pu-swatch:focus-visible {
+  outline: 3px solid var(--pu-accent);
+  outline-offset: 2px;
+}
 .pu-value-step:disabled {
   opacity: 0.4;
   cursor: default;
@@ -70,6 +115,7 @@ pub const CSS: &str = r##"
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 64px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -89,6 +135,9 @@ pub const CSS: &str = r##"
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0 var(--pu-gap-s);
+}
+.pu-field-invalid .pu-value-zone {
+  box-shadow: inset 0 0 0 2px var(--pu-danger);
 }
 .pu-value-zone-editing {
   touch-action: auto;
@@ -129,8 +178,8 @@ pub const CSS: &str = r##"
   gap: var(--pu-gap-m);
   box-sizing: border-box;
   width: 100%;
-  min-height: var(--pu-touch);
-  padding: 0 var(--pu-pad);
+  min-height: 56px;
+  padding: var(--pu-gap-s) var(--pu-pad);
   border: 0;
   border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
@@ -145,18 +194,18 @@ pub const CSS: &str = r##"
 .pu-toggle-track {
   flex: none;
   position: relative;
-  width: 52px;
-  height: 30px;
-  border-radius: 15px;
+  width: 60px;
+  height: 36px;
+  border-radius: 18px;
   background: var(--pu-track);
   transition: background-color var(--pu-ease);
 }
 .pu-toggle-knob {
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 24px;
-  height: 24px;
+  top: 4px;
+  left: 4px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--pu-knob);
   box-shadow: var(--pu-shadow-1);
@@ -166,7 +215,7 @@ pub const CSS: &str = r##"
   background: var(--pu-accent);
 }
 .pu-toggle-on .pu-toggle-knob {
-  transform: translateX(22px);
+  transform: translateX(24px);
 }
 .pu-chips {
   display: flex;
@@ -192,6 +241,10 @@ pub const CSS: &str = r##"
   border-color: var(--pu-accent);
   background: var(--pu-accent);
   color: var(--pu-accent-fg);
+  font-weight: 700;
+}
+.pu-chip-selected::before {
+  content: "\2713\00a0";
 }
 .pu-swatch {
   box-sizing: border-box;
@@ -203,9 +256,12 @@ pub const CSS: &str = r##"
   cursor: pointer;
   touch-action: manipulation;
 }
+.pu-swatch {
+  box-shadow: inset 0 0 0 1px var(--pu-outline);
+}
 .pu-swatch-selected {
   border-color: var(--pu-fg);
-  box-shadow: 0 0 0 2px var(--pu-bg) inset;
+  box-shadow: 0 0 0 2px var(--pu-bg) inset, 0 0 0 3px var(--pu-accent);
 }
 .pu-file {
   position: relative;
@@ -230,6 +286,7 @@ pub const CSS: &str = r##"
 
 /// A single-line text input with a label. Its font is at least 16 px so iOS does not zoom
 /// the page on focus. `inputmode` and `enterkeyhint` are passed to the browser as given.
+/// A non-empty `error` is shown under the field with a mark, not only as a color.
 #[component]
 pub fn TextField(
     #[prop(into)] label: String,
@@ -238,9 +295,10 @@ pub fn TextField(
     #[prop(into, optional)] placeholder: String,
     #[prop(into, default = "text".to_string())] inputmode: String,
     #[prop(into, default = "done".to_string())] enterkeyhint: String,
+    #[prop(into, optional)] error: Signal<String>,
 ) -> impl IntoView {
     view! {
-        <label class="pu-field">
+        <label class="pu-field" class:pu-field-invalid=move || !error.with(String::is_empty)>
             <span class="pu-field-label">{label}</span>
             <input
                 class="pu-input"
@@ -249,8 +307,12 @@ pub fn TextField(
                 inputmode=inputmode
                 enterkeyhint=enterkeyhint
                 prop:value=move || value.get()
+                aria-invalid=move || (!error.with(String::is_empty)).then_some("true")
                 on:input=move |ev| on_input.run(event_target_value(&ev))
             />
+            <Show when=move || !error.with(String::is_empty)>
+                <p class="pu-field-error" role="alert">{move || error.get()}</p>
+            </Show>
         </label>
     }
 }
@@ -288,7 +350,8 @@ fn viewport_width() -> f64 {
 ///
 /// `selected` is `None` for a value that is not in the list, e.g. one typed by the user; then
 /// `custom_label` is shown. With `on_edit`, a tap on the value opens a text input, and
-/// submitting it calls `on_edit` with the text.
+/// submitting it calls `on_edit` with the text. An optional `label` is shown above the field,
+/// and a non-empty `error` under it.
 #[component]
 pub fn ValueField(
     #[prop(into)] labels: Signal<Vec<String>>,
@@ -299,6 +362,8 @@ pub fn ValueField(
     #[prop(into, default = "text".to_string())] inputmode: String,
     #[prop(into, default = "Less".to_string())] decrease_label: String,
     #[prop(into, default = "More".to_string())] increase_label: String,
+    #[prop(into, optional)] label: Option<String>,
+    #[prop(into, optional)] error: Signal<String>,
 ) -> impl IntoView {
     let start: RwSignal<Option<Point>> = RwSignal::new(None);
     let editing = RwSignal::new(false);
@@ -390,7 +455,10 @@ pub fn ValueField(
         }
     };
 
+    let label_view = label.map(|text| view! { <span class="pu-field-label">{text}</span> });
     view! {
+        <div class="pu-field" class:pu-field-invalid=move || !error.with(String::is_empty)>
+        {label_view}
         <div class="pu-value-field">
             <button
                 type="button"
@@ -431,6 +499,10 @@ pub fn ValueField(
             >
                 "+"
             </button>
+        </div>
+        <Show when=move || !error.with(String::is_empty)>
+            <p class="pu-field-error" role="alert">{move || error.get()}</p>
+        </Show>
         </div>
     }
 }
