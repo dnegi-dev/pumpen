@@ -45,4 +45,8 @@ The round magic button is only for the workout itself. Everywhere else (Home, fi
 
 ## Deviations
 
-none
+- Identify: Next is "Look up" and appears only while the machine number can be typed; it replaces the former "Look up" button on the screen. The scan, photo and confirm steps keep their own buttons, and Back is Back in history.
+- The reserve for the bar is a new token `--pu-bar-reserve`; `--pu-bottom-reserve` points to it while a bar is shown (`:root:has(.pu-bar)`), else to `--pu-magic-reserve`. `layout.rs` got these lines.
+- The avatar carousel on the start screen keeps its held swipe (it is a `pumpen-ui` component); only the magic-button moves were replaced.
+- Delete or overwrite actions with a Dialog: delete a plan (already there, button now red), remove a setting field (already there, button now red), restore a backup and clean up (new Dialogs instead of the held move).
+- `docs/definition-of-done.md` Gestures line updated to match ADR 0012.

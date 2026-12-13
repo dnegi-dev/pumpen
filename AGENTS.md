@@ -17,7 +17,7 @@ Instructions for AI agents working in this repository. This file grows as the ar
 ## UI
 
 - Every UI element is a generic component in `crates/pumpen-ui` ([ADR 0010](docs/adr/0010-generic-ui-components-in-pumpen-ui.md)). Screens in `pumpen-web` only combine components and use no HTML element tags in `view!`. If a component is missing, add it to `pumpen-ui` first, with no domain words in its name, props or text.
-- Gestures follow [ADR 0009](docs/adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md): the magic button's left move is always back, every move that changes data is held to confirm, and no swipe starts within 48 CSS px of the left or right edge.
+- Gestures: the workout screen follows [ADR 0009](docs/adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md) (magic button, held moves to confirm, no swipe within 48 CSS px of the left or right edge). Every other screen follows [ADR 0012](docs/adr/0012-tap-bar-outside-the-workout.md): a bottom bar with Back and Next, plain taps, and a `Dialog` that asks before an action deletes or overwrites data.
 
 ## Tasks
 
