@@ -35,6 +35,50 @@ impl HoldTime {
     pub fn millis(self) -> u32 {
         self.0
     }
+
+    /// Distance between two steps of the settings screen, in ms.
+    pub const STEP_MS: u32 = 250;
+
+    /// `ms` pulled into 500 to 5000.
+    pub fn clamped(ms: u32) -> Self {
+        Self(ms.clamp(Self::MIN_MS, Self::MAX_MS))
+    }
+
+    /// Every step from 500 to 5000 ms in `STEP_MS` distance, ascending.
+    pub fn steps() -> Vec<HoldTime> {
+        (Self::MIN_MS..=Self::MAX_MS)
+            .step_by(Self::STEP_MS as usize)
+            .map(Self)
+            .collect()
+    }
+
+    /// The index of this hold time in `steps()`, or `None` when it lies between two steps.
+    pub fn step_index(self) -> Option<usize> {
+        let offset = self.0 - Self::MIN_MS;
+        offset
+            .is_multiple_of(Self::STEP_MS)
+            .then_some((offset / Self::STEP_MS) as usize)
+    }
+
+    /// The hold time of step `index`; an index past the end gives the maximum.
+    pub fn from_step(index: usize) -> Self {
+        let ms = u32::try_from(index)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(Self::STEP_MS)
+            .saturating_add(Self::MIN_MS);
+        Self::clamped(ms)
+    }
+
+    /// Parses text typed by the user ("2500", "2500 ms") and clamps it to the range.
+    /// `None` when the text holds no number.
+    pub fn parse_clamped(text: &str) -> Option<Self> {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        // A number too long for u32 is far above the range.
+        Some(Self::clamped(digits.parse().unwrap_or(u32::MAX)))
+    }
 }
 
 impl Default for HoldTime {
@@ -207,6 +251,30 @@ mod tests {
             photo: None,
             hold_time: HoldTime::default(),
         }
+    }
+
+    #[test]
+    fn hold_time_steps_clamp_and_parse() {
+        let steps = HoldTime::steps();
+        assert_eq!(steps.len(), 19);
+        assert_eq!(steps[0].millis(), 500);
+        assert_eq!(steps[18].millis(), 5000);
+        assert!(steps.contains(&HoldTime::default()));
+        assert_eq!(HoldTime::default().step_index(), Some(6));
+        assert_eq!(HoldTime::new(2100).unwrap().step_index(), None);
+        assert_eq!(HoldTime::from_step(0).millis(), 500);
+        assert_eq!(HoldTime::from_step(6).millis(), 2000);
+        assert_eq!(HoldTime::from_step(99).millis(), 5000);
+        assert_eq!(HoldTime::clamped(0).millis(), 500);
+        assert_eq!(HoldTime::clamped(99_999).millis(), 5000);
+        assert_eq!(HoldTime::parse_clamped("100").unwrap().millis(), 500);
+        assert_eq!(HoldTime::parse_clamped("9000 ms").unwrap().millis(), 5000);
+        assert_eq!(HoldTime::parse_clamped("2750").unwrap().millis(), 2750);
+        assert_eq!(
+            HoldTime::parse_clamped("99999999999999").unwrap().millis(),
+            5000
+        );
+        assert_eq!(HoldTime::parse_clamped("abc"), None);
     }
 
     #[test]

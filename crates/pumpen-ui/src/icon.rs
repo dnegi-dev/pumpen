@@ -102,6 +102,8 @@ pub enum IconName {
     Back,
     /// A camera body with a lens.
     Camera,
+    /// A gear wheel.
+    Gear,
 }
 
 impl IconName {
@@ -117,6 +119,9 @@ impl IconName {
             IconName::Plus => "M12 5v14M5 12h14",
             IconName::Check => "M5 12.5l4.5 4.5L19 7.5",
             IconName::Back => "M15 5l-7 7 7 7",
+            IconName::Gear => {
+                "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+            }
             IconName::Camera => {
                 "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"
             }
@@ -208,7 +213,7 @@ pub fn Tile(
 mod tests {
     use super::{CSS, IconName};
 
-    const ALL: [IconName; 8] = [
+    const ALL: [IconName; 9] = [
         IconName::Dumbbell,
         IconName::Scan,
         IconName::List,
@@ -217,6 +222,7 @@ mod tests {
         IconName::Check,
         IconName::Back,
         IconName::Camera,
+        IconName::Gear,
     ];
 
     #[test]

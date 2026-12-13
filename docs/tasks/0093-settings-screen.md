@@ -41,4 +41,8 @@ A Settings screen where the user changes how the app behaves, first of all how l
 
 ## Deviations
 
-none
+- No new `pumpen-ui` component: the existing `ValueField` (plus/minus and tap-to-type) is the stepper. The settings screen uses it with 19 labels, 500 to 5000 ms in steps of 250 ms.
+- The step list, clamping, step index and parsing of typed text are in `pumpen-core` next to `HoldTime` (`steps`, `clamped`, `step_index`, `from_step`, `parse_clamped`, `STEP_MS`) with native tests. A value between two steps (typed, e.g. 2100 ms) is shown as typed.
+- The screen has no Next; the bar shows Back only (`use_next` with no action). Saving happens on every change.
+- The `Build` caption stays on Home and is also shown on Settings.
+- Added the `Gear` icon to `icon.rs`.

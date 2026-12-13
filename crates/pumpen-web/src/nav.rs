@@ -39,6 +39,7 @@ pub enum Screen {
     Workout(RecordId),
     PlanWizard,
     Backup,
+    Settings,
 }
 
 /// The screens opened so far and the one shown. Plain data, so it is tested natively.

@@ -7,5 +7,6 @@ pub mod identify;
 pub mod machine;
 pub mod plan;
 pub mod reminder;
+pub mod settings;
 pub mod start;
 pub mod workout;
