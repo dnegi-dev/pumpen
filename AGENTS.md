@@ -26,6 +26,7 @@ Instructions for AI agents working in this repository. This file grows as the ar
 - Implement only issues that carry the label `ready`. The owner sets it.
 - One task = one PR. The PR says `Closes #NNNN` and fills in the spec's "Deviations" section.
 - Tasks for a release are mapped in [docs/tasks/v0.1-plan.md](docs/tasks/v0.1-plan.md): waves, dependencies and the rules for working in parallel. Start a task only when everything it depends on is merged.
+- **Token efficiency is the goal of parallel work**, not only speed. Tasks that touch the same files go to one worker, one after another (one PR each, the next starts after the previous merged), instead of to several workers that conflict. A worker reads only the files its spec names, runs the full checks once before each push, and uses the cheapest model that can do the task (Haiku for trivial changes, Sonnet otherwise). Split across workers only when the tasks share no files.
 
 ## Rust
 
