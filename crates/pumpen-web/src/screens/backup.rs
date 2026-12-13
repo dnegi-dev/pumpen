@@ -2,7 +2,7 @@
 //!
 //! JSON backup and sets CSV through the share sheet, restore from a backup file and clean up.
 //! Restore and clean up change data, so each one first shows what it will do and then waits for
-//! the magic button's right move, held to confirm (ADR 0009).
+//! a Dialog that asks first (ADR 0012).
 
 use leptos::prelude::*;
 use pumpen_core::backup::{
@@ -20,19 +20,17 @@ use pumpen_core::record::{Record, RecordId, Timestamp, stores};
 use pumpen_core::settings::MachineSetting;
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::{Skip, Workout};
-use pumpen_ui::feedback::Banner;
-use pumpen_ui::gesture::Direction;
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::FileInput;
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::magic_button::MoveSpec;
-use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
+use pumpen_ui::text::{Button, ButtonVariant, Heading, Text};
 
-use crate::nav::{Screen, replace, use_moves};
+use crate::nav::{Screen, replace};
 use crate::platform::files::read_file_text;
 use crate::platform::share::{ShareOutcome, share_file};
 use crate::state::AppState;
 
-/// What waits for the held confirmation.
+/// What waits for the confirmation dialog.
 #[derive(Clone)]
 enum Pending {
     Restore(ParsedBackup),
@@ -262,7 +260,7 @@ pub fn View() -> impl IntoView {
     let message = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
 
-    // The right move exists only while something waits for it; Left stays Back.
+    // Restore and clean up ask first in a dialog; its second tap runs them (ADR 0012).
     let confirm = {
         let state = state.clone();
         move || {
@@ -287,26 +285,6 @@ pub fn View() -> impl IntoView {
             });
         }
     };
-    Effect::new(move |_| {
-        let moves = match pending.get() {
-            Some(Pending::Restore(_)) => vec![MoveSpec {
-                direction: Direction::Right,
-                label: "Restore".to_string(),
-            }],
-            Some(Pending::Cleanup) => vec![MoveSpec {
-                direction: Direction::Right,
-                label: "Clean up".to_string(),
-            }],
-            None => Vec::new(),
-        };
-        let confirm = confirm.clone();
-        use_moves(moves, move |direction| {
-            if direction == Direction::Right {
-                confirm();
-            }
-        });
-    });
-
     let export_json_tap = {
         let state = state.clone();
         move |()| {
@@ -374,36 +352,6 @@ pub fn View() -> impl IntoView {
                 <Heading>"Restore"</Heading>
                 <Text>"Replaces all data on this phone by a backup file."</Text>
                 <FileInput label="Choose backup file" accept="application/json,.json" on_file=Callback::new(pick_file) />
-                {move || match pending.get() {
-                    Some(Pending::Restore(backup)) => {
-                        let [date, counts] = summary_lines(&backup.summary);
-                        view! {
-                            <Stack>
-                                <Heading>"Restore this backup?"</Heading>
-                                <Text>{date}</Text>
-                                <Text>{counts}</Text>
-                                <Text>"Your current data is exported first, then replaced."</Text>
-                                <Text variant=TextVariant::Caption>
-                                    "Hold the magic button to the right to restore."
-                                </Text>
-                                <Button label="Cancel" on_press=Callback::new(move |()| pending.set(None)) />
-                            </Stack>
-                        }
-                        .into_any()
-                    }
-                    Some(Pending::Cleanup) => view! {
-                        <Stack>
-                            <Heading>"Clean up now?"</Heading>
-                            <Text>"Deleted records are removed for good. Your data stays."</Text>
-                            <Text variant=TextVariant::Caption>
-                                "Hold the magic button to the right to clean up."
-                            </Text>
-                            <Button label="Cancel" on_press=Callback::new(move |()| pending.set(None)) />
-                        </Stack>
-                    }
-                    .into_any(),
-                    None => ().into_any(),
-                }}
                 <Heading>"Clean up"</Heading>
                 <Text>"Remove records you deleted. Backups keep them until then."</Text>
                 <Button
@@ -415,6 +363,55 @@ pub fn View() -> impl IntoView {
                     })
                 />
             </Stack>
+            {move || {
+                pending
+                    .get()
+                    .map(|action| {
+                        let (title, ok, lines) = match &action {
+                            Pending::Restore(backup) => {
+                                let [date, counts] = summary_lines(&backup.summary);
+                                (
+                                    "Restore this backup?",
+                                    "Restore",
+                                    vec![
+                                        date,
+                                        counts,
+                                        "Your current data is exported first, then replaced.".to_string(),
+                                    ],
+                                )
+                            }
+                            Pending::Cleanup => (
+                                "Clean up now?",
+                                "Clean up",
+                                vec!["Deleted records are removed for good. Your data stays.".to_string()],
+                            ),
+                        };
+                        let confirm = confirm.clone();
+                        let confirm = StoredValue::new_local(confirm);
+                        view! {
+                            <Dialog
+                                title=title
+                                actions=vec![
+                                    DialogAction::new(
+                                        "Cancel",
+                                        ButtonVariant::Plain,
+                                        Callback::new(move |()| pending.set(None)),
+                                    ),
+                                    DialogAction::new(
+                                        ok,
+                                        ButtonVariant::Danger,
+                                        Callback::new(move |()| confirm.with_value(|c| c())),
+                                    ),
+                                ]
+                            >
+                                {lines
+                                    .into_iter()
+                                    .map(|line| view! { <Text>{line}</Text> })
+                                    .collect_view()}
+                            </Dialog>
+                        }
+                    })
+            }}
         </Page>
     }
 }

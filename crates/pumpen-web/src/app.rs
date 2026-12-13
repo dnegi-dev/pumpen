@@ -4,6 +4,7 @@
 //! magic button on top. Screens only combine `pumpen-ui` components.
 
 use leptos::prelude::*;
+use pumpen_ui::bottom_bar::BottomBar;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
 use pumpen_ui::motion::Transition;
@@ -49,7 +50,8 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// Provides the state and navigation, shows the current screen and the magic button.
+/// Provides the state and navigation, shows the current screen and, below it, the magic button
+/// on the workout and the tap bar on every other screen (ADR 0012).
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let hold_time = state.hold_time;
@@ -69,10 +71,19 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::Backup => screens::backup::View().into_any(),
         }}
         </Transition>
-        <MagicButton
-            moves=nav.moves()
-            hold_ms=Signal::from(hold_time)
-            on_move=Callback::new(move |direction| nav.on_move(direction))
-        />
+        {move || {
+            if matches!(current.get(), Screen::Workout(_)) {
+                view! {
+                    <MagicButton
+                        moves=nav.moves()
+                        hold_ms=Signal::from(hold_time)
+                        on_move=Callback::new(move |direction| nav.on_move(direction))
+                    />
+                }
+                .into_any()
+            } else {
+                view! { <BottomBar back=nav.bar_back() next=nav.bar_next() /> }.into_any()
+            }
+        }}
     }
 }

@@ -2,8 +2,8 @@
 //!
 //! The plan wizard: name, then add exercises (each step identifies a machine with the identify
 //! screen and picks one of its exercises), then order and remove, then review and save. The
-//! first step also lists the saved plans, to open or delete one. The magic button moves between
-//! steps: Left is Back, Right is Next and, on the last step, Save (ADR 0009).
+//! first step also lists the saved plans, to open or delete one. The tap bar moves between
+//! steps: Back and Next and, on the last step, Save (ADR 0012).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -14,15 +14,14 @@ use pumpen_core::machine::Machine;
 use pumpen_core::plan::{Plan, PlanStep, add_step, move_step, remove_step, validate};
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
-use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
-use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
-use crate::nav::{IdentifyIntent, Screen, back, navigate, use_moves};
+use crate::nav::{IdentifyIntent, Screen, back, navigate, use_bar};
 use crate::screens::identify::take_picked_machine;
 use crate::state::AppState;
 
@@ -266,8 +265,8 @@ pub fn View() -> impl IntoView {
         }
     };
 
-    let on_move = move |direction: Direction| match direction {
-        Direction::Right => {
+    let on_move = move |forward: bool| match forward {
+        true => {
             let current = step.get_untracked();
             if let Some(reason) = draft.with_untracked(|d| refusal(d, current)) {
                 message.set(Some(reason.to_string()));
@@ -278,7 +277,7 @@ pub fn View() -> impl IntoView {
                 draft.update(|d| d.step = current + 1);
             }
         }
-        _ => {
+        false => {
             message.set(None);
             let current = step.get_untracked();
             if current == 0 {
@@ -288,22 +287,28 @@ pub fn View() -> impl IntoView {
             }
         }
     };
-    let moves_handler = std::rc::Rc::new(on_move);
     {
-        let handler = moves_handler.clone();
-        use_moves(
-            vec![
-                MoveSpec {
-                    direction: Direction::Left,
-                    label: "Back".to_string(),
-                },
-                MoveSpec {
-                    direction: Direction::Right,
-                    label: "Next".to_string(),
-                },
-            ],
-            move |d| handler(d),
+        let on_move = StoredValue::new_local(on_move);
+        let back_action = BarAction::new(
+            "Back",
+            Callback::new(move |()| on_move.with_value(|f| f(false))),
         );
+        let back = Signal::stored(Some(back_action));
+        let next = Signal::derive(move || {
+            let label = if step.get() == LAST_STEP {
+                "Save"
+            } else {
+                "Next"
+            };
+            Some(
+                BarAction::new(
+                    label,
+                    Callback::new(move |()| on_move.with_value(|f| f(true))),
+                )
+                .enabled(Signal::derive(move || !saving.get())),
+            )
+        });
+        use_bar(back, next);
     }
 
     let title = Signal::derive(move || STEP_TITLES[step.get().min(LAST_STEP)].to_string());
@@ -357,7 +362,7 @@ pub fn View() -> impl IntoView {
                             ButtonVariant::Plain,
                             Callback::new(move |()| deleting.set(None)),
                         ),
-                        DialogAction::new("Delete", ButtonVariant::Primary, confirm),
+                        DialogAction::new("Delete", ButtonVariant::Danger, confirm),
                     ]
                 >
                     <Text>{format!("{} will be removed from the plan list.", plan.name)}</Text>
@@ -445,7 +450,7 @@ fn name_step(
                 })
                 placeholder="Push day"
             />
-            <Text variant=TextVariant::Caption>"Hold Next to add exercises."</Text>
+            <Text variant=TextVariant::Caption>"Tap Next to add exercises."</Text>
             <Heading level=3>"Saved plans"</Heading>
             {rows}
         </Stack>
@@ -684,7 +689,7 @@ fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
     view! {
         <Stack>
             <Text variant=TextVariant::Caption>
-                "Move exercises up or down, or remove one. Hold Next to review."
+                "Move exercises up or down, or remove one. Tap Next to review."
             </Text>
             {rows}
         </Stack>
@@ -717,7 +722,7 @@ fn review_step(draft: RwSignal<Draft>) -> AnyView {
             <Heading level=3>{move || draft.with(|d| d.plan.name.trim().to_string())}</Heading>
             {rows}
             <Text variant=TextVariant::Caption>
-                "Hold the magic button to the right to save the plan."
+                "Tap Save to keep the plan."
             </Text>
         </Stack>
     }

@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted |
+| Status | Accepted, partly superseded by [0012](0012-tap-bar-outside-the-workout.md): it now applies to the workout screen only |
 | Date | 2026-12-12 |
 | Deciders | dnegi-dev |
 | Resolves | R6 and R8 from the [overview](../architecture/overview.md#7-risks-and-open-decisions) |

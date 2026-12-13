@@ -26,13 +26,14 @@ use pumpen_core::ports::Repository;
 use pumpen_core::record::{RecordId, RecordMeta};
 use pumpen_core::weights::format_kg;
 use pumpen_core::workout::Workout;
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::camera::VideoView;
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::input::{Choice, FileInput, TextField};
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{IdentifyIntent, Nav, Screen, back, replace, use_back_move};
+use crate::nav::{IdentifyIntent, Nav, Screen, back, replace, use_next};
 use crate::platform::camera::ScanSession;
 use crate::platform::image::decode_photo;
 use crate::state::AppState;
@@ -185,7 +186,6 @@ async fn save_pending(state: &AppState, pending: Pending) -> Result<RecordId, St
 /// The Identify machine screen.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
-    use_back_move();
     let state = expect_context::<AppState>();
     let intent = match expect_context::<Nav>().screen().get_untracked() {
         Screen::Identify(intent) => intent,
@@ -307,6 +307,21 @@ pub fn View() -> impl IntoView {
         IdentifyIntent::Pick => "Pick a machine",
     };
     let number = RwSignal::new(String::new());
+    // "Look up" on the bar, while the number can be typed.
+    use_next(Signal::derive(move || {
+        step.with(|s| matches!(s, Step::Input)).then(|| {
+            BarAction::new(
+                "Look up",
+                Callback::new(move |()| {
+                    let typed = number.get_untracked();
+                    if !typed.trim().is_empty() {
+                        lookup.run(Scanned::Number(typed));
+                    }
+                }),
+            )
+            .enabled(Signal::derive(move || !number.get().trim().is_empty()))
+        })
+    }));
     let content_state = state.clone();
     view! {
         <Page scroll=true>
@@ -357,17 +372,6 @@ pub fn View() -> impl IntoView {
                                 value=number
                                 on_input=Callback::new(move |v| number.set(v))
                                 enterkeyhint="go"
-                            />
-                            <Button
-                                label="Look up"
-                                variant=ButtonVariant::Plain
-                                disabled=Signal::derive(move || number.get().trim().is_empty())
-                                on_press=Callback::new(move |()| {
-                                    let typed = number.get_untracked();
-                                    if !typed.trim().is_empty() {
-                                        lookup.run(Scanned::Number(typed));
-                                    }
-                                })
                             />
                         }
                         .into_any(),

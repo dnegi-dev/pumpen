@@ -2,8 +2,8 @@
 //!
 //! The wizard after installing: a welcome, then one step per screen for each person (name,
 //! color, optional photo), "Another person?", and the first gym. Every record is saved when its
-//! step is left; going back and returning edits the same record. The magic button's right move
-//! is Next and its left move is Back, both held (ADR 0009).
+//! step is left; going back and returning edits the same record. The tap bar's Next and Back
+//! move between the steps (ADR 0012).
 
 use leptos::prelude::*;
 use pumpen_core::geocode::{GeocodeError, may_request};
@@ -14,15 +14,14 @@ use pumpen_core::person::{HoldTime, Person, initials, next_free_color, validate_
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
 use pumpen_ui::avatar::{Avatar, AvatarSize};
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::feedback::Banner;
-use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Choice, ColorChoice, FileInput, TextField, Toggle};
 use pumpen_ui::layout::{Align, Page, Stack};
-use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::text::{Button, ButtonVariant, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
-use crate::nav::{Screen, replace, use_moves};
+use crate::nav::{Screen, replace, use_bar};
 use crate::platform::image::scale_to_square_jpeg;
 use crate::platform::{geo, geocode};
 use crate::screens::start::with_last_gym;
@@ -374,29 +373,35 @@ pub fn View() -> impl IntoView {
     let state = use_context::<AppState>().expect("the shell provides AppState");
     let wizard = Wizard::new(state);
 
-    // The moves follow the step: no Back on the first one, "Finish" on the last.
+    // The bar follows the step: no Back on the first one, "Finish" on the last.
     {
-        let wizard = wizard.clone();
-        Effect::new(move |_| {
-            let step = wizard.step.get();
-            let mut moves = Vec::new();
-            if step != Step::Welcome {
-                moves.push(MoveSpec {
-                    direction: Direction::Left,
-                    label: "Back".to_string(),
-                });
-            }
-            moves.push(MoveSpec {
-                direction: Direction::Right,
-                label: step.next_label().to_string(),
-            });
-            let wizard = wizard.clone();
-            use_moves(moves, move |direction| match direction {
-                Direction::Left => wizard.run(|w| async move { w.back().await }),
-                Direction::Right => wizard.run(|w| async move { w.next().await }),
-                _ => {}
-            });
+        let (back_wizard, next_wizard) = (wizard.clone(), wizard.clone());
+        let busy = wizard.busy;
+        let back = Signal::derive(move || {
+            let wizard = back_wizard.clone();
+            (wizard.step.get() != Step::Welcome).then(|| {
+                BarAction::new(
+                    "Back",
+                    Callback::new(move |()| {
+                        wizard.run(|w| async move { w.back().await });
+                    }),
+                )
+                .enabled(Signal::derive(move || !busy.get()))
+            })
         });
+        let next = Signal::derive(move || {
+            let wizard = next_wizard.clone();
+            Some(
+                BarAction::new(
+                    wizard.step.get().next_label(),
+                    Callback::new(move |()| {
+                        wizard.run(|w| async move { w.next().await });
+                    }),
+                )
+                .enabled(Signal::derive(move || !busy.get())),
+            )
+        });
+        use_bar(back, next);
     }
 
     let step = Signal::derive({
@@ -436,7 +441,7 @@ pub fn View() -> impl IntoView {
 fn welcome() -> impl IntoView {
     view! {
         <Text>
-            "Set up everyone who trains on this phone and your gym, then hold Next on the round button to go on."
+            "Set up everyone who trains on this phone and your gym, then tap Next to go on."
         </Text>
     }
 }

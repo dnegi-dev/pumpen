@@ -57,6 +57,8 @@ pub const CSS: &str = r##"
   --pu-leading-large: 1.2;
   --pu-leading-display: 1.1;
   --pu-magic-reserve: calc(152px + env(safe-area-inset-bottom, 0px));
+  --pu-bar-reserve: calc(56px + 2 * var(--pu-space-3) + env(safe-area-inset-bottom, 0px));
+  --pu-bottom-reserve: var(--pu-magic-reserve);
   --pu-ease: 400ms ease-in-out;
 }
 @media (prefers-color-scheme: light) {
@@ -103,7 +105,13 @@ html, body {
 }
 .pu-page-scroll {
   overflow-y: auto;
-  padding-bottom: calc(var(--pu-pad) + var(--pu-magic-reserve));
+  padding-bottom: calc(var(--pu-pad) + var(--pu-bottom-reserve));
+}
+:root:has(.pu-bar) {
+  --pu-bottom-reserve: var(--pu-bar-reserve);
+}
+:root:has(.pu-bar) .pu-page {
+  padding-bottom: calc(var(--pu-pad) + var(--pu-bar-reserve));
 }
 .pu-stack, .pu-row {
   display: flex;

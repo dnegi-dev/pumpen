@@ -5,13 +5,15 @@
 //! and lands where the magic button's left move would (ADR 0009). Each entry carries its
 //! index in `history.state`; a `popstate` looks the screen up by that index.
 //!
-//! Screens register what the magic button's directions do with `use_moves`. The shell owns the
-//! single `MagicButton` and maps Left to back unless a screen registers its own Left.
+//! The workout registers what the magic button's directions do with `use_moves`; the shell owns
+//! the single `MagicButton` and maps Left to back unless the screen registers its own Left.
+//! Every other screen sets the tap bar with `use_bar` or `use_next` (ADR 0012).
 
 use std::rc::Rc;
 
 use leptos::prelude::*;
 use pumpen_core::record::RecordId;
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::motion::{Change, Slide};
@@ -95,6 +97,15 @@ pub struct Nav {
     moves: RwSignal<Vec<MoveSpec>>,
     handler: StoredValue<Option<Handler>, LocalStorage>,
     token: StoredValue<u32>,
+    bar: RwSignal<Option<Bar>>,
+    bar_token: StoredValue<u32>,
+}
+
+/// What a screen put on the tap bar.
+#[derive(Clone, Copy)]
+struct Bar {
+    back: Signal<Option<BarAction>>,
+    next: Signal<Option<BarAction>>,
 }
 
 thread_local! {
@@ -135,6 +146,8 @@ impl Nav {
             moves: RwSignal::new(Vec::new()),
             handler: StoredValue::new_local(None),
             token: StoredValue::new(0),
+            bar: RwSignal::new(None),
+            bar_token: StoredValue::new(0),
         };
         replace_entry(0);
         NAV.with(|n| n.set(Some(nav)));
@@ -231,6 +244,21 @@ impl Nav {
         })
     }
 
+    /// The Back side of the tap bar: the screen's own, else Back in history (not on Home).
+    pub fn bar_back(&self) -> Signal<Option<BarAction>> {
+        let nav = *self;
+        Signal::derive(move || match nav.bar.get() {
+            Some(bar) => bar.back.get(),
+            None => default_back(nav.screen.get()),
+        })
+    }
+
+    /// The Next side of the tap bar: the screen's own, else hidden.
+    pub fn bar_next(&self) -> Signal<Option<BarAction>> {
+        let nav = *self;
+        Signal::derive(move || nav.bar.get().and_then(|bar| bar.next.get()))
+    }
+
     /// Runs a confirmed move of the magic button.
     pub fn on_move(&self, direction: Direction) {
         let registered = self
@@ -286,15 +314,39 @@ pub fn use_moves(moves: Vec<MoveSpec>, on_move: impl Fn(Direction) + 'static) {
     });
 }
 
-/// Registers Left = Back and nothing else. What a stub screen needs.
-pub fn use_back_move() {
-    use_moves(
-        vec![MoveSpec {
-            direction: Direction::Left,
-            label: "Back".to_string(),
-        }],
-        |_| back(),
-    );
+/// Back in history, hidden on Home. What a screen gets when it sets no bar of its own.
+fn default_back(screen: Screen) -> Option<BarAction> {
+    (screen != Screen::Home).then(|| BarAction::new("Back", Callback::new(|()| back())))
+}
+
+/// The usual Back of the tap bar: goes back in history.
+pub fn history_back() -> BarAction {
+    BarAction::new("Back", Callback::new(|()| back()))
+}
+
+/// Sets both sides of the tap bar for the calling screen and clears them when the screen goes
+/// away. `None` hides a side. The signals may change while the screen is shown.
+pub fn use_bar(back: Signal<Option<BarAction>>, next: Signal<Option<BarAction>>) {
+    let nav = nav();
+    let token = nav
+        .bar_token
+        .try_update_value(|t| {
+            *t = t.wrapping_add(1);
+            *t
+        })
+        .unwrap_or_default();
+    nav.bar.set(Some(Bar { back, next }));
+    on_cleanup(move || {
+        // A newer screen may already have set its bar.
+        if nav.bar_token.try_get_value() == Some(token) {
+            nav.bar.set(None);
+        }
+    });
+}
+
+/// Sets the Next side of the tap bar and keeps the usual Back (history).
+pub fn use_next(next: Signal<Option<BarAction>>) {
+    use_bar(Signal::derive(|| Some(history_back())), next);
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! Every module below is owned by one task and starts empty; see `docs/tasks/v0.1-plan.md`.
 
 pub mod avatar;
+pub mod bottom_bar;
 pub mod camera;
 pub mod card;
 pub mod carousel;

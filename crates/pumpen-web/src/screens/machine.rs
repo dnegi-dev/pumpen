@@ -19,7 +19,7 @@ use pumpen_ui::input::{Choice, TextField, Toggle};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{Nav, Screen, use_back_move};
+use crate::nav::{Nav, Screen};
 use crate::state::AppState;
 
 /// What the user can do with a setting field in the open dialog.
@@ -81,7 +81,6 @@ impl Ctx {
 /// The Machine screen.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
-    use_back_move();
     let state = use_context::<AppState>().expect("the shell provides AppState");
     let id = use_context::<Nav>().and_then(|nav| match nav.screen().get_untracked() {
         Screen::Machine(id) => Some(id),
@@ -757,7 +756,7 @@ fn Fields(ctx: Ctx) -> impl IntoView {
                                     title="Remove field"
                                     actions=vec![
                                         DialogAction::new("Cancel", ButtonVariant::Plain, close),
-                                        DialogAction::new("Remove", ButtonVariant::Primary, remove),
+                                        DialogAction::new("Remove", ButtonVariant::Danger, remove),
                                     ]
                                 >
                                     <Text>

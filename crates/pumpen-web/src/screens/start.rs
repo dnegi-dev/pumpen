@@ -1,7 +1,7 @@
 //! Screen `start`. Owned by task #42.
 //!
-//! Gym (by position or picked) -> today's group in the avatar carousel -> plan -> the magic
-//! button's right move, held, starts the workout.
+//! Gym (by position or picked) -> today's group in the avatar carousel -> plan -> the tap
+//! bar's Next starts the workout (ADR 0012).
 
 use leptos::prelude::*;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
@@ -11,15 +11,14 @@ use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
 use pumpen_core::workout::Workout;
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
-use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Page, Stack, Tint};
-use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{Screen, navigate, use_moves};
+use crate::nav::{Screen, navigate, use_next};
 use crate::platform::geo;
 use crate::state::AppState;
 
@@ -241,7 +240,7 @@ pub fn View() -> impl IntoView {
         }
     };
 
-    // The held right move: checks, then starts and saves the workout.
+    // The bar's Next: checks, then starts and saves the workout.
     let start = {
         let state = state.clone();
         move || {
@@ -300,22 +299,11 @@ pub fn View() -> impl IntoView {
         }
     };
 
-    use_moves(
-        vec![
-            MoveSpec {
-                direction: Direction::Left,
-                label: "Back".to_string(),
-            },
-            MoveSpec {
-                direction: Direction::Right,
-                label: "Start workout".to_string(),
-            },
-        ],
-        move |direction| match direction {
-            Direction::Right => start(),
-            _ => crate::nav::back(),
-        },
-    );
+    let start = StoredValue::new_local(start);
+    use_next(Signal::stored(Some(BarAction::new(
+        "Start workout",
+        Callback::new(move |()| start.with_value(|start| start())),
+    ))));
 
     let gym_name = move || {
         let id = chosen_gym.get()?;
@@ -436,9 +424,6 @@ pub fn View() -> impl IntoView {
                     />
                     <Heading>"Plan"</Heading>
                     {plan_section}
-                    <Text variant=TextVariant::Caption>
-                        "Hold the magic button to the right to start."
-                    </Text>
                 </Stack>
             </Tint>
         </Page>
