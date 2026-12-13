@@ -25,15 +25,67 @@ fn container() -> Option<ServiceWorkerContainer> {
 }
 
 /// Registers `sw.js` (relative to the page, so it works under a sub-path).
+///
+/// Registers with `updateViaCache: "none"`, so the browser's HTTP cache (GitHub Pages sends
+/// `max-age=600`) never delays the check for a new `sw.js`. Then looks for an update at start
+/// and whenever the page becomes visible again.
 pub fn register_service_worker() {
     let Some(container) = container() else { return };
     wasm_bindgen_futures::spawn_local(async move {
-        let promise = container.register("sw.js");
+        let Some(promise) = register_without_http_cache(&container) else {
+            return;
+        };
         let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await else {
             return;
         };
-        watch(value.unchecked_into());
+        let reg: ServiceWorkerRegistration = value.unchecked_into();
+        check_for_update(&reg);
+        check_when_visible(reg.clone());
+        watch(reg);
     });
+}
+
+/// `container.register("sw.js", { updateViaCache: "none" })`. Goes through `Reflect` because
+/// the typed `RegistrationOptions` needs extra web-sys features.
+fn register_without_http_cache(container: &ServiceWorkerContainer) -> Option<js_sys::Promise> {
+    let options = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &options,
+        &JsValue::from_str("updateViaCache"),
+        &JsValue::from_str("none"),
+    )
+    .ok()?;
+    let register: js_sys::Function =
+        js_sys::Reflect::get(container, &JsValue::from_str("register"))
+            .ok()?
+            .dyn_into()
+            .ok()?;
+    register
+        .call2(container, &JsValue::from_str("sw.js"), &options)
+        .ok()?
+        .dyn_into()
+        .ok()
+}
+
+/// Asks the browser to fetch `sw.js` again. Errors (offline) are ignored.
+fn check_for_update(reg: &ServiceWorkerRegistration) {
+    let _ = reg.update();
+}
+
+/// Checks for an update each time the page becomes visible again.
+fn check_when_visible(reg: ServiceWorkerRegistration) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let doc = document.clone();
+    let on_visible = Closure::<dyn FnMut()>::new(move || {
+        if !doc.hidden() {
+            check_for_update(&reg);
+        }
+    });
+    let _ = document
+        .add_event_listener_with_callback("visibilitychange", on_visible.as_ref().unchecked_ref());
+    on_visible.forget();
 }
 
 /// Marks an update when a worker is waiting while an older one controls the page.
