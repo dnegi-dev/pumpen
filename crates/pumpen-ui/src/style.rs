@@ -24,6 +24,7 @@ pub fn stylesheet() -> String {
     css.push_str(crate::avatar::CSS);
     css.push_str(crate::camera::CSS);
     css.push_str(crate::icon::CSS);
+    css.push_str(crate::motion::CSS);
     css
 }
 
