@@ -15,7 +15,7 @@ use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::input::TextField;
-use pumpen_ui::layout::{Page, Stack, Tint};
+use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{Screen, navigate, use_next};
@@ -24,8 +24,6 @@ use crate::state::AppState;
 
 /// How long to wait for the one position fix, in ms.
 const FIX_TIMEOUT_MS: u32 = 8000;
-/// The tint while nobody is selected.
-const NEUTRAL_TINT: &str = "#f2f2f2";
 
 /// `settings` with `last_gym` set; a new record when there is none yet. Every other field of an
 /// existing record is kept.
@@ -161,12 +159,6 @@ pub fn View() -> impl IntoView {
                 dimmed: !group.contains(&p.meta.id),
             })
             .collect::<Vec<_>>()
-    });
-    let tint = Signal::derive(move || {
-        people
-            .get()
-            .get(selected.get())
-            .map_or_else(|| NEUTRAL_TINT.to_string(), |p| p.color.clone())
     });
 
     let change_group = move |index: usize, in_group: bool| {
@@ -405,7 +397,6 @@ pub fn View() -> impl IntoView {
 
     view! {
         <Page scroll=true>
-            <Tint color=tint>
                 <Stack>
                     <Heading level=1>"Start workout"</Heading>
                     {move || message.get().map(|m| view! { <Banner message=m /> })}
@@ -425,7 +416,6 @@ pub fn View() -> impl IntoView {
                     <Heading>"Plan"</Heading>
                     {plan_section}
                 </Stack>
-            </Tint>
         </Page>
     }
 }
