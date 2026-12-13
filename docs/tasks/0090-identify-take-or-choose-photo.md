@@ -35,4 +35,7 @@ While scanning a machine, the user can also take a picture, or pick one from the
 
 ## Deviations
 
-none
+- `FileInput` already has an optional `capture` prop, so `input.rs` is unchanged: the photo step simply leaves `capture` out.
+- The photo button's label is "Photo" (it was "Take photo"), because it now offers camera and gallery.
+- Added a flag `camera_failed`: when the live camera could not start, "Back" in the photo step goes to the number field instead of the live scan, otherwise Back would retry the camera and land in the photo step again in a loop. In all other cases Back returns to the live scan, as the contract says.
+- Not tried on a phone: checked in headless Chromium (fake camera, fake file input) that "Photo" ends the camera track, the file input has no `capture`, a picture without a code shows the error and stays on the photo step, and a picture of a QR code continues like a live scan. The "Back" route and a denied camera were not exercised in the browser.

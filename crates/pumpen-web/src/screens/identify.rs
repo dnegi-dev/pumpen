@@ -195,6 +195,9 @@ pub fn View() -> impl IntoView {
     let gym: RwSignal<Option<RecordId>> = RwSignal::new(None);
     let gym_name = RwSignal::new(String::new());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
+    // Set when the live camera could not start: "Back" in the photo step then leaves the scan
+    // instead of retrying the camera in a loop.
+    let camera_failed = RwSignal::new(false);
 
     let load_state = state.clone();
     leptos::task::spawn_local(async move {
@@ -344,6 +347,7 @@ pub fn View() -> impl IntoView {
                                 label="Scan QR code"
                                 on_press=Callback::new(move |()| {
                                     error.set(None);
+                                    camera_failed.set(false);
                                     step.set(Step::Scanning);
                                 })
                             />
@@ -373,10 +377,15 @@ pub fn View() -> impl IntoView {
                                     lookup.run(Scanned::Qr(text));
                                 })
                                 on_fail=Callback::new(move |()| {
+                                    camera_failed.set(true);
                                     error.set(Some(
                                         "The camera is not available. Take a photo of the code instead."
                                             .to_string(),
                                     ));
+                                    step.set(Step::Photo);
+                                })
+                                on_photo=Callback::new(move |()| {
+                                    error.set(None);
                                     step.set(Step::Photo);
                                 })
                                 on_cancel=Callback::new(move |()| step.set(Step::Input))
@@ -389,7 +398,14 @@ pub fn View() -> impl IntoView {
                                     lookup.run(Scanned::Qr(text));
                                 })
                                 on_error=Callback::new(move |message: String| error.set(Some(message)))
-                                on_cancel=Callback::new(move |()| step.set(Step::Input))
+                                on_cancel=Callback::new(move |()| {
+                                    error.set(None);
+                                    if camera_failed.get_untracked() {
+                                        step.set(Step::Input);
+                                    } else {
+                                        step.set(Step::Scanning);
+                                    }
+                                })
                             />
                         }
                         .into_any(),
@@ -437,6 +453,7 @@ async fn exercise_names(state: &AppState, machine: &Machine) -> Vec<String> {
 fn ScanStep(
     on_code: Callback<String>,
     on_fail: Callback<()>,
+    on_photo: Callback<()>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let alive = StoredValue::new(true);
@@ -480,6 +497,7 @@ fn ScanStep(
     view! {
         <Text>"Point the camera at the QR code on the machine."</Text>
         <VideoView on_ready=on_ready />
+        <Button label="Photo" on_press=on_photo />
         <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
     }
 }
@@ -503,8 +521,8 @@ fn PhotoStep(
         });
     });
     view! {
-        <Text>"Take a photo of the QR code."</Text>
-        <FileInput label="Take photo" accept="image/*" capture="environment" on_file=on_file />
+        <Text>"Take or choose a photo of the QR code."</Text>
+        <FileInput label="Photo" accept="image/*" on_file=on_file />
         <Button label="Back" variant=ButtonVariant::Plain on_press=on_cancel />
     }
 }
