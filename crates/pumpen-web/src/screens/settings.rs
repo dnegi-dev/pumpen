@@ -12,7 +12,7 @@ use pumpen_ui::input::ValueField;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
-use crate::nav::use_next;
+use crate::nav::{Screen, navigate, use_next};
 use crate::state::AppState;
 
 /// Saves `hold` on the active person and on the shared state. Returns an error text on failure.
@@ -103,6 +103,20 @@ pub fn View() -> impl IntoView {
                 <Show when=move || !error.with(String::is_empty)>
                     <Banner message=error.get() />
                 </Show>
+                <Section title="About">
+                    <Stack>
+                        <Button
+                            label="Privacy notice"
+                            variant=ButtonVariant::Tonal
+                            on_press=Callback::new(|()| navigate(Screen::Privacy))
+                        />
+                        <Button
+                            label="Imprint"
+                            variant=ButtonVariant::Tonal
+                            on_press=Callback::new(|()| navigate(Screen::Imprint))
+                        />
+                    </Stack>
+                </Section>
                 <Text variant=TextVariant::Caption>
                     {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
                 </Text>

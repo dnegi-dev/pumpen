@@ -40,6 +40,8 @@ pub enum Screen {
     PlanWizard,
     Backup,
     Settings,
+    Privacy,
+    Imprint,
 }
 
 /// The screens opened so far and the one shown. Plain data, so it is tested natively.

@@ -70,6 +70,8 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::PlanWizard => screens::plan::View().into_any(),
             Screen::Backup => screens::backup::View().into_any(),
             Screen::Settings => screens::settings::View().into_any(),
+            Screen::Privacy => screens::legal::Privacy().into_any(),
+            Screen::Imprint => screens::legal::Imprint().into_any(),
         }}
         </Transition>
         {move || {

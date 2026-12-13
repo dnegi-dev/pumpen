@@ -21,7 +21,7 @@ use pumpen_ui::layout::{Align, Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
-use crate::nav::{Screen, replace, use_bar};
+use crate::nav::{Screen, navigate, replace, use_bar};
 use crate::platform::image::scale_to_square_jpeg;
 use crate::platform::{geo, geocode};
 use crate::screens::start::with_last_gym;
@@ -443,6 +443,11 @@ fn welcome() -> impl IntoView {
         <Text>
             "Set up everyone who trains on this phone and your gym, then tap Next to go on."
         </Text>
+        <Button
+            label="Privacy notice"
+            variant=ButtonVariant::Plain
+            on_press=Callback::new(|()| navigate(Screen::Privacy))
+        />
     }
 }
 
@@ -549,6 +554,11 @@ fn gym_step(wizard: Wizard) -> impl IntoView {
             disabled=busy
         />
         <Text variant=TextVariant::Caption>"Sends this address to OpenStreetMap."</Text>
+        <Button
+            label="Privacy notice"
+            variant=ButtonVariant::Plain
+            on_press=Callback::new(|()| navigate(Screen::Privacy))
+        />
         {move || found_text.get().map(|text| view! { <Text>{text}</Text> })}
         <Toggle
             label="Use my location"
