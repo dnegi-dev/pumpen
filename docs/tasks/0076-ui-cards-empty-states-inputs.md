@@ -42,4 +42,8 @@ Content is grouped into clear cards, empty lists say what to do next instead of 
 
 ## Deviations
 
-none
+- `TextField` and `ValueField` got an optional `error` prop (default empty); `ValueField` also got an optional `label`. Both default to the old output, so existing screens compile unchanged. `Choice` and `ColorChoice` got no label prop.
+- `ValueField` is now wrapped in a `pu-field` container so the label and error fit around it.
+- The wizard dots restyle goes slightly beyond colors: the current dot is a short pill. No behaviour changed.
+- `layout.rs` is not edited, so its test that checks hard-coded colors does not cover `card::CSS`. `card.rs` uses tokens only.
+- Not run on a real phone; checked in headless Chromium at 390 and 320 px, light and dark.
