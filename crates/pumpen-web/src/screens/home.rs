@@ -50,6 +50,11 @@ pub fn View() -> impl IntoView {
                         label="Backup"
                         on_press=Callback::new(|()| navigate(Screen::Backup))
                     />
+                    <Tile
+                        icon=IconName::Gear
+                        label="Settings"
+                        on_press=Callback::new(|()| navigate(Screen::Settings))
+                    />
                 </TileGrid>
                 <Text variant=TextVariant::Caption>
                     {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
