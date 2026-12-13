@@ -3,7 +3,7 @@
 use leptos::prelude::*;
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::text::{Heading, List, ListItem};
+use pumpen_ui::text::{Heading, List, ListItem, Text, TextVariant};
 
 use super::reminder::ReminderBanner;
 use crate::nav::{IdentifyIntent, Screen, navigate};
@@ -45,6 +45,9 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(|()| navigate(Screen::Backup))
                     />
                 </List>
+                <Text variant=TextVariant::Caption>
+                    {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
+                </Text>
             </Stack>
         </Page>
     }

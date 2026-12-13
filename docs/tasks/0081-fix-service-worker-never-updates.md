@@ -41,4 +41,7 @@ After a deploy, a phone that has already opened the app gets the new version: it
 
 ## Deviations
 
-none
+- `register_service_worker` calls `register` through `js_sys::Reflect` to pass `updateViaCache: "none"`, because the typed `RegistrationOptions` needs extra web-sys features and `Cargo.toml` stays unchanged.
+- The stamp step replaces only the line `const CACHE = "pumpen-dev";` and fails the workflow if the stamped line is missing afterwards.
+- The Pages workflow sets `PUMPEN_BUILD` through `$GITHUB_ENV` in its own step, so the `trunk build` and stamp steps share it. Cargo tracks `option_env!`, so a new value rebuilds `pumpen-web` (checked locally).
+- Home shows the id as the caption `Build` followed by the id.
