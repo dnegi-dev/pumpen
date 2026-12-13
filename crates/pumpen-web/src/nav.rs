@@ -8,9 +8,6 @@
 //! Screens register what the magic button's directions do with `use_moves`. The shell owns the
 //! single `MagicButton` and maps Left to back unless a screen registers its own Left.
 
-// The screen tasks (#39 to #45) construct the variants and call what the shell does not.
-#![allow(dead_code)]
-
 use std::rc::Rc;
 
 use leptos::prelude::*;

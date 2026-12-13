@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use idb::{
     DatabaseEvent, Event, Factory, KeyPath, ObjectStoreParams, Request, Transaction,
-    TransactionMode, TransactionResult, event::VersionChangeEvent,
+    TransactionMode, TransactionResult,
 };
 use pumpen_core::migration::{FORMAT_VERSION, MigrationError, StoreData, convert_to_current};
 use pumpen_core::record::{Record, stores};
@@ -34,6 +34,7 @@ thread_local! {
 /// Debug builds only: the next write of stores (upgrade, replace) fails half way, to prove
 /// that the original data stays and the safety copy remains.
 #[cfg(debug_assertions)]
+#[allow(dead_code)] // Called by hand from the browser console while proving the safety copy.
 pub fn force_next_write_failure() {
     FORCE_FAILURE.with(|f| f.set(true));
 }
@@ -120,11 +121,6 @@ impl Database {
             }
         });
         Database { inner: Rc::new(db) }
-    }
-
-    /// Closes the connection. Needed before the same database can be upgraded.
-    pub fn close(&self) {
-        self.inner.close();
     }
 
     /// Repository of record type `T`, backed by the object store `T::STORE`.

@@ -5,10 +5,11 @@
 
 use leptos::prelude::*;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
+use pumpen_core::logging::AppSettings;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
-use pumpen_core::record::{Record, RecordId, RecordMeta, Timestamp, stores};
+use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
 use pumpen_core::workout::Workout;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
@@ -17,7 +18,6 @@ use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Page, Stack, Tint};
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
-use serde::{Deserialize, Serialize};
 
 use crate::nav::{Screen, navigate, use_moves};
 use crate::platform::geo;
@@ -28,35 +28,12 @@ const FIX_TIMEOUT_MS: u32 = 8000;
 /// The tint while nobody is selected.
 const NEUTRAL_TINT: &str = "#f2f2f2";
 
-/// The single `app_settings` record. Task #38 adds the full type to the core; until then this
-/// screen reads and writes `last_gym` only and keeps every other field as it found it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AppSettings {
-    #[serde(flatten)]
-    meta: RecordMeta,
-    #[serde(default)]
-    last_gym: Option<RecordId>,
-    #[serde(flatten)]
-    rest: serde_json::Map<String, serde_json::Value>,
-}
-
-impl Record for AppSettings {
-    const STORE: &'static str = stores::APP_SETTINGS;
-
-    fn meta(&self) -> &RecordMeta {
-        &self.meta
-    }
-
-    fn meta_mut(&mut self) -> &mut RecordMeta {
-        &mut self.meta
-    }
-}
-
-/// `settings` with `last_gym` set; a new record when there is none yet.
-fn with_last_gym(
+/// `settings` with `last_gym` set; a new record when there is none yet. Every other field of an
+/// existing record is kept.
+pub(crate) fn with_last_gym(
     settings: Option<AppSettings>,
     gym: RecordId,
-    new_id: impl FnOnce() -> RecordId,
+    ids: &dyn IdSource,
     now: Timestamp,
 ) -> AppSettings {
     match settings {
@@ -66,9 +43,10 @@ fn with_last_gym(
             s
         }
         None => AppSettings {
-            meta: RecordMeta::new(new_id(), now),
+            meta: RecordMeta::new(ids.new_id(), now),
+            active_person_mode: Default::default(),
+            last_json_export_at: None,
             last_gym: Some(gym),
-            rest: serde_json::Map::new(),
         },
     }
 }
@@ -311,8 +289,7 @@ pub fn View() -> impl IntoView {
                     .unwrap_or_default()
                     .into_iter()
                     .next();
-                let settings =
-                    with_last_gym(existing, gym, || state.ids.new_id(), state.clock.now());
+                let settings = with_last_gym(existing, gym, &state.ids, state.clock.now());
                 let _ = state.repository::<AppSettings>().put(&settings).await;
                 if let Some(person) = lead {
                     state.set_active_person(Some(person));
@@ -505,25 +482,34 @@ mod tests {
         assert_eq!(group_in_order(&people, &group), vec![id("a"), id("c")]);
     }
 
+    struct Ids;
+    impl IdSource for Ids {
+        fn new_id(&self) -> RecordId {
+            id("new-settings")
+        }
+    }
+
     #[test]
     fn last_gym_is_set_and_other_fields_survive() {
         let json = serde_json::json!({
-            "id": "s", "updated_at": 1, "active_person_mode": "NextInGroup", "last_gym": "old"
+            "id": "s", "updated_at": 1, "active_person_mode": "longest_rest",
+            "last_json_export_at": 5, "last_gym": "old"
         });
         let settings: AppSettings = serde_json::from_value(json).unwrap();
         assert_eq!(settings.last_gym, Some(id("old")));
-        let updated = with_last_gym(Some(settings), id("new"), || id("x"), Timestamp(9));
+        let updated = with_last_gym(Some(settings), id("new"), &Ids, Timestamp(9));
         let out = serde_json::to_value(&updated).unwrap();
         assert_eq!(out["last_gym"], "new");
-        assert_eq!(out["active_person_mode"], "NextInGroup");
+        assert_eq!(out["active_person_mode"], "longest_rest");
+        assert_eq!(out["last_json_export_at"], 5);
         assert_eq!(out["id"], "s");
         assert_eq!(out["updated_at"], 9);
     }
 
     #[test]
     fn missing_settings_are_created() {
-        let created = with_last_gym(None, id("g"), || id("s"), Timestamp(3));
-        assert_eq!(created.meta.id, id("s"));
+        let created = with_last_gym(None, id("g"), &Ids, Timestamp(3));
+        assert_eq!(created.meta.id, id("new-settings"));
         assert_eq!(created.last_gym, Some(id("g")));
     }
 }

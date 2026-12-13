@@ -8,10 +8,8 @@ edition = "2024"
 rust-version = "1.100.1"
 publish = false
 
-# Dependencies are declared up front so parallel tasks do not all edit the manifests
-# (docs/tasks/v0.1-plan.md). Remove this once v0.1 uses all of them.
-[workspace.lints.cargo]
-unused_dependencies = "allow"
+# Workspace lints; every crate opts in with `[lints] workspace = true`.
+[workspace.lints.rust]
 
 [profile.release]
 opt-level = "z"
