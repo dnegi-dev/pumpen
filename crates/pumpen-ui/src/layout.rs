@@ -45,7 +45,7 @@ pub const CSS: &str = r##"
   --pu-radius-m: 14px;
   --pu-radius-l: 22px;
   --pu-radius: var(--pu-radius-m);
-  --pu-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --pu-font: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif;
   --pu-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --pu-text-caption: 1rem;
   --pu-text-body: 1.25rem;
@@ -337,6 +337,29 @@ mod tests {
             );
             assert!(!rest.contains("rgb"), "hard-coded color: {rest}");
         }
+    }
+
+    #[test]
+    fn font_family_is_only_the_token_or_the_code_stack() {
+        assert!(super::CSS.contains(
+            r#"--pu-font: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif;"#
+        ));
+        let css = crate::style::stylesheet();
+        let mut found = 0;
+        for declaration in css.split([';', '{', '}']) {
+            let declaration = declaration.trim();
+            if let Some(value) = declaration.strip_prefix("font-family:") {
+                found += 1;
+                let value = value.trim();
+                assert!(
+                    value == "var(--pu-font)" || value == "var(--pu-mono)",
+                    "font-family not from a token: {value}"
+                );
+            } else if let Some(value) = declaration.strip_prefix("font:") {
+                assert_eq!(value.trim(), "inherit", "font shorthand names a family");
+            }
+        }
+        assert!(found > 0, "no font-family declarations were checked");
     }
 
     #[test]

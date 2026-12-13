@@ -34,4 +34,5 @@ All text in the app looks like Helvetica, on every phone, without downloading a 
 
 ## Deviations
 
-none
+- The font check is a new test, `font_family_is_only_the_token_or_the_code_stack` in `layout.rs`, instead of an extension of the colour test. It reads the whole stylesheet from `style::stylesheet()`, so every module is covered. It accepts `var(--pu-font)` and `var(--pu-mono)` (the code stack) as the only `font-family` values, and `font: inherit` as the only `font` shorthand.
+- No module hard-codes a font, so no module CSS line changed.
