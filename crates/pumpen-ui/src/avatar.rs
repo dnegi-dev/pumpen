@@ -13,7 +13,7 @@ pub const CSS: &str = r##"
   justify-content: center;
   overflow: hidden;
   border-radius: 50%;
-  color: #ffffff;
+  color: var(--pu-on-color);
   font-weight: 700;
   line-height: 1;
   user-select: none;

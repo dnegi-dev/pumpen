@@ -7,20 +7,39 @@ pub const CSS: &str = r##"
 .pu-heading {
   margin: 0;
   font-size: var(--pu-text-large);
-  line-height: 1.2;
-  font-weight: 700;
+  line-height: var(--pu-leading-large);
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+h1.pu-heading {
+  font-size: var(--pu-text-display);
+  line-height: var(--pu-leading-display);
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 .pu-text {
   margin: 0;
-  font-size: var(--pu-text);
-  line-height: 1.35;
+  font-size: var(--pu-text-body);
+  line-height: var(--pu-leading-body);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .pu-text-caption {
   font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
   color: var(--pu-muted);
 }
 .pu-text-large {
   font-size: var(--pu-text-large);
+  line-height: var(--pu-leading-large);
+  font-weight: 600;
+}
+.pu-text-code {
+  font-family: var(--pu-mono);
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .pu-button {
   box-sizing: border-box;
@@ -28,23 +47,34 @@ pub const CSS: &str = r##"
   min-width: var(--pu-touch);
   padding: 0 var(--pu-pad);
   border: 0;
-  border-radius: var(--pu-radius);
+  border-radius: var(--pu-radius-m);
   font: inherit;
-  font-size: var(--pu-text);
+  font-size: var(--pu-text-body);
   font-weight: 600;
+  letter-spacing: 0.005em;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
 }
 .pu-button-primary {
-  background: var(--pu-primary);
-  color: var(--pu-primary-fg);
+  background: var(--pu-accent);
+  color: var(--pu-accent-fg);
+  box-shadow: var(--pu-shadow-1);
+}
+.pu-button-tonal {
+  background: var(--pu-accent-tint);
+  color: var(--pu-accent-text);
 }
 .pu-button-plain {
   background: transparent;
   color: var(--pu-fg);
-  box-shadow: inset 0 0 0 2px var(--pu-muted);
+  box-shadow: inset 0 0 0 2px var(--pu-outline);
+}
+.pu-button-danger {
+  background: var(--pu-danger);
+  color: var(--pu-danger-fg);
+  box-shadow: var(--pu-shadow-1);
 }
 .pu-button:disabled {
   opacity: 0.4;
@@ -64,8 +94,9 @@ pub const CSS: &str = r##"
   gap: var(--pu-gap-m);
   min-width: 0;
   padding-right: var(--pu-pad);
-  border-radius: var(--pu-radius);
+  border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
+  box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
 }
 .pu-list-main {
   box-sizing: border-box;
@@ -85,11 +116,16 @@ pub const CSS: &str = r##"
   touch-action: manipulation;
 }
 .pu-list-title {
-  font-size: var(--pu-text);
+  font-size: var(--pu-text-body);
+  line-height: var(--pu-leading-body);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .pu-list-subtitle {
   font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
   color: var(--pu-muted);
+  font-variant-numeric: tabular-nums;
 }
 .pu-list-trailing {
   flex: none;
@@ -108,6 +144,8 @@ pub enum TextVariant {
     Caption,
     /// Text as big as a heading, without heading semantics.
     Large,
+    /// Monospace text for raw data such as an encoded string. It wraps anywhere.
+    Code,
 }
 
 impl TextVariant {
@@ -116,6 +154,7 @@ impl TextVariant {
             TextVariant::Body => "pu-text",
             TextVariant::Caption => "pu-text pu-text-caption",
             TextVariant::Large => "pu-text pu-text-large",
+            TextVariant::Code => "pu-text pu-text-code",
         }
     }
 }
@@ -144,6 +183,10 @@ pub enum ButtonVariant {
     Primary,
     /// Outlined, for less important actions.
     Plain,
+    /// Tinted fill, lower emphasis than `Primary`.
+    Tonal,
+    /// Filled with the danger color, for actions that destroy data.
+    Danger,
 }
 
 impl ButtonVariant {
@@ -151,6 +194,8 @@ impl ButtonVariant {
         match self {
             ButtonVariant::Primary => "pu-button pu-button-primary",
             ButtonVariant::Plain => "pu-button pu-button-plain",
+            ButtonVariant::Tonal => "pu-button pu-button-tonal",
+            ButtonVariant::Danger => "pu-button pu-button-danger",
         }
     }
 }

@@ -25,16 +25,18 @@ pub const CSS: &str = r##"
   min-height: var(--pu-touch);
   width: 100%;
   padding: 0 var(--pu-pad);
-  border: 2px solid var(--pu-muted);
-  border-radius: var(--pu-radius);
+  border: 2px solid var(--pu-outline);
+  border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
   color: var(--pu-fg);
   font: inherit;
-  font-size: max(16px, var(--pu-text));
+  font-size: max(16px, var(--pu-text-body));
+  font-variant-numeric: tabular-nums;
 }
 .pu-input:focus {
   outline: none;
-  border-color: var(--pu-primary);
+  border-color: var(--pu-accent);
+  box-shadow: 0 0 0 3px var(--pu-accent-tint);
 }
 .pu-value-field {
   display: flex;
@@ -48,8 +50,9 @@ pub const CSS: &str = r##"
   width: 64px;
   min-height: 64px;
   border: 0;
-  border-radius: var(--pu-radius);
-  background: var(--pu-surface);
+  border-radius: var(--pu-radius-m);
+  background: var(--pu-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
   color: var(--pu-fg);
   font: inherit;
   font-size: var(--pu-text-large);
@@ -70,8 +73,9 @@ pub const CSS: &str = r##"
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--pu-radius);
+  border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
+  box-shadow: inset 0 0 0 1px var(--pu-border);
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
@@ -79,6 +83,7 @@ pub const CSS: &str = r##"
 .pu-value-text {
   font-size: var(--pu-text-large);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -97,13 +102,14 @@ pub const CSS: &str = r##"
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  border: 2px solid var(--pu-primary);
-  border-radius: var(--pu-radius);
+  border: 2px solid var(--pu-accent);
+  border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
   color: var(--pu-fg);
   font: inherit;
   font-size: max(16px, var(--pu-text-large));
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   opacity: 0;
   pointer-events: none;
@@ -126,11 +132,12 @@ pub const CSS: &str = r##"
   min-height: var(--pu-touch);
   padding: 0 var(--pu-pad);
   border: 0;
-  border-radius: var(--pu-radius);
+  border-radius: var(--pu-radius-m);
   background: var(--pu-surface);
+  box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
   color: var(--pu-fg);
   font: inherit;
-  font-size: var(--pu-text);
+  font-size: var(--pu-text-body);
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
@@ -141,7 +148,7 @@ pub const CSS: &str = r##"
   width: 52px;
   height: 30px;
   border-radius: 15px;
-  background: var(--pu-muted);
+  background: var(--pu-track);
   transition: background-color var(--pu-ease);
 }
 .pu-toggle-knob {
@@ -151,11 +158,12 @@ pub const CSS: &str = r##"
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--pu-fg);
+  background: var(--pu-knob);
+  box-shadow: var(--pu-shadow-1);
   transition: transform var(--pu-ease);
 }
 .pu-toggle-on .pu-toggle-track {
-  background: var(--pu-primary);
+  background: var(--pu-accent);
 }
 .pu-toggle-on .pu-toggle-knob {
   transform: translateX(22px);
@@ -171,19 +179,19 @@ pub const CSS: &str = r##"
   min-height: var(--pu-touch);
   min-width: var(--pu-touch);
   padding: 0 var(--pu-pad);
-  border: 2px solid var(--pu-muted);
+  border: 2px solid var(--pu-outline);
   border-radius: calc(var(--pu-touch) / 2);
   background: transparent;
   color: var(--pu-fg);
   font: inherit;
-  font-size: var(--pu-text);
+  font-size: var(--pu-text-body);
   cursor: pointer;
   touch-action: manipulation;
 }
 .pu-chip-selected {
-  border-color: var(--pu-primary);
-  background: var(--pu-primary);
-  color: var(--pu-primary-fg);
+  border-color: var(--pu-accent);
+  background: var(--pu-accent);
+  color: var(--pu-accent-fg);
 }
 .pu-swatch {
   box-sizing: border-box;

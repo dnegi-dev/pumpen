@@ -23,16 +23,14 @@ pub const CSS: &str = r##"
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--pu-muted);
-  opacity: 0.4;
+  background: var(--pu-track);
   transition: opacity var(--pu-ease), background-color var(--pu-ease);
 }
 .pu-steps-dot-done {
-  opacity: 1;
+  background: var(--pu-muted);
 }
 .pu-steps-dot-current {
-  opacity: 1;
-  background: var(--pu-primary);
+  background: var(--pu-accent);
 }
 .pu-steps-body {
   display: flex;

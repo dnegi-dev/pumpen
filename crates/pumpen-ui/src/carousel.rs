@@ -49,7 +49,7 @@ pub const CSS: &str = r##"
   bottom: -6px;
   left: -6px;
   border-radius: 50%;
-  background: conic-gradient(var(--pu-primary) var(--pu-ring, 0deg), transparent 0deg);
+  background: conic-gradient(var(--pu-accent) var(--pu-ring, 0deg), transparent 0deg);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
 }
