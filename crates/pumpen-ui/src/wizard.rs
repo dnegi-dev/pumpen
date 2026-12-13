@@ -23,6 +23,7 @@ pub const CSS: &str = r##"
   width: 12px;
   height: 12px;
   border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--pu-border);
   background: var(--pu-track);
   transition: opacity var(--pu-ease), background-color var(--pu-ease);
 }
@@ -31,6 +32,9 @@ pub const CSS: &str = r##"
 }
 .pu-steps-dot-current {
   background: var(--pu-accent);
+  width: 28px;
+  border-radius: 6px;
+  box-shadow: none;
 }
 .pu-steps-body {
   display: flex;

@@ -4,6 +4,7 @@
 
 pub mod avatar;
 pub mod camera;
+pub mod card;
 pub mod carousel;
 pub mod feedback;
 pub mod gesture;
