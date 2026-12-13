@@ -37,4 +37,4 @@ The app has a Privacy notice and an Imprint that a user can always find, and the
 
 ## Deviations
 
-none
+None from the contract. Notes: the texts are one `Block` list per page in `legal.rs`; the "Replace this text" line shows while any paragraph contains a `[` placeholder. The first-start link is a plain button at the end of the welcome text, and the address search has the same link under "Sends this address to OpenStreetMap.".

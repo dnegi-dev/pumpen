@@ -4,6 +4,7 @@ pub mod backup;
 pub mod first_start;
 pub mod home;
 pub mod identify;
+pub mod legal;
 pub mod machine;
 pub mod plan;
 pub mod reminder;
