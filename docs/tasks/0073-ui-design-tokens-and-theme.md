@@ -47,4 +47,9 @@ Every screen looks calmer and more modern without changing what it does: one con
 
 ## Deviations
 
-none
+- **Space above the magic button only on scrolling pages.** `Page` reserves `--pu-magic-reserve` (152 px, the button's 64 px offset plus its 88 px height, plus the bottom safe area) when `scroll` is set. The non-scrolling `Page` (the workout screen) is laid out around the button and keeps its size.
+- **Old variable names stay as aliases.** `--pu-primary`, `--pu-primary-fg`, `--pu-radius` and `--pu-text` still resolve (to the accent, the accent foreground, the medium radius and the body size), so nothing that reads them breaks.
+- **`camera.rs` is not touched.** Its `background: #000` for the video stays hard-coded; it is not a file this task owns.
+- **Manifest colors not changed.** `manifest.webmanifest` still says `#111827` for `theme_color` and `background_color`; it is not a file this task owns and it has one value, not one per scheme.
+- **Dark accent is `#3566f0`** (white text 4.87:1), a little darker than the old `#3366ff`, to keep 4.5:1 for button text.
+- **Checked on a desktop headless Chromium at 390x844, not on a phone.** wasm size: 1216675 B on `main`, 1220280 B here (+3605 B, limit 10 kB).

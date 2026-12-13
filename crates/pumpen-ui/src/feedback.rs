@@ -14,9 +14,9 @@ pub const CSS: &str = r##"
   align-items: center;
   gap: var(--pu-gap-m);
   padding: var(--pu-gap-s) var(--pu-pad);
-  border-radius: var(--pu-radius);
-  background: var(--pu-surface);
-  box-shadow: inset 6px 0 0 var(--pu-primary);
+  border-radius: var(--pu-radius-m);
+  background: var(--pu-surface-raised);
+  box-shadow: inset 4px 0 0 var(--pu-accent), inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
 }
 .pu-banner-message {
   flex: 1 1 auto;
@@ -31,7 +31,7 @@ pub const CSS: &str = r##"
   justify-content: center;
   box-sizing: border-box;
   padding: var(--pu-pad);
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--pu-scrim);
   touch-action: none;
   overscroll-behavior: contain;
 }
@@ -42,9 +42,10 @@ pub const CSS: &str = r##"
   max-height: 100%;
   overflow-y: auto;
   padding: var(--pu-gap-l) var(--pu-pad);
-  border-radius: var(--pu-radius);
-  background: var(--pu-surface);
+  border-radius: var(--pu-radius-l);
+  background: var(--pu-surface-raised);
   color: var(--pu-fg);
+  box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-2);
 }
 .pu-dialog-actions {
   display: flex;

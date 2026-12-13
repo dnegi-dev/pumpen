@@ -51,15 +51,15 @@ pub const CSS: &str = r##"
   position: absolute;
   inset: 12px;
   border-radius: 50%;
-  background: var(--pu-primary);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  background: var(--pu-accent);
+  box-shadow: var(--pu-shadow-2);
 }
 .pu-magic-disc::after {
   content: "";
   position: absolute;
   inset: 24px;
   border-radius: 50%;
-  background: var(--pu-primary-fg);
+  background: var(--pu-accent-fg);
   opacity: 0.85;
 }
 .pu-magic-ring {
@@ -72,7 +72,7 @@ pub const CSS: &str = r##"
 }
 .pu-magic-ring-track {
   fill: none;
-  stroke: var(--pu-surface);
+  stroke: var(--pu-track);
   stroke-width: 6;
 }
 .pu-magic-ring-fill {
@@ -96,8 +96,9 @@ pub const CSS: &str = r##"
   box-sizing: border-box;
   max-width: 40vw;
   padding: var(--pu-gap-s) var(--pu-gap-m);
-  border-radius: var(--pu-radius);
-  background: var(--pu-surface);
+  border-radius: var(--pu-radius-m);
+  background: var(--pu-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
   color: var(--pu-fg);
   font-size: var(--pu-text-caption);
   white-space: nowrap;
