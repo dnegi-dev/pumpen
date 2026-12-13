@@ -6,6 +6,7 @@
 //! is Next and its left move is Back, both held (ADR 0009).
 
 use leptos::prelude::*;
+use pumpen_core::geocode::{GeocodeError, may_request};
 use pumpen_core::gym::{GeoPoint, Gym};
 use pumpen_core::logging::AppSettings;
 use pumpen_core::person::PERSON_PALETTE;
@@ -22,8 +23,8 @@ use pumpen_ui::text::{Button, ButtonVariant, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
 use crate::nav::{Screen, replace, use_moves};
-use crate::platform::geo;
 use crate::platform::image::scale_to_square_jpeg;
+use crate::platform::{geo, geocode};
 use crate::screens::start::with_last_gym;
 use crate::state::AppState;
 
@@ -84,6 +85,14 @@ struct Wizard {
     gym: RwSignal<Option<RecordId>>,
     gym_name: RwSignal<String>,
     use_location: RwSignal<bool>,
+    /// Text typed into the address field. Sent only when "Find position" is tapped.
+    address: RwSignal<String>,
+    /// The position found from the address; it wins over the phone's fix.
+    found: RwSignal<Option<GeoPoint>>,
+    /// The outcome of the last address search, as text.
+    found_text: RwSignal<Option<String>>,
+    /// Start of the last address request in ms, for the one-per-second limit.
+    last_lookup: RwSignal<Option<u64>>,
     message: RwSignal<Option<String>>,
     busy: RwSignal<bool>,
 }
@@ -102,6 +111,10 @@ impl Wizard {
             gym: RwSignal::new(None),
             gym_name: RwSignal::new(String::new()),
             use_location: RwSignal::new(false),
+            address: RwSignal::new(String::new()),
+            found: RwSignal::new(None),
+            found_text: RwSignal::new(None),
+            last_lookup: RwSignal::new(None),
             message: RwSignal::new(None),
             busy: RwSignal::new(false),
         }
@@ -234,8 +247,11 @@ impl Wizard {
             Ok(name) => name,
             Err(e) => return self.fail(format!("Please check the name: {e}.")),
         };
-        // A refused or failed fix still saves the gym, just without a position.
-        let position = if self.use_location.get_untracked() {
+        // A position found from the address wins. A refused or failed phone fix still saves the
+        // gym, just without a position.
+        let position = if let Some(found) = self.found.get_untracked() {
+            Some(found)
+        } else if self.use_location.get_untracked() {
             geo::current_position(POSITION_TIMEOUT_MS)
                 .await
                 .ok()
@@ -292,6 +308,45 @@ impl Wizard {
         };
         self.state.set_active_person(first);
         replace(Screen::Home);
+    }
+
+    /// One address search per tap, at most one per second. Nothing is sent while typing.
+    async fn find_position(&self) {
+        let address = self.address.get_untracked();
+        let address = address.trim();
+        if address.is_empty() {
+            return self.fail("Type an address first.");
+        }
+        let now = js_sys::Date::now() as u64;
+        if !may_request(self.last_lookup.get_untracked(), now) {
+            return;
+        }
+        self.last_lookup.set(Some(now));
+        self.found_text.set(None);
+        match geocode::find_position(address).await {
+            Ok(Some(point)) => {
+                self.found.set(Some(point));
+                self.found_text.set(Some("Position found".to_string()));
+            }
+            Ok(None) => {
+                self.found.set(None);
+                self.found_text
+                    .set(Some("Nothing found, try a more exact address".to_string()));
+            }
+            Err(e) => self.fail(match e {
+                GeocodeError::Offline => {
+                    "No connection. Try again later; you can also save the gym without a position."
+                        .to_string()
+                }
+                GeocodeError::Timeout => {
+                    "The search took too long. Try again later; you can also save the gym without a position."
+                        .to_string()
+                }
+                other => format!(
+                    "The address search failed: {other}. You can also save the gym without a position."
+                ),
+            }),
+        }
     }
 
     /// Runs `action` once at a time and clears the last message first.
@@ -456,12 +511,40 @@ fn more_step(wizard: Wizard) -> impl IntoView {
 fn gym_step(wizard: Wizard) -> impl IntoView {
     let name = wizard.gym_name;
     let use_location = wizard.use_location;
+    let address = wizard.address;
+    let found = wizard.found;
+    let found_text = wizard.found_text;
+    let busy = wizard.busy;
+    let on_find = {
+        let wizard = wizard.clone();
+        Callback::new(move |()| wizard.run(|w| async move { w.find_position().await }))
+    };
     view! {
         <TextField
             label="Gym name"
             value=name
             on_input=Callback::new(move |text| name.set(text))
         />
+        <TextField
+            label="Address or place (optional)"
+            value=address
+            on_input=Callback::new(move |text| {
+                address.set(text);
+                // The old result belongs to the old text.
+                found.set(None);
+                found_text.set(None);
+            })
+            inputmode="search"
+            enterkeyhint="search"
+        />
+        <Button
+            label="Find position"
+            variant=ButtonVariant::Tonal
+            on_press=on_find
+            disabled=busy
+        />
+        <Text variant=TextVariant::Caption>"Sends this address to OpenStreetMap."</Text>
+        {move || found_text.get().map(|text| view! { <Text>{text}</Text> })}
         <Toggle
             label="Use my location"
             checked=use_location

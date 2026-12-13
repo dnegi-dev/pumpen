@@ -39,4 +39,7 @@ At the gym step of the first start the user can type an address (or a place name
 
 ## Deviations
 
-none
+- Verified before building: Nominatim's usage policy (absolute maximum of one request per second, a valid HTTP Referer or User-Agent identifying the app, no client-side autocomplete) and its CORS header (`access-control-allow-origin: *` on a real GET with an `Origin` header). The button-only design keeps to both.
+- `pumpen-core` also exports `may_request` and `MIN_REQUEST_GAP_MS`, a pure one-per-second check that the screen uses and the tests cover (criterion 6).
+- `crates/pumpen-web/Cargo.toml` gains the `web-sys` features `AbortController`, `AbortSignal`, `RequestInit` and `Response` for the timeout and the `fetch`. No new crate.
+- The address is not stored: the core `Gym` has no field for it. Editing the address text clears an earlier result, so a stale position is never saved.
