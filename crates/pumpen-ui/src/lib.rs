@@ -7,6 +7,7 @@ pub mod camera;
 pub mod carousel;
 pub mod feedback;
 pub mod gesture;
+pub mod icon;
 pub mod input;
 pub mod layout;
 pub mod magic_button;
