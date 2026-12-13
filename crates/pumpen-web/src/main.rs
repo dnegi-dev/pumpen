@@ -14,9 +14,6 @@ use leptos::prelude::*;
 
 fn main() {
     console_error_panic_hook::set_once();
-    // The update signal is created on first use, so create it here, outside any screen. Else it
-    // is owned by the first screen that reads it and disposed with that screen.
-    let _ = pwa::update_available();
     pwa::register_service_worker();
     mount_to_body(app::App);
 }

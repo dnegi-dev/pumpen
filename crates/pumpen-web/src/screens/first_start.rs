@@ -7,6 +7,7 @@
 
 use leptos::prelude::*;
 use pumpen_core::gym::{GeoPoint, Gym};
+use pumpen_core::logging::AppSettings;
 use pumpen_core::person::PERSON_PALETTE;
 use pumpen_core::person::{HoldTime, Person, initials, next_free_color, validate_name};
 use pumpen_core::ports::{Clock, Repository};
@@ -23,6 +24,7 @@ use pumpen_ui::wizard::StepView;
 use crate::nav::{Screen, replace, use_moves};
 use crate::platform::geo;
 use crate::platform::image::scale_to_square_jpeg;
+use crate::screens::start::with_last_gym;
 use crate::state::AppState;
 
 /// Edge length of a stored avatar photo.
@@ -272,6 +274,18 @@ impl Wizard {
             return self.fail(e.to_string());
         }
         self.gym.set(Some(gym.meta.id.clone()));
+        // Home and Start offer this gym first.
+        let settings_repo = self.state.repository::<AppSettings>();
+        let existing = settings_repo
+            .list()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .next();
+        let settings = with_last_gym(existing, gym.meta.id.clone(), &self.state.ids, now);
+        if let Err(e) = settings_repo.put(&settings).await {
+            return self.fail(e.to_string());
+        }
         let first = match self.people.get_untracked().first() {
             Some(id) => self.state.people().get(id).await.ok().flatten(),
             None => None,

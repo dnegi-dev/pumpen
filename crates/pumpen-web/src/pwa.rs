@@ -3,21 +3,20 @@
 //! The shell calls `register_service_worker()` once at start, shows a banner while
 //! `update_available()` is true and calls `apply_update()` when the user accepts.
 
-// Used by the shell task (#37), not yet by `main`.
-#![allow(dead_code)]
-
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{ServiceWorker, ServiceWorkerContainer, ServiceWorkerRegistration};
 
 thread_local! {
-    static UPDATE: RwSignal<bool> = RwSignal::new(false);
+    // Reference counted, so no screen's reactive owner can dispose it.
+    static UPDATE: ArcRwSignal<bool> = ArcRwSignal::new(false);
     static WAITING: std::cell::RefCell<Option<ServiceWorker>> = const { std::cell::RefCell::new(None) };
 }
 
 /// True once a new worker has installed and waits to take over.
-pub fn update_available() -> ReadSignal<bool> {
-    UPDATE.with(|s| s.read_only())
+pub fn update_available() -> Signal<bool> {
+    let update = UPDATE.with(Clone::clone);
+    Signal::derive(move || update.get())
 }
 
 fn container() -> Option<ServiceWorkerContainer> {

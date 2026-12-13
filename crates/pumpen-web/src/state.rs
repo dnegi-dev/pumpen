@@ -4,9 +4,6 @@
 //! adapters and the signals every screen reads: the active person, the hold time and the
 //! running workout.
 
-// The screen tasks (#39 to #45) use what the shell itself does not.
-#![allow(dead_code)]
-
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;

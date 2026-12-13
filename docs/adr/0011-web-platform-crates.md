@@ -40,7 +40,7 @@ We use **Option A**, pinned exactly ([ADR 0002](0002-pin-dependencies-and-cache-
 
 - Positive: no extra crates beyond what the dependency tree already holds.
 - Negative: each `web-sys` feature must be named in `Cargo.toml`. The scaffold declares a starting set, and tasks add features on a single sorted line.
-- Negative: `get_image_data` needs `--cfg=web_sys_unstable_apis` ([ADR 0007](0007-identify-machines-offline-with-qr-number-and-catalog.md)); the camera task adds it.
+- Negative: `get_image_data` is unstable in `web-sys`; it is called through `js_sys::Reflect` and no cfg flag is set ([ADR 0007](0007-identify-machines-offline-with-qr-number-and-catalog.md)).
 - Follow-up: none.
 
 ## Enforcement

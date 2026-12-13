@@ -24,7 +24,7 @@ What the platform offers, checked on 2026-12-11:
 - **Photo via `<input type="file" accept="image/*" capture="environment">`:** iOS Safari 10+ and Chrome for Android 25+. On iOS, the attribute doesn't force the camera: a chooser appears first.
 - **Pixels into Rust:**
   - `createImageBitmap` is available from Safari 15.
-  - `web-sys` 0.3.107 marks `CanvasRenderingContext2d::get_image_data` as unstable, so it needs `--cfg=web_sys_unstable_apis`.
+  - `web-sys` 0.3.107 marks `CanvasRenderingContext2d::get_image_data` as unstable, so a typed call needs `--cfg=web_sys_unstable_apis`. That flag was tried and dropped (task #36): `pumpen-web` calls `get_image_data` through `js_sys::Reflect` and sets no cfg flag.
 - **`rqrr` 0.11.0** (2026-09-02, (MIT OR Apache-2.0) AND ISC) is a pure-Rust QR decoder. With default features off it has no `image` dependency and reads a greyscale buffer. A test build on 2026-12-11:
   - decoded a generated QR code natively;
   - built for `wasm32-unknown-unknown`;
@@ -81,7 +81,7 @@ We use **Option A**, with a small built-in catalog.
 2. If the camera doesn't start, permission is refused or no frames arrive, pumpen switches to a **photo**: the file input with `capture="environment"`, then `createImageBitmap`, then the same decoder.
 3. **Typing the machine number** is always offered next to the scan.
 
-`rqrr` is added to `pumpen-core` as `rqrr = { version = "=0.11.0", default-features = false }`. This ADR is its crate ADR. `pumpen-web` enables `web_sys_unstable_apis` for `get_image_data`.
+`rqrr` is added to `pumpen-core` as `rqrr = { version = "=0.11.0", default-features = false }`. This ADR is its crate ADR. `pumpen-web` calls `get_image_data` through `js_sys::Reflect`; no cfg flag is set (the first plan, `web_sys_unstable_apis`, was dropped in task #36 because the global cfg changed other web-sys types).
 
 ### Identification
 
@@ -128,7 +128,7 @@ These are pure functions in `pumpen-core`: decoding, identifier normalization, t
 - Negative: on iPhones the live camera may freeze or ask for permission at every start. The photo fallback costs two or three taps.
 - Negative: about 100 KB more to download. This is measured for `rqrr` alone, so the real cost in the app may differ.
 - Negative: until a maker's QR format is in the catalog, each machine is linked by hand once.
-- Negative: `get_image_data` relies on an unstable `web-sys` API, so a `web-sys` update can break the build.
+- Negative: `get_image_data` is an unstable `web-sys` API, called through `js_sys::Reflect` without a cfg flag, so a `web-sys` update can change the method and the call breaks at run time, not at build time.
 - Negative: the location permission may be asked on every start in the installed iPhone app; this was not checked. Picking the gym stays one tap.
 - Follow-up:
   - The owner records real QR texts from Technogym and gym80 machines, and they go into the catalog.

@@ -41,4 +41,8 @@ The loose ends the screen tasks left behind are tied up, so the code has one def
 
 ## Deviations
 
-none
+- `with_last_gym` is `pub(crate)` in `screens/start.rs` and the wizard imports it, so both screens share one helper. Its tests live in `start.rs`.
+- `pwa::update_available()` now returns `Signal<bool>` (was `ReadSignal<bool>`). The state is an `ArcRwSignal`, which no screen's owner can dispose; each call wraps it in a `Signal::derive`.
+- `Database::close` was removed (no caller). `force_next_write_failure` stays, with a one-line reason on a narrow `#[allow(dead_code)]`, and is no longer re-exported from `storage/mod.rs`.
+- `unused_dependencies = "allow"` is gone. An empty `[workspace.lints.rust]` table remains because every crate has `[lints] workspace = true`.
+- The `allow(dead_code)` in `pwa.rs` also went, since Home and `main` use everything there.
