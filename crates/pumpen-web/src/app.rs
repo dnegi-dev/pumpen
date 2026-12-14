@@ -4,7 +4,7 @@
 //! magic button on top. Screens only combine `pumpen-ui` components.
 
 use leptos::prelude::*;
-use pumpen_core::logging::ScreenTransition;
+use pumpen_core::logging::{NavStyle, ScreenTransition};
 use pumpen_ui::bottom_bar::BottomBar;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
@@ -57,9 +57,20 @@ pub fn App() -> impl IntoView {
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let hold_time = state.hold_time;
     let transition = state.screen_transition;
+    let nav_style = state.nav_style;
     provide_context(state);
     let nav = Nav::install(screen);
     let current = nav.screen();
+    // The workout always has the magic button; elsewhere the style decides (ADR 0012, amendment).
+    let in_workout = move || matches!(current.get(), Screen::Workout(_));
+    // Held moves use the hold time; the instant style has none, outside the workout only.
+    let button_hold = Signal::derive(move || {
+        if !in_workout() && nav_style.get() == NavStyle::FloatingInstant {
+            0
+        } else {
+            hold_time.get()
+        }
+    });
     view! {
         <Transition
             change=nav.change()
@@ -83,11 +94,12 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
         }}
         </Transition>
         {move || {
-            if matches!(current.get(), Screen::Workout(_)) {
+            // Rebuilt on every screen change, so a bar never outlives the screen it shows.
+            if in_workout() || nav_style.get() != NavStyle::Bar {
                 view! {
                     <MagicButton
                         moves=nav.moves()
-                        hold_ms=Signal::from(hold_time)
+                        hold_ms=button_hold
                         on_move=Callback::new(move |direction| nav.on_move(direction))
                     />
                 }

@@ -4,7 +4,7 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{AppSettings, ScreenTransition};
+use pumpen_core::logging::{AppSettings, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
@@ -32,15 +32,19 @@ async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
     Ok(())
 }
 
-/// Stores the screen transition in the phone-wide settings, which are created when missing.
-async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
+/// Changes the phone-wide settings with `change` and stores them; the record is created when
+/// missing.
+async fn save_app_settings(
+    state: AppState,
+    change: impl FnOnce(&mut AppSettings),
+) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
     let existing = repo.list().await.map_err(|e| e.to_string())?;
     let mut settings = existing
         .into_iter()
         .next()
         .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock));
-    settings.screen_transition = value;
+    change(&mut settings);
     settings.meta.touch(state.clock.now());
     repo.put(&settings).await.map_err(|e| e.to_string())
 }
@@ -55,6 +59,8 @@ pub fn View() -> impl IntoView {
     let hold = state.hold_time;
     let transition = state.screen_transition;
     let motion_state = state.clone();
+    let nav_state = state.clone();
+    let nav_style = state.nav_style;
 
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
@@ -92,11 +98,40 @@ pub fn View() -> impl IntoView {
             error.set(String::new());
             let state = motion_state.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                if let Err(e) = save_transition(state, value).await {
+                if let Err(e) = save_app_settings(state, move |s| s.screen_transition = value).await
+                {
                     error.set(format!("The motion setting could not be saved: {e}"));
                 }
             });
         }
+    });
+    let nav_options = Signal::stored(vec![
+        "Bar".to_string(),
+        "Round button, held".to_string(),
+        "Round button, instant".to_string(),
+    ]);
+    let nav_selected = Signal::derive(move || {
+        Some(match nav_style.get() {
+            NavStyle::Bar => 0,
+            NavStyle::FloatingHeld => 1,
+            NavStyle::FloatingInstant => 2,
+        })
+    });
+    let apply_nav = Callback::new(move |i: usize| {
+        let value = match i {
+            0 => NavStyle::Bar,
+            1 => NavStyle::FloatingHeld,
+            _ => NavStyle::FloatingInstant,
+        };
+        // Applied at once; the save follows.
+        nav_style.set(value);
+        error.set(String::new());
+        let state = nav_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_app_settings(state, move |s| s.nav_style = value).await {
+                error.set(format!("The navigation style could not be saved: {e}"));
+            }
+        });
     });
     let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
 
@@ -141,6 +176,27 @@ pub fn View() -> impl IntoView {
                         </Stack>
                     </Section>
                 </Show>
+                <Section title="Navigation">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Outside the workout. The workout always uses the round button."
+                        </Text>
+                        <Choice
+                            options=nav_options
+                            selected=nav_selected
+                            on_select=apply_nav
+                        />
+                        <Text variant=TextVariant::Caption>
+                            "Bar: Back and Next at the bottom, one tap."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, held: drag to Back (left) or Next (right) and hold for the hold time."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, instant: drag to Back or Next and let go, no hold."
+                        </Text>
+                    </Stack>
+                </Section>
                 <Section title="Motion">
                     <Stack>
                         <Text variant=TextVariant::Caption>

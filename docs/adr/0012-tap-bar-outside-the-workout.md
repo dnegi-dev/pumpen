@@ -49,6 +49,16 @@ The avatar carousel keeps its own held swipe wherever it is shown, because it is
 - Negative: the user learns two models. The workout is the only place with the magic button.
 - Follow-up: every new screen sets its bar; a new action that deletes or overwrites data asks in a `Dialog`.
 
+## Amendment: navigation style ([#107](../tasks/0107-settings-navigation-style.md))
+
+The owner can choose the floating magic button again outside the workout. Settings has a "Navigation" choice, stored as `AppSettings.nav_style`:
+
+- **Bar** (default): the `BottomBar` as decided above.
+- **FloatingHeld**: the magic button, Back on the left move and Next on the right move, held for the person's hold time.
+- **FloatingInstant**: the same button, but a move reacts without a hold.
+
+The screens do not change: the same `use_bar` and `use_next` registration drives the bar as buttons and the magic button as moves. A screen with no Next has no right move. An action that deletes or overwrites data still asks in a `Dialog` in every style; the `Dialog` layer is above the magic button. The workout is not affected: it always has the magic button with its own hold time.
+
 ## Enforcement
 
 - Review: the gestures item in the [Definition of Done](../definition-of-done.md).
