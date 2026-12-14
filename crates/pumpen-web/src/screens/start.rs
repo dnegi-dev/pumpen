@@ -45,6 +45,7 @@ pub(crate) fn with_last_gym(
             last_json_export_at: None,
             last_gym: Some(gym),
             color_mode: Default::default(),
+            screen_transition: Default::default(),
         },
     }
 }

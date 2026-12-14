@@ -260,6 +260,17 @@ pub enum ActivePersonMode {
     LongestRest,
 }
 
+/// How screens change: sliding like pages, or at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenTransition {
+    /// The old screen leaves and the new one enters sideways.
+    #[default]
+    Slide,
+    /// Screens change at once.
+    Off,
+}
+
 /// The person who is active after a set by `current`, or `None` if nobody is active.
 /// If `current` left the workout, the next active participant after their place is chosen.
 pub fn next_active(
@@ -319,6 +330,7 @@ pub struct AppSettings {
     pub last_gym: Option<RecordId>,
     #[serde(default)]
     pub color_mode: ColorMode,
+    pub screen_transition: ScreenTransition,
 }
 
 impl Record for AppSettings {
@@ -342,6 +354,7 @@ impl AppSettings {
             last_json_export_at: None,
             last_gym: None,
             color_mode: ColorMode::default(),
+            screen_transition: ScreenTransition::default(),
         }
     }
 }
@@ -586,6 +599,18 @@ mod tests {
     }
 
     #[test]
+    fn screen_transition_is_lowercase_and_defaults_to_slide() {
+        assert_eq!(
+            serde_json::to_string(&ScreenTransition::Off).unwrap(),
+            r#""off""#
+        );
+        let off: AppSettings =
+            serde_json::from_str(r#"{"id":"x","updated_at":1,"screen_transition":"off"}"#).unwrap();
+        assert_eq!(off.screen_transition, ScreenTransition::Off);
+        assert_eq!(ScreenTransition::default(), ScreenTransition::Slide);
+    }
+
+    #[test]
     fn app_settings_defaults_and_roundtrip() {
         let s = AppSettings::new(&SeqIdSource::new(), &FixedClock::new(Timestamp(1)));
         assert_eq!(s.active_person_mode, ActivePersonMode::NextInGroup);
@@ -595,6 +620,7 @@ mod tests {
         let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
         assert_eq!(old.active_person_mode, ActivePersonMode::NextInGroup);
         assert_eq!(old.color_mode, ColorMode::Auto);
+        assert_eq!(old.screen_transition, ScreenTransition::Slide);
         assert_eq!(Set::STORE, stores::SETS);
     }
 
