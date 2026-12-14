@@ -4,13 +4,13 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{AppSettings, NavStyle, ScreenTransition};
+use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::input::{Choice, ValueField};
-use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
 use crate::nav::{Screen, navigate, use_next};
@@ -32,19 +32,70 @@ async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
     Ok(())
 }
 
-/// Changes the phone-wide settings with `change` and stores them; the record is created when
-/// missing.
-async fn save_app_settings(
-    state: AppState,
-    change: impl FnOnce(&mut AppSettings),
-) -> Result<(), String> {
+const COLOR_MODES: [ColorMode; 3] = [ColorMode::Auto, ColorMode::Dark, ColorMode::Light];
+
+/// Shows `mode` now.
+pub(crate) fn apply_color_mode(mode: ColorMode) {
+    set_color_scheme(match mode {
+        ColorMode::Auto => ColorScheme::Auto,
+        ColorMode::Dark => ColorScheme::Dark,
+        ColorMode::Light => ColorScheme::Light,
+    });
+}
+
+/// The phone-wide settings record; a new one when there is none yet.
+async fn load_app_settings(state: &AppState) -> Result<AppSettings, String> {
+    let list = state
+        .repository::<AppSettings>()
+        .list()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock)))
+}
+
+/// Shows the saved color mode. Called once at start, so a restored backup is honored too.
+pub(crate) async fn apply_saved_color_mode(state: &AppState) {
+    if let Ok(settings) = load_app_settings(state).await {
+        apply_color_mode(settings.color_mode);
+    }
+}
+
+/// Saves the color mode in the phone-wide record.
+async fn save_color_mode(state: AppState, mode: ColorMode) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.color_mode = mode;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Saves the navigation style in the phone-wide record.
+async fn save_nav_style(state: AppState, value: NavStyle) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.nav_style = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stores the screen transition in the phone-wide settings, which are created when missing.
+async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
     let existing = repo.list().await.map_err(|e| e.to_string())?;
     let mut settings = existing
         .into_iter()
         .next()
         .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock));
-    change(&mut settings);
+    settings.screen_transition = value;
     settings.meta.touch(state.clock.now());
     repo.put(&settings).await.map_err(|e| e.to_string())
 }
@@ -62,15 +113,48 @@ pub fn View() -> impl IntoView {
     let nav_state = state.clone();
     let nav_style = state.nav_style;
 
+    let hold_state = state.clone();
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
-        let state = state.clone();
+        let state = hold_state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save(state, value).await {
                 error.set(format!("The hold time could not be saved: {e}"));
             }
         });
     });
+
+    let color_mode = RwSignal::new(ColorMode::Auto);
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Ok(settings) = load_app_settings(&state).await {
+                color_mode.set(settings.color_mode);
+            }
+        });
+    }
+    let pick_mode = {
+        let state = state.clone();
+        Callback::new(move |i: usize| {
+            let mode = COLOR_MODES[i];
+            color_mode.set(mode);
+            apply_color_mode(mode);
+            error.set(String::new());
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = save_color_mode(state, mode).await {
+                    error.set(format!("The look could not be saved: {e}"));
+                }
+            });
+        })
+    };
+    let mode_labels = Signal::stored(vec![
+        "Auto".to_string(),
+        "Dark".to_string(),
+        "Light".to_string(),
+    ]);
+    let mode_selected =
+        Signal::derive(move || COLOR_MODES.iter().position(|m| *m == color_mode.get()));
 
     let labels: Vec<String> = HoldTime::steps()
         .into_iter()
@@ -98,8 +182,7 @@ pub fn View() -> impl IntoView {
             error.set(String::new());
             let state = motion_state.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                if let Err(e) = save_app_settings(state, move |s| s.screen_transition = value).await
-                {
+                if let Err(e) = save_transition(state, value).await {
                     error.set(format!("The motion setting could not be saved: {e}"));
                 }
             });
@@ -128,7 +211,7 @@ pub fn View() -> impl IntoView {
         error.set(String::new());
         let state = nav_state.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = save_app_settings(state, move |s| s.nav_style = value).await {
+            if let Err(e) = save_nav_style(state, value).await {
                 error.set(format!("The navigation style could not be saved: {e}"));
             }
         });
@@ -176,6 +259,14 @@ pub fn View() -> impl IntoView {
                         </Stack>
                     </Section>
                 </Show>
+                <Section title="Appearance">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Auto follows the phone. Dark and Light stay as chosen."
+                        </Text>
+                        <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
+                    </Stack>
+                </Section>
                 <Section title="Navigation">
                     <Stack>
                         <Text variant=TextVariant::Caption>

@@ -23,8 +23,11 @@ web-sys = { version = "=0.3.107", features = [
     "HtmlInputElement",
     "HtmlVideoElement",
     "MediaQueryList",
+    "Node",
+    "NodeList",
     "Performance",
     "PointerEvent",
+    "Storage",
     "SubmitEvent",
     "Window",
 ] }
