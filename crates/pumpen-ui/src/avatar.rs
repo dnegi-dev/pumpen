@@ -20,9 +20,9 @@ pub const CSS: &str = r##"
   -webkit-user-select: none;
   transition: filter var(--pu-ease), opacity var(--pu-ease);
 }
-.pu-avatar-small { width: 40px; height: 40px; font-size: 1rem; }
-.pu-avatar-medium { width: 64px; height: 64px; font-size: 1.5rem; }
-.pu-avatar-large { width: 96px; height: 96px; font-size: 2.25rem; }
+.pu-avatar-small { width: 2.5rem; height: 2.5rem; font-size: 1rem; }
+.pu-avatar-medium { width: 4rem; height: 4rem; font-size: 1.5rem; }
+.pu-avatar-large { width: 6rem; height: 6rem; font-size: 2.25rem; }
 .pu-avatar-dimmed {
   filter: grayscale(1);
   opacity: 0.45;

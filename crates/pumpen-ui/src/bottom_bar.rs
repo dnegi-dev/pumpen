@@ -29,7 +29,7 @@ pub const CSS: &str = r##"
 }
 .pu-bar-button {
   flex: 1 1 auto;
-  min-height: 56px;
+  min-height: 3.5rem;
   width: 100%;
 }
 "##;
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn css_keeps_clear_of_the_home_indicator_and_below_dialogs() {
         assert!(CSS.contains("env(safe-area-inset-bottom"));
-        assert!(CSS.contains("min-height: 56px"));
+        assert!(CSS.contains("min-height: 3.5rem"));
         let z: u32 = CSS
             .split("z-index:")
             .nth(1)

@@ -22,7 +22,7 @@ pub const CSS: &str = r##"
   position: relative;
   box-sizing: border-box;
   width: 100%;
-  height: 120px;
+  height: 7.5rem;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -30,11 +30,11 @@ pub const CSS: &str = r##"
 }
 .pu-carousel-item {
   position: absolute;
-  top: 12px;
+  top: 0.75rem;
   left: 50%;
-  width: 96px;
-  height: 96px;
-  margin-left: -48px;
+  width: 6rem;
+  height: 6rem;
+  margin-left: -3rem;
   transform-origin: 50% 100%;
   transition: transform var(--pu-ease), opacity var(--pu-ease);
   pointer-events: none;
@@ -44,14 +44,14 @@ pub const CSS: &str = r##"
 }
 .pu-carousel-ring {
   position: absolute;
-  top: -6px;
-  right: -6px;
-  bottom: -6px;
-  left: -6px;
+  top: -0.375rem;
+  right: -0.375rem;
+  bottom: -0.375rem;
+  left: -0.375rem;
   border-radius: 50%;
   background: conic-gradient(var(--pu-accent) var(--pu-ring, 0deg), transparent 0deg);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 0.375rem), #000 calc(100% - 0.3125rem));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 0.375rem), #000 calc(100% - 0.3125rem));
 }
 "##;
 

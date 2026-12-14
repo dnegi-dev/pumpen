@@ -271,6 +271,48 @@ pub enum ScreenTransition {
     Off,
 }
 
+/// Size of the whole UI in percent, one of a fixed list of steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    /// The allowed percentages, smallest first.
+    pub const STEPS: [u16; 5] = [85, 100, 115, 130, 150];
+    /// The default, 100 %.
+    pub const DEFAULT_PERCENT: u16 = 100;
+
+    /// The steps, smallest first.
+    pub fn steps() -> [UiScale; 5] {
+        Self::STEPS.map(UiScale)
+    }
+
+    /// The factor as a percentage.
+    pub fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// The step nearest to `percent`; the smaller one on a tie.
+    pub fn clamped(percent: u16) -> UiScale {
+        let nearest = Self::STEPS
+            .into_iter()
+            .min_by_key(|s| s.abs_diff(percent))
+            .unwrap_or(Self::DEFAULT_PERCENT);
+        UiScale(nearest)
+    }
+
+    /// Position in [`UiScale::steps`].
+    pub fn step_index(self) -> usize {
+        Self::STEPS.iter().position(|s| *s == self.0).unwrap_or(1)
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        UiScale(Self::DEFAULT_PERCENT)
+    }
+}
+
 /// How the user moves between screens outside the workout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +388,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub screen_transition: ScreenTransition,
     #[serde(default)]
+    pub ui_scale: UiScale,
+    #[serde(default)]
     pub nav_style: NavStyle,
 }
 
@@ -371,6 +415,7 @@ impl AppSettings {
             last_gym: None,
             color_mode: ColorMode::default(),
             screen_transition: ScreenTransition::default(),
+            ui_scale: UiScale::default(),
             nav_style: NavStyle::default(),
         }
     }
@@ -628,6 +673,26 @@ mod tests {
     }
 
     #[test]
+    fn ui_scale_steps_percent_and_clamped() {
+        let steps: Vec<u16> = UiScale::steps().iter().map(|s| s.percent()).collect();
+        assert_eq!(steps, [85, 100, 115, 130, 150]);
+        assert_eq!(UiScale::default().percent(), 100);
+        assert_eq!(UiScale::clamped(0).percent(), 85);
+        assert_eq!(UiScale::clamped(92).percent(), 85);
+        assert_eq!(UiScale::clamped(93).percent(), 100);
+        assert_eq!(UiScale::clamped(120).percent(), 115);
+        assert_eq!(UiScale::clamped(999).percent(), 150);
+        assert_eq!(UiScale::clamped(130).step_index(), 3);
+        let s: AppSettings =
+            serde_json::from_str(r#"{"id":"x","updated_at":1,"ui_scale":130}"#).unwrap();
+        assert_eq!(s.ui_scale.percent(), 130);
+        assert_eq!(
+            serde_json::to_string(&UiScale::clamped(150)).unwrap(),
+            "150"
+        );
+    }
+
+    #[test]
     fn nav_style_is_snake_case_and_defaults_to_bar() {
         assert_eq!(
             serde_json::to_string(&NavStyle::FloatingInstant).unwrap(),
@@ -651,6 +716,7 @@ mod tests {
         assert_eq!(old.active_person_mode, ActivePersonMode::NextInGroup);
         assert_eq!(old.color_mode, ColorMode::Auto);
         assert_eq!(old.screen_transition, ScreenTransition::Slide);
+        assert_eq!(old.ui_scale.percent(), 100);
         assert_eq!(old.nav_style, NavStyle::Bar);
         assert_eq!(Set::STORE, stores::SETS);
     }

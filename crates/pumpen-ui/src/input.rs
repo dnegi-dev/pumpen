@@ -13,7 +13,7 @@ pub const CSS: &str = r##"
 .pu-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   min-width: 0;
 }
 .pu-field-label {
@@ -84,8 +84,8 @@ pub const CSS: &str = r##"
   flex: none;
   align-self: center;
   box-sizing: border-box;
-  width: 56px;
-  height: 56px;
+  width: 3.5rem;
+  height: 3.5rem;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -115,7 +115,7 @@ pub const CSS: &str = r##"
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 64px;
+  min-height: 4rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -178,7 +178,7 @@ pub const CSS: &str = r##"
   gap: var(--pu-gap-m);
   box-sizing: border-box;
   width: 100%;
-  min-height: 56px;
+  min-height: 3.5rem;
   padding: var(--pu-gap-s) var(--pu-pad);
   border: 0;
   border-radius: var(--pu-radius-m);
@@ -194,18 +194,18 @@ pub const CSS: &str = r##"
 .pu-toggle-track {
   flex: none;
   position: relative;
-  width: 60px;
-  height: 36px;
-  border-radius: 18px;
+  width: 3.75rem;
+  height: 2.25rem;
+  border-radius: 1.125rem;
   background: var(--pu-track);
   transition: background-color var(--pu-ease);
 }
 .pu-toggle-knob {
   position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 28px;
-  height: 28px;
+  top: 0.25rem;
+  left: 0.25rem;
+  width: 1.75rem;
+  height: 1.75rem;
   border-radius: 50%;
   background: var(--pu-knob);
   box-shadow: var(--pu-shadow-1);
@@ -215,7 +215,7 @@ pub const CSS: &str = r##"
   background: var(--pu-accent);
 }
 .pu-toggle-on .pu-toggle-knob {
-  transform: translateX(24px);
+  transform: translateX(1.5rem);
 }
 .pu-chips {
   display: flex;

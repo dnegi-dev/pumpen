@@ -20,8 +20,8 @@ pub const CSS: &str = r##"
   list-style: none;
 }
 .pu-steps-dot {
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px var(--pu-border);
   background: var(--pu-track);
@@ -32,8 +32,8 @@ pub const CSS: &str = r##"
 }
 .pu-steps-dot-current {
   background: var(--pu-accent);
-  width: 28px;
-  border-radius: 6px;
+  width: 1.75rem;
+  border-radius: 0.375rem;
   box-shadow: none;
 }
 .pu-steps-body {

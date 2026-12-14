@@ -4,13 +4,13 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition};
+use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::{Choice, TextField, ValueField};
-use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme};
+use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme, set_ui_scale};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
 use crate::nav::{Screen, navigate, use_next};
@@ -82,11 +82,24 @@ async fn load_app_settings(state: &AppState) -> Result<AppSettings, String> {
         .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock)))
 }
 
-/// Shows the saved color mode. Called once at start, so a restored backup is honored too.
+/// Shows the saved color mode and size. Called once at start, so a restored backup is honored too.
 pub(crate) async fn apply_saved_color_mode(state: &AppState) {
     if let Ok(settings) = load_app_settings(state).await {
         apply_color_mode(settings.color_mode);
+        set_ui_scale(settings.ui_scale.percent());
     }
+}
+
+/// Saves the UI scale in the phone-wide record.
+async fn save_ui_scale(state: AppState, scale: UiScale) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.ui_scale = scale;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Saves the color mode in the phone-wide record.
@@ -152,11 +165,35 @@ pub fn View() -> impl IntoView {
     });
 
     let color_mode = RwSignal::new(ColorMode::Auto);
+    let ui_scale = RwSignal::new(UiScale::default());
+    let pick_scale = {
+        let state = state.clone();
+        Callback::new(move |i: usize| {
+            let scale = UiScale::steps()[i];
+            ui_scale.set(scale);
+            set_ui_scale(scale.percent());
+            error.set(String::new());
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = save_ui_scale(state, scale).await {
+                    error.set(format!("The size could not be saved: {e}"));
+                }
+            });
+        })
+    };
+    let scale_labels = Signal::stored(
+        UiScale::steps()
+            .iter()
+            .map(|s| format!("{} %", s.percent()))
+            .collect::<Vec<_>>(),
+    );
+    let scale_selected = Signal::derive(move || Some(ui_scale.get().step_index()));
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(settings) = load_app_settings(&state).await {
                 color_mode.set(settings.color_mode);
+                ui_scale.set(settings.ui_scale);
             }
         });
     }
@@ -310,6 +347,14 @@ pub fn View() -> impl IntoView {
                             "Auto follows the phone. Dark and Light stay as chosen."
                         </Text>
                         <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
+                    </Stack>
+                </Section>
+                <Section title="Size">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Makes text, buttons and spacing larger or smaller. The change shows at once."
+                        </Text>
+                        <Choice options=scale_labels selected=scale_selected on_select=pick_scale />
                     </Stack>
                 </Section>
                 <Section title="Navigation">

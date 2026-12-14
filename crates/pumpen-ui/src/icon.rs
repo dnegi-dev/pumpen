@@ -14,9 +14,9 @@ pub const CSS: &str = r##"
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.pu-icon-small { width: 20px; height: 20px; }
-.pu-icon-medium { width: 28px; height: 28px; }
-.pu-icon-large { width: 48px; height: 48px; }
+.pu-icon-small { width: 1.25rem; height: 1.25rem; }
+.pu-icon-medium { width: 1.75rem; height: 1.75rem; }
+.pu-icon-large { width: 3rem; height: 3rem; }
 .pu-tile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
@@ -40,7 +40,7 @@ pub const CSS: &str = r##"
   align-items: center;
   justify-content: center;
   gap: var(--pu-space-3);
-  min-height: 96px;
+  min-height: 6rem;
   padding: var(--pu-space-4);
   border: 1px solid var(--pu-border);
   border-radius: var(--pu-radius-l);
@@ -67,7 +67,7 @@ pub const CSS: &str = r##"
   outline-offset: 2px;
 }
 .pu-tile-wide {
-  min-height: 140px;
+  min-height: 8.75rem;
   background: var(--pu-primary);
   border-color: transparent;
   color: var(--pu-primary-fg);
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn tiles_are_at_least_96px_high() {
-        assert!(CSS.contains("min-height: 96px"));
+    fn tiles_are_at_least_6rem_high() {
+        assert!(CSS.contains("min-height: 6rem"));
     }
 }

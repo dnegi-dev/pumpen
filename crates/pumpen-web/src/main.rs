@@ -15,6 +15,7 @@ use leptos::prelude::*;
 fn main() {
     console_error_panic_hook::set_once();
     pumpen_ui::layout::restore_color_scheme();
+    pumpen_ui::layout::restore_ui_scale();
     pwa::register_service_worker();
     mount_to_body(app::App);
 }
