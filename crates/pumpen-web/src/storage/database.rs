@@ -133,6 +133,21 @@ impl Database {
         read_all(&self.inner).await
     }
 
+    /// Deletes the whole `pumpen` database: closes this connection first, then deletes. If
+    /// another open page keeps the database open the delete is reported as
+    /// [`StorageError::Blocked`] and the data is still there (the handle is closed, so the page
+    /// must be reloaded). Safety copies of an interrupted upgrade are deleted too.
+    pub async fn delete_all(&self) -> Result<(), StorageError> {
+        self.inner.close();
+        let factory = Factory::new()?;
+        probe_for_blockers(&factory).await?;
+        delete_database(&factory, NAME).await?;
+        for version in 1..=FORMAT_VERSION {
+            delete_database(&factory, &backup_name(version)).await?;
+        }
+        Ok(())
+    }
+
     /// Replaces all data by `data` (already in the current format). The current data is copied
     /// to `pumpen-backup-before-v{n}` first and the copy is deleted only after the write
     /// succeeded; on failure nothing changes and the copy stays.
@@ -158,6 +173,80 @@ impl Database {
         }
         Ok(())
     }
+}
+
+/// A delete that is blocked stays queued and runs as soon as the other page closes, which would
+/// wipe data after an error was shown. So first ask with a harmless request: opening `pumpen`
+/// one version higher reaches the same open connections, but its upgrade aborts at once, so
+/// when it is queued and runs later it changes nothing. Blocked: `Err(Blocked)`.
+async fn probe_for_blockers(factory: &Factory) -> Result<(), StorageError> {
+    let current = {
+        let db = factory.open(NAME, None)?.await?;
+        let version = db.version()?;
+        db.close();
+        version
+    };
+    let mut request = factory.open(NAME, Some(current + 1))?;
+    request.on_upgrade_needed(|event| {
+        if let Ok(target) = event.target()
+            && let Some(tx) = target.transaction()
+        {
+            let _ = tx.abort();
+        }
+    });
+    let blocked = Rc::new(std::cell::Cell::new(false));
+    let flag = blocked.clone();
+    let blocked_promise = js_sys::Promise::new(&mut |resolve, _| {
+        let flag = flag.clone();
+        request.on_blocked(move |_| {
+            flag.set(true);
+            let _ = resolve.call0(&JsValue::NULL);
+        });
+    });
+    let done = wasm_bindgen_futures::future_to_promise(async move {
+        // The aborted upgrade ends in an error; that is the expected outcome.
+        if let Ok(db) = request.await {
+            db.close();
+        }
+        Ok(JsValue::NULL)
+    });
+    let race = js_sys::Promise::race(&js_sys::Array::of2(&done, &blocked_promise));
+    JsFuture::from(race)
+        .await
+        .map_err(|_| StorageError::Idb("probe failed".into()))?;
+    if blocked.get() {
+        return Err(StorageError::Blocked);
+    }
+    Ok(())
+}
+
+/// Deletes the database `name`. Resolves to `Blocked` as soon as the browser reports that open
+/// connections hold the delete back.
+async fn delete_database(factory: &Factory, name: &str) -> Result<(), StorageError> {
+    let mut request = factory.delete(name)?;
+    let blocked = Rc::new(std::cell::Cell::new(false));
+    let flag = blocked.clone();
+    let blocked_promise = js_sys::Promise::new(&mut |resolve, _| {
+        let flag = flag.clone();
+        request.on_blocked(move |_| {
+            flag.set(true);
+            let _ = resolve.call0(&JsValue::NULL);
+        });
+    });
+    let done = wasm_bindgen_futures::future_to_promise(async move {
+        request
+            .await
+            .map(|_| JsValue::NULL)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    });
+    let race = js_sys::Promise::race(&js_sys::Array::of2(&done, &blocked_promise));
+    JsFuture::from(race)
+        .await
+        .map_err(|e| StorageError::Idb(e.as_string().unwrap_or_else(|| "delete failed".into())))?;
+    if blocked.get() {
+        return Err(StorageError::Blocked);
+    }
+    Ok(())
 }
 
 /// Creates every store of [`stores::ALL`] that is missing; key path `id`.
