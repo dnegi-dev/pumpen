@@ -43,4 +43,8 @@ Outside the workout the user chooses how to move between screens: the tap bar wi
 
 ## Deviations
 
-none
+- The floating moves come from the screen's bar registration: `Nav::moves` and `Nav::on_move` read `bar_back` and `bar_next` outside the workout (Left runs Back, Right runs Next; a disabled action does nothing). The workout keeps `use_moves` unchanged.
+- `app.rs` shows the magic button in the workout and for the two floating styles; "instant" is hold 0 for non-workout screens only, the workout always uses the hold time.
+- `NavStyle` sits in `logging.rs` next to `AppSettings`; `AppState.nav_style` mirrors it. `settings.rs` got one shared `save_app_settings` helper (also used by the motion choice). `screens/start.rs` got one line for its `AppSettings` literal.
+- With the floating styles no bar reserves space at the page bottom, and the round button floats over the content as in the workout.
+- The bar or button is rebuilt on every screen change, as before. A bar kept across screens panicked ("reactive value already disposed") when the first start ended.

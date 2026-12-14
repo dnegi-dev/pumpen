@@ -4,7 +4,7 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{AppSettings, ColorMode, ScreenTransition};
+use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
@@ -75,6 +75,18 @@ async fn save_color_mode(state: AppState, mode: ColorMode) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
+/// Saves the navigation style in the phone-wide record.
+async fn save_nav_style(state: AppState, value: NavStyle) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.nav_style = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Stores the screen transition in the phone-wide settings, which are created when missing.
 async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
@@ -98,6 +110,8 @@ pub fn View() -> impl IntoView {
     let hold = state.hold_time;
     let transition = state.screen_transition;
     let motion_state = state.clone();
+    let nav_state = state.clone();
+    let nav_style = state.nav_style;
 
     let hold_state = state.clone();
     let apply = Callback::new(move |value: HoldTime| {
@@ -174,6 +188,34 @@ pub fn View() -> impl IntoView {
             });
         }
     });
+    let nav_options = Signal::stored(vec![
+        "Bar".to_string(),
+        "Round button, held".to_string(),
+        "Round button, instant".to_string(),
+    ]);
+    let nav_selected = Signal::derive(move || {
+        Some(match nav_style.get() {
+            NavStyle::Bar => 0,
+            NavStyle::FloatingHeld => 1,
+            NavStyle::FloatingInstant => 2,
+        })
+    });
+    let apply_nav = Callback::new(move |i: usize| {
+        let value = match i {
+            0 => NavStyle::Bar,
+            1 => NavStyle::FloatingHeld,
+            _ => NavStyle::FloatingInstant,
+        };
+        // Applied at once; the save follows.
+        nav_style.set(value);
+        error.set(String::new());
+        let state = nav_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_nav_style(state, value).await {
+                error.set(format!("The navigation style could not be saved: {e}"));
+            }
+        });
+    });
     let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
 
     view! {
@@ -223,6 +265,27 @@ pub fn View() -> impl IntoView {
                             "Auto follows the phone. Dark and Light stay as chosen."
                         </Text>
                         <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
+                    </Stack>
+                </Section>
+                <Section title="Navigation">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Outside the workout. The workout always uses the round button."
+                        </Text>
+                        <Choice
+                            options=nav_options
+                            selected=nav_selected
+                            on_select=apply_nav
+                        />
+                        <Text variant=TextVariant::Caption>
+                            "Bar: Back and Next at the bottom, one tap."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, held: drag to Back (left) or Next (right) and hold for the hold time."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, instant: drag to Back or Next and let go, no hold."
+                        </Text>
                     </Stack>
                 </Section>
                 <Section title="Motion">
