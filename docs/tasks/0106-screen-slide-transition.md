@@ -41,4 +41,9 @@ Moving between screens feels like turning pages: on Next the current screen slid
 
 ## Deviations
 
-none
+- **Back direction:** built the usual reading. Next: the old screen leaves to the left, the new one enters from the right. Back: the earlier screen enters from the left, the current one leaves to the right. All four sides are in one table, `offsets` in `pumpen-ui/src/motion.rs`; flipping a side is one line.
+- **Old screen as a frozen copy, not a second mount.** Mounting a screen twice would run its start-up work twice, so `Transition` clones the DOM of the live layer just before the screen changes (the effect on `change` runs before the screen's own update, because `nav.show` sets `change` first), puts the clone under the new screen as an inert, non-clickable layer and removes it after 300 ms or when the next change starts. A clone is a picture: event listeners, canvas and video content, and form state are not copied, and it is placed at the top of the stage whatever the scroll position was.
+- `replace` still fades the new screen only (no copy). `Mode::Off` and `prefers-reduced-motion: reduce` (checked in Rust with `matchMedia`, so no copy is made) change at once.
+- The setting is phone-wide: `AppSettings.screen_transition` (`ScreenTransition` in `logging.rs`), mirrored in `AppState.screen_transition` and loaded in `AppState::open`. `screens/start.rs` got one line because it builds an `AppSettings` literal. The "Motion" section sits outside the "needs a person" block of Settings. `pumpen-ui` got the web-sys feature `MediaQueryList`.
+- Duration 250 ms (was 220 ms); the old fade-and-shift of 28 px is gone for forward and back (pure slide).
+- Not tried in a browser: entering and leaving the Workout screen (criterion 6); the Workout is a screen like the others in this change, and the bar and magic button are outside the `Transition`.
