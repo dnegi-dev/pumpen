@@ -4,11 +4,12 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
+use pumpen_core::logging::{AppSettings, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::Banner;
-use pumpen_ui::input::ValueField;
+use pumpen_ui::input::{Choice, ValueField};
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
@@ -31,6 +32,19 @@ async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
     Ok(())
 }
 
+/// Stores the screen transition in the phone-wide settings, which are created when missing.
+async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
+    let repo = state.repository::<AppSettings>();
+    let existing = repo.list().await.map_err(|e| e.to_string())?;
+    let mut settings = existing
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock));
+    settings.screen_transition = value;
+    settings.meta.touch(state.clock.now());
+    repo.put(&settings).await.map_err(|e| e.to_string())
+}
+
 /// Settings: the active person's hold time and the build.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
@@ -39,6 +53,8 @@ pub fn View() -> impl IntoView {
     let error = RwSignal::new(String::new());
     let person = state.active_person;
     let hold = state.hold_time;
+    let transition = state.screen_transition;
+    let motion_state = state.clone();
 
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
@@ -57,6 +73,31 @@ pub fn View() -> impl IntoView {
     let labels = Signal::stored(labels);
     let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
     let custom = Signal::derive(move || format!("{} ms", hold.get()));
+    let motion_options = Signal::stored(vec!["Slide".to_string(), "Off".to_string()]);
+    let motion_selected = Signal::derive(move || {
+        Some(match transition.get() {
+            ScreenTransition::Slide => 0,
+            ScreenTransition::Off => 1,
+        })
+    });
+    let apply_motion = Callback::new({
+        move |i: usize| {
+            let value = if i == 0 {
+                ScreenTransition::Slide
+            } else {
+                ScreenTransition::Off
+            };
+            // Applied at once; the save follows.
+            transition.set(value);
+            error.set(String::new());
+            let state = motion_state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = save_transition(state, value).await {
+                    error.set(format!("The motion setting could not be saved: {e}"));
+                }
+            });
+        }
+    });
     let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
 
     view! {
@@ -100,6 +141,18 @@ pub fn View() -> impl IntoView {
                         </Stack>
                     </Section>
                 </Show>
+                <Section title="Motion">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "How screens change. With the system setting for less motion, they always change at once."
+                        </Text>
+                        <Choice
+                            options=motion_options
+                            selected=motion_selected
+                            on_select=apply_motion
+                        />
+                    </Stack>
+                </Section>
                 <Show when=move || !error.with(String::is_empty)>
                     <Banner message=error.get() />
                 </Show>
