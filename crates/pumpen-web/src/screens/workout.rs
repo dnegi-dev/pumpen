@@ -1694,7 +1694,7 @@ pub fn View() -> impl IntoView {
     let selected = c.selected;
 
     view! {
-        <Page>
+        <Page scroll=true>
             <Tint color=tint>
                 <Stack>
                     {move || load_error.get().map(|m| view! { <Banner message=m /> })}

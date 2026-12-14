@@ -20,11 +20,11 @@ pub const CSS: &str = r##"
 .pu-magic {
   position: fixed;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4rem);
   z-index: 500;
-  width: 88px;
-  height: 88px;
-  margin-left: -44px;
+  width: 5.5rem;
+  height: 5.5rem;
+  margin-left: -2.75rem;
   pointer-events: none;
   -webkit-user-select: none;
   user-select: none;
@@ -32,8 +32,8 @@ pub const CSS: &str = r##"
 .pu-magic-knob {
   position: relative;
   box-sizing: border-box;
-  width: 88px;
-  height: 88px;
+  width: 5.5rem;
+  height: 5.5rem;
   border-radius: 50%;
   pointer-events: auto;
   touch-action: none;
@@ -49,7 +49,7 @@ pub const CSS: &str = r##"
 }
 .pu-magic-disc {
   position: absolute;
-  inset: 12px;
+  inset: 0.75rem;
   border-radius: 50%;
   background: var(--pu-accent);
   box-shadow: var(--pu-shadow-2);
@@ -57,7 +57,7 @@ pub const CSS: &str = r##"
 .pu-magic-disc::after {
   content: "";
   position: absolute;
-  inset: 24px;
+  inset: 1.5rem;
   border-radius: 50%;
   background: var(--pu-accent-fg);
   opacity: 0.85;

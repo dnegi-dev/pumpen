@@ -33,20 +33,20 @@ pub const CSS: &str = r##"
   --pu-shadow-2: 0 6px 18px var(--pu-shadow-color);
   --pu-primary: var(--pu-accent);
   --pu-primary-fg: var(--pu-accent-fg);
-  --pu-touch: 48px;
-  --pu-pad: 16px;
-  --pu-space-1: 4px;
-  --pu-space-2: 8px;
-  --pu-space-3: 12px;
-  --pu-space-4: 16px;
-  --pu-space-5: 24px;
-  --pu-space-6: 32px;
+  --pu-touch: 3rem;
+  --pu-pad: 1rem;
+  --pu-space-1: 0.25rem;
+  --pu-space-2: 0.5rem;
+  --pu-space-3: 0.75rem;
+  --pu-space-4: 1rem;
+  --pu-space-5: 1.5rem;
+  --pu-space-6: 2rem;
   --pu-gap-s: var(--pu-space-2);
   --pu-gap-m: var(--pu-space-4);
   --pu-gap-l: var(--pu-space-5);
-  --pu-radius-s: 8px;
-  --pu-radius-m: 14px;
-  --pu-radius-l: 22px;
+  --pu-radius-s: 0.5rem;
+  --pu-radius-m: 0.875rem;
+  --pu-radius-l: 1.375rem;
   --pu-radius: var(--pu-radius-m);
   --pu-font: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif;
   --pu-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -59,8 +59,8 @@ pub const CSS: &str = r##"
   --pu-leading-body: 1.4;
   --pu-leading-large: 1.2;
   --pu-leading-display: 1.1;
-  --pu-magic-reserve: calc(152px + env(safe-area-inset-bottom, 0px));
-  --pu-bar-reserve: calc(56px + 2 * var(--pu-space-3) + env(safe-area-inset-bottom, 0px));
+  --pu-magic-reserve: calc(9.5rem + env(safe-area-inset-bottom, 0px));
+  --pu-bar-reserve: calc(3.5rem + 2 * var(--pu-space-3) + env(safe-area-inset-bottom, 0px));
   --pu-bottom-reserve: var(--pu-magic-reserve);
   --pu-ease: 400ms ease-in-out;
 }
@@ -217,6 +217,45 @@ pub fn restore_color_scheme() {
         Some("dark") => set_color_scheme(ColorScheme::Dark),
         Some("light") => set_color_scheme(ColorScheme::Light),
         _ => {}
+    }
+}
+
+/// Where the size is kept so it can be applied before the first screen.
+const SCALE_KEY: &str = "pu-ui-scale";
+
+/// Scales the whole UI to `percent` (100 is normal): sets the root `font-size`, and every size in
+/// the CSS is in `rem`, so text, controls and spacing grow together. Remembers the value in local
+/// storage for `restore_ui_scale`.
+pub fn set_ui_scale(percent: u16) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Some(root) = window
+        .document()
+        .and_then(|d| d.document_element())
+        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        let _ = root
+            .style()
+            .set_property("font-size", &format!("{percent}%"));
+    }
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = if percent == 100 {
+            storage.remove_item(SCALE_KEY)
+        } else {
+            storage.set_item(SCALE_KEY, &percent.to_string())
+        };
+    }
+}
+
+/// Shows the size that `set_ui_scale` remembered. Call it before the first screen is mounted.
+pub fn restore_ui_scale() {
+    let saved = web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(SCALE_KEY).ok().flatten())
+        .and_then(|v| v.parse::<u16>().ok());
+    if let Some(percent) = saved.filter(|p| (50..=200).contains(p)) {
+        set_ui_scale(percent);
     }
 }
 

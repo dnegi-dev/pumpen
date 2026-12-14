@@ -37,4 +37,7 @@ The user makes everything in the app larger or smaller (text, buttons, spacing) 
 
 ## Deviations
 
-none
+- **Mechanism:** the CSS used `px` for almost every size and `rem` only for text. All layout sizes of `pumpen-ui` (tokens, controls, magic button, carousel, icons, avatars, toggle, bar) are now `rem` (px / 16, so 100 % is unchanged), and `set_ui_scale(percent)` sets the root `font-size` to that percentage. Hairlines, outlines, borders and shadows (1 to 3 px), the iOS-safe `max(16px, ...)` input font size, the slide keyframes and the gesture edge guard (48 CSS px in code) stay in `px` and do not scale.
+- **First frame:** as in [#104](0104-settings-dark-mode.md), the value is mirrored in local storage (`pu-ui-scale`) and restored at the top of `main()`; the `AppSettings` record is re-applied once the database is open (inside `apply_saved_color_mode`, which now applies color mode and size).
+- **Workout page scrolls:** `screens/workout.rs` uses `<Page scroll=true>` so every action stays reachable at 150 % on a small phone (it was clipped). The page can now also scroll a little at 100 %.
+- **`UiScale` is a number:** `UiScale(u16)` serializes as the plain percent (`"ui_scale": 130`); `clamped` snaps to the nearest step. Extra files: `start.rs` (the one `AppSettings` literal), `pumpen-ui/Cargo.toml` (web-sys feature `CssStyleDeclaration`), two CSS tests (`min-height` in rem).
