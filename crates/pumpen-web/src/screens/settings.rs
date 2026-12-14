@@ -4,12 +4,13 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
+use pumpen_core::logging::{AppSettings, ColorMode, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
-use pumpen_ui::input::{TextField, ValueField};
-use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::input::{Choice, TextField, ValueField};
+use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
 use crate::nav::{Screen, navigate, use_next};
@@ -57,6 +58,62 @@ async fn delete_all_data(state: &AppState) -> Result<(), String> {
         .map_err(|_| "the page could not be reloaded".to_string())
 }
 
+const COLOR_MODES: [ColorMode; 3] = [ColorMode::Auto, ColorMode::Dark, ColorMode::Light];
+
+/// Shows `mode` now.
+pub(crate) fn apply_color_mode(mode: ColorMode) {
+    set_color_scheme(match mode {
+        ColorMode::Auto => ColorScheme::Auto,
+        ColorMode::Dark => ColorScheme::Dark,
+        ColorMode::Light => ColorScheme::Light,
+    });
+}
+
+/// The phone-wide settings record; a new one when there is none yet.
+async fn load_app_settings(state: &AppState) -> Result<AppSettings, String> {
+    let list = state
+        .repository::<AppSettings>()
+        .list()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock)))
+}
+
+/// Shows the saved color mode. Called once at start, so a restored backup is honored too.
+pub(crate) async fn apply_saved_color_mode(state: &AppState) {
+    if let Ok(settings) = load_app_settings(state).await {
+        apply_color_mode(settings.color_mode);
+    }
+}
+
+/// Saves the color mode in the phone-wide record.
+async fn save_color_mode(state: AppState, mode: ColorMode) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.color_mode = mode;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stores the screen transition in the phone-wide settings, which are created when missing.
+async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
+    let repo = state.repository::<AppSettings>();
+    let existing = repo.list().await.map_err(|e| e.to_string())?;
+    let mut settings = existing
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| AppSettings::new(&state.ids, &state.clock));
+    settings.screen_transition = value;
+    settings.meta.touch(state.clock.now());
+    repo.put(&settings).await.map_err(|e| e.to_string())
+}
+
 /// Settings: the active person's hold time and the build.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
@@ -65,17 +122,52 @@ pub fn View() -> impl IntoView {
     let error = RwSignal::new(String::new());
     let person = state.active_person;
     let hold = state.hold_time;
+    let transition = state.screen_transition;
+    let motion_state = state.clone();
 
     let delete_state = StoredValue::new_local(state.clone());
+    let hold_state = state.clone();
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
-        let state = state.clone();
+        let state = hold_state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save(state, value).await {
                 error.set(format!("The hold time could not be saved: {e}"));
             }
         });
     });
+
+    let color_mode = RwSignal::new(ColorMode::Auto);
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Ok(settings) = load_app_settings(&state).await {
+                color_mode.set(settings.color_mode);
+            }
+        });
+    }
+    let pick_mode = {
+        let state = state.clone();
+        Callback::new(move |i: usize| {
+            let mode = COLOR_MODES[i];
+            color_mode.set(mode);
+            apply_color_mode(mode);
+            error.set(String::new());
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = save_color_mode(state, mode).await {
+                    error.set(format!("The look could not be saved: {e}"));
+                }
+            });
+        })
+    };
+    let mode_labels = Signal::stored(vec![
+        "Auto".to_string(),
+        "Dark".to_string(),
+        "Light".to_string(),
+    ]);
+    let mode_selected =
+        Signal::derive(move || COLOR_MODES.iter().position(|m| *m == color_mode.get()));
 
     let labels: Vec<String> = HoldTime::steps()
         .into_iter()
@@ -101,6 +193,31 @@ pub fn View() -> impl IntoView {
                 reset_error.set(format!("Nothing was deleted: {e}"));
             }
         });
+    });
+    let motion_options = Signal::stored(vec!["Slide".to_string(), "Off".to_string()]);
+    let motion_selected = Signal::derive(move || {
+        Some(match transition.get() {
+            ScreenTransition::Slide => 0,
+            ScreenTransition::Off => 1,
+        })
+    });
+    let apply_motion = Callback::new({
+        move |i: usize| {
+            let value = if i == 0 {
+                ScreenTransition::Slide
+            } else {
+                ScreenTransition::Off
+            };
+            // Applied at once; the save follows.
+            transition.set(value);
+            error.set(String::new());
+            let state = motion_state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = save_transition(state, value).await {
+                    error.set(format!("The motion setting could not be saved: {e}"));
+                }
+            });
+        }
     });
     let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
 
@@ -145,6 +262,26 @@ pub fn View() -> impl IntoView {
                         </Stack>
                     </Section>
                 </Show>
+                <Section title="Appearance">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Auto follows the phone. Dark and Light stay as chosen."
+                        </Text>
+                        <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
+                    </Stack>
+                </Section>
+                <Section title="Motion">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "How screens change. With the system setting for less motion, they always change at once."
+                        </Text>
+                        <Choice
+                            options=motion_options
+                            selected=motion_selected
+                            on_select=apply_motion
+                        />
+                    </Stack>
+                </Section>
                 <Show when=move || !error.with(String::is_empty)>
                     <Banner message=error.get() />
                 </Show>

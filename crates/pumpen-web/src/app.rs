@@ -4,10 +4,11 @@
 //! magic button on top. Screens only combine `pumpen-ui` components.
 
 use leptos::prelude::*;
+use pumpen_core::logging::ScreenTransition;
 use pumpen_ui::bottom_bar::BottomBar;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
-use pumpen_ui::motion::Transition;
+use pumpen_ui::motion::{Mode, Transition};
 use pumpen_ui::style::Styles;
 use pumpen_ui::text::{Heading, Text};
 
@@ -28,7 +29,10 @@ pub fn App() -> impl IntoView {
     let boot = RwSignal::new_local(Boot::Loading);
     wasm_bindgen_futures::spawn_local(async move {
         boot.set(match AppState::open().await {
-            Ok((state, screen)) => Boot::Ready(state, screen),
+            Ok((state, screen)) => {
+                screens::settings::apply_saved_color_mode(&state).await;
+                Boot::Ready(state, screen)
+            }
             Err(e) => Boot::Failed(e.to_string()),
         });
     });
@@ -55,11 +59,18 @@ pub fn App() -> impl IntoView {
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let hold_time = state.hold_time;
+    let transition = state.screen_transition;
     provide_context(state);
     let nav = Nav::install(screen);
     let current = nav.screen();
     view! {
-        <Transition change=nav.change()>
+        <Transition
+            change=nav.change()
+            mode=Signal::derive(move || match transition.get() {
+                ScreenTransition::Slide => Mode::Slide,
+                ScreenTransition::Off => Mode::Off,
+            })
+        >
         {move || match current.get() {
             Screen::Home => screens::home::View().into_any(),
             Screen::FirstStart => screens::first_start::View().into_any(),
