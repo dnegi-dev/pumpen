@@ -330,6 +330,7 @@ pub struct AppSettings {
     pub last_gym: Option<RecordId>,
     #[serde(default)]
     pub color_mode: ColorMode,
+    #[serde(default)]
     pub screen_transition: ScreenTransition,
 }
 
