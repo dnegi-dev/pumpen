@@ -1,31 +1,34 @@
 //! Layout components: page, stack, row, spacer, tint and image. Generic, no domain words (ADR 0010).
 //!
 //! This module also owns the one `:root` block of colors and sizes that every component reads.
+//! Each color is written once as `light-dark(light, dark)`. `color-scheme` on the root picks the
+//! side: both schemes follow the phone, and `data-theme="dark"` or `"light"` overrides it.
 
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
 
 /// CSS of this module, collected by `style::stylesheet`.
 pub const CSS: &str = r##"
 :root {
-  color-scheme: dark;
-  --pu-bg: #0f1115;
-  --pu-surface: #1a1d24;
-  --pu-surface-raised: #242833;
-  --pu-border: #2d323e;
-  --pu-outline: #6b7384;
-  --pu-fg: #f2f4f8;
-  --pu-muted: #a4abb8;
-  --pu-accent: #3566f0;
+  color-scheme: light dark;
+  --pu-bg: light-dark(#f4f6fa, #0f1115);
+  --pu-surface: light-dark(#ffffff, #1a1d24);
+  --pu-surface-raised: light-dark(#ffffff, #242833);
+  --pu-border: light-dark(#dce0e8, #2d323e);
+  --pu-outline: light-dark(#7a8294, #6b7384);
+  --pu-fg: light-dark(#14161c, #f2f4f8);
+  --pu-muted: light-dark(#566073, #a4abb8);
+  --pu-accent: light-dark(#2150e0, #3566f0);
   --pu-accent-fg: #ffffff;
-  --pu-accent-text: #8fb0ff;
-  --pu-accent-tint: rgba(53, 102, 240, 0.24);
-  --pu-danger: #ff6b6b;
-  --pu-danger-fg: #1c0606;
-  --pu-track: #3a4050;
+  --pu-accent-text: light-dark(#1a44c4, #8fb0ff);
+  --pu-accent-tint: light-dark(rgba(33, 80, 224, 0.12), rgba(53, 102, 240, 0.24));
+  --pu-danger: light-dark(#c62828, #ff6b6b);
+  --pu-danger-fg: light-dark(#ffffff, #1c0606);
+  --pu-track: light-dark(#b9c0cd, #3a4050);
   --pu-knob: #ffffff;
   --pu-on-color: #ffffff;
-  --pu-scrim: rgba(0, 0, 0, 0.6);
-  --pu-shadow-color: rgba(0, 0, 0, 0.45);
+  --pu-scrim: light-dark(rgba(20, 22, 28, 0.45), rgba(0, 0, 0, 0.6));
+  --pu-shadow-color: light-dark(rgba(20, 30, 60, 0.16), rgba(0, 0, 0, 0.45));
   --pu-shadow-1: 0 1px 2px var(--pu-shadow-color);
   --pu-shadow-2: 0 6px 18px var(--pu-shadow-color);
   --pu-primary: var(--pu-accent);
@@ -61,26 +64,11 @@ pub const CSS: &str = r##"
   --pu-bottom-reserve: var(--pu-magic-reserve);
   --pu-ease: 400ms ease-in-out;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --pu-bg: #f4f6fa;
-    --pu-surface: #ffffff;
-    --pu-surface-raised: #ffffff;
-    --pu-border: #dce0e8;
-    --pu-outline: #7a8294;
-    --pu-fg: #14161c;
-    --pu-muted: #566073;
-    --pu-accent: #2150e0;
-    --pu-accent-fg: #ffffff;
-    --pu-accent-text: #1a44c4;
-    --pu-accent-tint: rgba(33, 80, 224, 0.12);
-    --pu-danger: #c62828;
-    --pu-danger-fg: #ffffff;
-    --pu-track: #b9c0cd;
-    --pu-scrim: rgba(20, 22, 28, 0.45);
-    --pu-shadow-color: rgba(20, 30, 60, 0.16);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 html, body {
   margin: 0;
@@ -156,6 +144,81 @@ html, body {
   border-radius: 50%;
 }
 "##;
+
+/// Which color scheme the app shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorScheme {
+    /// Follow the phone, the default.
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+/// `theme-color` of the dark scheme, equal to `--pu-bg` there.
+const THEME_DARK: &str = "#0f1115";
+/// `theme-color` of the light scheme, equal to `--pu-bg` there.
+const THEME_LIGHT: &str = "#f4f6fa";
+/// Where the choice is kept so the page can apply it before the app starts.
+const SCHEME_KEY: &str = "pu-color-scheme";
+
+/// Shows `scheme` now: sets or removes `data-theme` on the root element, points both `theme-color`
+/// meta tags at the chosen scheme (or back at their own scheme for `Auto`) and remembers the
+/// choice in local storage, where `restore_color_scheme` reads it at the next start.
+pub fn set_color_scheme(scheme: ColorScheme) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    if let Some(root) = document.document_element() {
+        let _ = match scheme {
+            ColorScheme::Auto => root.remove_attribute("data-theme"),
+            ColorScheme::Dark => root.set_attribute("data-theme", "dark"),
+            ColorScheme::Light => root.set_attribute("data-theme", "light"),
+        };
+    }
+    if let Ok(metas) = document.query_selector_all(r#"meta[name="theme-color"]"#) {
+        for i in 0..metas.length() {
+            let Some(meta) = metas.item(i) else { continue };
+            let Ok(meta) = meta.dyn_into::<web_sys::Element>() else {
+                continue;
+            };
+            let color = match scheme {
+                ColorScheme::Dark => THEME_DARK,
+                ColorScheme::Light => THEME_LIGHT,
+                ColorScheme::Auto => {
+                    let light = meta
+                        .get_attribute("media")
+                        .is_some_and(|m| m.contains("light"));
+                    if light { THEME_LIGHT } else { THEME_DARK }
+                }
+            };
+            let _ = meta.set_attribute("content", color);
+        }
+    }
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = match scheme {
+            ColorScheme::Auto => storage.remove_item(SCHEME_KEY),
+            ColorScheme::Dark => storage.set_item(SCHEME_KEY, "dark"),
+            ColorScheme::Light => storage.set_item(SCHEME_KEY, "light"),
+        };
+    }
+}
+
+/// Shows the scheme that `set_color_scheme` remembered. Call it before the first screen is
+/// mounted, so no frame shows the wrong colors.
+pub fn restore_color_scheme() {
+    let saved = web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(SCHEME_KEY).ok().flatten());
+    match saved.as_deref() {
+        Some("dark") => set_color_scheme(ColorScheme::Dark),
+        Some("light") => set_color_scheme(ColorScheme::Light),
+        _ => {}
+    }
+}
 
 /// Space between the children of a `Stack` or `Row`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -373,6 +436,19 @@ mod tests {
     #[test]
     fn page_reserves_the_magic_button_footprint() {
         assert!(super::CSS.contains("--pu-magic-reserve"));
-        assert!(super::CSS.contains("prefers-color-scheme: light"));
+        assert!(super::CSS.contains("color-scheme: light dark"));
+    }
+
+    #[test]
+    fn each_palette_color_is_written_once() {
+        assert!(!super::CSS.contains("prefers-color-scheme"));
+        assert_eq!(super::CSS.matches("--pu-bg:").count(), 1);
+        assert!(super::CSS.contains(&format!(
+            "--pu-bg: light-dark({}, {})",
+            super::THEME_LIGHT,
+            super::THEME_DARK
+        )));
+        assert!(super::CSS.contains(r#":root[data-theme="dark"]"#));
+        assert!(super::CSS.contains(r#":root[data-theme="light"]"#));
     }
 }

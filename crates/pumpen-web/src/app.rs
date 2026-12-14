@@ -29,7 +29,10 @@ pub fn App() -> impl IntoView {
     let boot = RwSignal::new_local(Boot::Loading);
     wasm_bindgen_futures::spawn_local(async move {
         boot.set(match AppState::open().await {
-            Ok((state, screen)) => Boot::Ready(state, screen),
+            Ok((state, screen)) => {
+                screens::settings::apply_saved_color_mode(&state).await;
+                Boot::Ready(state, screen)
+            }
             Err(e) => Boot::Failed(e.to_string()),
         });
     });

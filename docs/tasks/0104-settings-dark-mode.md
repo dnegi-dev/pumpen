@@ -38,4 +38,6 @@ The user chooses how the app looks: follow the phone (Auto), always dark, or alw
 
 ## Deviations
 
-none
+- **One palette via `light-dark()`, not media query plus attribute.** Each color token is written once as `light-dark(light, dark)` and `color-scheme` on the root picks the side: `light dark` follows the phone (Auto), `data-theme="dark"` or `"light"` overrides it. This keeps the light palette in the CSS exactly once. It needs a browser from 2024 or later (Chrome 123, Safari 17.5, Firefox 120).
+- **First frame without a script.** `index.html` may hold no hand-written `<script>` (ADR 0001), so the choice is mirrored in local storage (`pu-color-scheme`) by `set_color_scheme` and restored by `restore_color_scheme` at the top of `main()`, before the first screen mounts. The `AppSettings` record stays the source of truth: it is re-applied once the database is open, so a restored backup wins.
+- **Files beyond the obvious ones:** `pumpen-ui/Cargo.toml` (web-sys features `Node`, `NodeList`, `Storage`), `pumpen-web/src/main.rs`, `app.rs` (apply the saved mode after opening the database) and `screens/start.rs` (the one `AppSettings` literal gets the new field). `index.html` is unchanged; the two `theme-color` tags are updated at run time.

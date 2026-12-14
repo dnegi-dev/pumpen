@@ -306,6 +306,17 @@ fn last_stopped(sets: &[Set], workout: &RecordId, person: &RecordId) -> Option<T
         .max()
 }
 
+/// How the app looks: follow the phone, or always dark or light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorMode {
+    /// Follow the phone.
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
 /// The one phone-wide record: who is active after a set, and backup bookkeeping.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -317,6 +328,8 @@ pub struct AppSettings {
     pub last_json_export_at: Option<Timestamp>,
     #[serde(default)]
     pub last_gym: Option<RecordId>,
+    #[serde(default)]
+    pub color_mode: ColorMode,
     #[serde(default)]
     pub screen_transition: ScreenTransition,
 }
@@ -341,6 +354,7 @@ impl AppSettings {
             active_person_mode: ActivePersonMode::default(),
             last_json_export_at: None,
             last_gym: None,
+            color_mode: ColorMode::default(),
             screen_transition: ScreenTransition::default(),
         }
     }
@@ -606,7 +620,23 @@ mod tests {
         assert_eq!(back, s);
         let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
         assert_eq!(old.active_person_mode, ActivePersonMode::NextInGroup);
+        assert_eq!(old.color_mode, ColorMode::Auto);
         assert_eq!(old.screen_transition, ScreenTransition::Slide);
         assert_eq!(Set::STORE, stores::SETS);
+    }
+
+    #[test]
+    fn color_mode_is_a_lowercase_string() {
+        for (mode, text) in [
+            (ColorMode::Auto, "\"auto\""),
+            (ColorMode::Dark, "\"dark\""),
+            (ColorMode::Light, "\"light\""),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), text);
+            assert_eq!(serde_json::from_str::<ColorMode>(text).unwrap(), mode);
+        }
+        let s: AppSettings =
+            serde_json::from_str(r#"{"id":"x","updated_at":1,"color_mode":"dark"}"#).unwrap();
+        assert_eq!(s.color_mode, ColorMode::Dark);
     }
 }
