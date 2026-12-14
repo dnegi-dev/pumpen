@@ -233,6 +233,9 @@ impl Nav {
     pub fn moves(&self) -> Signal<Vec<MoveSpec>> {
         let nav = *self;
         Signal::derive(move || {
+            if !matches!(nav.screen.get(), Screen::Workout(_)) {
+                return nav.bar_moves();
+            }
             let mut moves = nav.moves.get();
             if !moves.iter().any(|m| m.direction == Direction::Left) && nav.can_back() {
                 moves.insert(
@@ -245,6 +248,25 @@ impl Nav {
             }
             moves
         })
+    }
+
+    /// The moves of the floating button outside the workout: the same registration as the bar,
+    /// Back on Left and Next on Right (ADR 0012, amendment).
+    fn bar_moves(&self) -> Vec<MoveSpec> {
+        let mut moves = Vec::new();
+        if let Some(back) = self.bar_back().get() {
+            moves.push(MoveSpec {
+                direction: Direction::Left,
+                label: back.label,
+            });
+        }
+        if let Some(next) = self.bar_next().get() {
+            moves.push(MoveSpec {
+                direction: Direction::Right,
+                label: next.label,
+            });
+        }
+        moves
     }
 
     /// The Back side of the tap bar: the screen's own, else Back in history (not on Home).
@@ -264,6 +286,19 @@ impl Nav {
 
     /// Runs a confirmed move of the magic button.
     pub fn on_move(&self, direction: Direction) {
+        if !matches!(self.screen.get_untracked(), Screen::Workout(_)) {
+            let action = match direction {
+                Direction::Left => self.bar_back().get_untracked(),
+                Direction::Right => self.bar_next().get_untracked(),
+                _ => None,
+            };
+            if let Some(action) = action
+                && action.enabled.get_untracked()
+            {
+                action.on_press.run(());
+            }
+            return;
+        }
         let registered = self
             .moves
             .with_untracked(|m| m.iter().any(|m| m.direction == direction));

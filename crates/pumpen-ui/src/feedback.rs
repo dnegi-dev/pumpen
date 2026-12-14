@@ -87,6 +87,8 @@ pub struct DialogAction {
     pub label: String,
     pub variant: ButtonVariant,
     pub on_press: Callback<()>,
+    /// While `true` the button cannot be tapped.
+    pub disabled: Signal<bool>,
 }
 
 impl DialogAction {
@@ -96,7 +98,14 @@ impl DialogAction {
             label: label.into(),
             variant,
             on_press,
+            disabled: Signal::default(),
         }
+    }
+
+    /// Disables the button while `disabled` is `true`.
+    pub fn disabled(mut self, disabled: impl Into<Signal<bool>>) -> Self {
+        self.disabled = disabled.into();
+        self
     }
 }
 
@@ -112,7 +121,12 @@ pub fn Dialog(
         .into_iter()
         .map(|action| {
             view! {
-                <Button label=action.label variant=action.variant on_press=action.on_press />
+                <Button
+                    label=action.label
+                    variant=action.variant
+                    on_press=action.on_press
+                    disabled=action.disabled
+                />
             }
         })
         .collect_view();

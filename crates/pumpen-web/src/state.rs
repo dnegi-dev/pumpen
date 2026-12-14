@@ -7,7 +7,7 @@
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
-use pumpen_core::logging::{AppSettings, ScreenTransition};
+use pumpen_core::logging::{AppSettings, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::Repository;
 use pumpen_core::record::{Record, RecordId, stores};
@@ -31,6 +31,8 @@ pub struct AppState {
     pub hold_time: RwSignal<u32>,
     /// How screens change; phone-wide, kept in `AppSettings`.
     pub screen_transition: RwSignal<ScreenTransition>,
+    /// How to move between screens outside the workout; phone-wide, kept in `AppSettings`.
+    pub nav_style: RwSignal<NavStyle>,
     /// The workout without `ended_at`, if any.
     pub active_workout: RwSignal<Option<RecordId>>,
 }
@@ -41,14 +43,17 @@ impl AppState {
     pub async fn open() -> Result<(AppState, Screen), StorageError> {
         let db = Database::open().await?;
         let people = db.repository::<Person>().list().await.map_err(storage)?;
-        let transition = db
+        let settings = db
             .repository::<AppSettings>()
             .list()
             .await
             .map_err(storage)?
             .into_iter()
-            .next()
+            .next();
+        let transition = settings
+            .as_ref()
             .map_or_else(ScreenTransition::default, |s| s.screen_transition);
+        let nav_style = settings.map_or_else(NavStyle::default, |s| s.nav_style);
         let mut data = db.export_all().await?;
         let workouts = data.remove(stores::WORKOUTS).unwrap_or_default();
         let running = running_workout(&workouts);
@@ -61,6 +66,7 @@ impl AppState {
             active_person: RwSignal::new(None),
             hold_time: RwSignal::new(HoldTime::DEFAULT_MS),
             screen_transition: RwSignal::new(transition),
+            nav_style: RwSignal::new(nav_style),
             active_workout: RwSignal::new(running),
         };
         state.set_active_person(first);

@@ -4,12 +4,12 @@
 //! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{AppSettings, ColorMode, ScreenTransition, UiScale};
+use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
-use pumpen_ui::feedback::Banner;
-use pumpen_ui::input::{Choice, ValueField};
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme, set_ui_scale};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
@@ -30,6 +30,32 @@ async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     state.set_active_person(Some(person));
     Ok(())
+}
+
+/// The word the user types to confirm the reset.
+const CONFIRM_WORD: &str = "DELETE";
+
+/// `true` only for exactly `DELETE`: no other case, no spaces around it.
+fn confirms_delete(typed: &str) -> bool {
+    typed == CONFIRM_WORD
+}
+
+/// Deletes the database, clears the page's local and session storage (the app stores nothing
+/// there, so everything of this origin goes) and reloads into the first start. The service
+/// worker and its cache stay. On error nothing was deleted.
+async fn delete_all_data(state: &AppState) -> Result<(), String> {
+    state.db().delete_all().await.map_err(|e| e.to_string())?;
+    let window = web_sys::window().ok_or("no browser window")?;
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = storage.clear();
+    }
+    if let Ok(Some(storage)) = window.session_storage() {
+        let _ = storage.clear();
+    }
+    window
+        .location()
+        .reload()
+        .map_err(|_| "the page could not be reloaded".to_string())
 }
 
 const COLOR_MODES: [ColorMode; 3] = [ColorMode::Auto, ColorMode::Dark, ColorMode::Light];
@@ -88,6 +114,18 @@ async fn save_color_mode(state: AppState, mode: ColorMode) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
+/// Saves the navigation style in the phone-wide record.
+async fn save_nav_style(state: AppState, value: NavStyle) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.nav_style = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Stores the screen transition in the phone-wide settings, which are created when missing.
 async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
@@ -111,7 +149,10 @@ pub fn View() -> impl IntoView {
     let hold = state.hold_time;
     let transition = state.screen_transition;
     let motion_state = state.clone();
+    let nav_state = state.clone();
+    let nav_style = state.nav_style;
 
+    let delete_state = StoredValue::new_local(state.clone());
     let hold_state = state.clone();
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
@@ -186,6 +227,24 @@ pub fn View() -> impl IntoView {
     let labels = Signal::stored(labels);
     let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
     let custom = Signal::derive(move || format!("{} ms", hold.get()));
+    let asking = RwSignal::new(false);
+    let typed = RwSignal::new(String::new());
+    let reset_error = RwSignal::new(String::new());
+    let not_confirmed = Signal::derive(move || !confirms_delete(&typed.get()));
+    let close = Callback::new(move |()| {
+        asking.set(false);
+        typed.set(String::new());
+        reset_error.set(String::new());
+    });
+    let run_delete = Callback::new(move |()| {
+        reset_error.set(String::new());
+        let state = delete_state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = delete_all_data(&state).await {
+                reset_error.set(format!("Nothing was deleted: {e}"));
+            }
+        });
+    });
     let motion_options = Signal::stored(vec!["Slide".to_string(), "Off".to_string()]);
     let motion_selected = Signal::derive(move || {
         Some(match transition.get() {
@@ -210,6 +269,34 @@ pub fn View() -> impl IntoView {
                 }
             });
         }
+    });
+    let nav_options = Signal::stored(vec![
+        "Bar".to_string(),
+        "Round button, held".to_string(),
+        "Round button, instant".to_string(),
+    ]);
+    let nav_selected = Signal::derive(move || {
+        Some(match nav_style.get() {
+            NavStyle::Bar => 0,
+            NavStyle::FloatingHeld => 1,
+            NavStyle::FloatingInstant => 2,
+        })
+    });
+    let apply_nav = Callback::new(move |i: usize| {
+        let value = match i {
+            0 => NavStyle::Bar,
+            1 => NavStyle::FloatingHeld,
+            _ => NavStyle::FloatingInstant,
+        };
+        // Applied at once; the save follows.
+        nav_style.set(value);
+        error.set(String::new());
+        let state = nav_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_nav_style(state, value).await {
+                error.set(format!("The navigation style could not be saved: {e}"));
+            }
+        });
     });
     let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
 
@@ -270,6 +357,27 @@ pub fn View() -> impl IntoView {
                         <Choice options=scale_labels selected=scale_selected on_select=pick_scale />
                     </Stack>
                 </Section>
+                <Section title="Navigation">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Outside the workout. The workout always uses the round button."
+                        </Text>
+                        <Choice
+                            options=nav_options
+                            selected=nav_selected
+                            on_select=apply_nav
+                        />
+                        <Text variant=TextVariant::Caption>
+                            "Bar: Back and Next at the bottom, one tap."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, held: drag to Back (left) or Next (right) and hold for the hold time."
+                        </Text>
+                        <Text variant=TextVariant::Caption>
+                            "Round button, instant: drag to Back or Next and let go, no hold."
+                        </Text>
+                    </Stack>
+                </Section>
                 <Section title="Motion">
                     <Stack>
                         <Text variant=TextVariant::Caption>
@@ -299,10 +407,67 @@ pub fn View() -> impl IntoView {
                         />
                     </Stack>
                 </Section>
+                <Section title="Danger zone">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Removes every person, gym, machine, plan and workout from this phone."
+                        </Text>
+                        <Button
+                            label="Delete all data"
+                            variant=ButtonVariant::Danger
+                            on_press=Callback::new(move |()| asking.set(true))
+                        />
+                    </Stack>
+                </Section>
+                <Show when=move || asking.get()>
+                    <Dialog
+                        title="Delete all data?"
+                        actions=vec![
+                            DialogAction::new("Cancel", ButtonVariant::Plain, close),
+                            DialogAction::new("Delete everything", ButtonVariant::Danger, run_delete)
+                                .disabled(not_confirmed),
+                        ]
+                    >
+                        <Text>
+                            "All people, gyms, machines, plans, workouts and settings on this phone are deleted. This cannot be undone."
+                        </Text>
+                        <Button
+                            label="Export a backup first"
+                            variant=ButtonVariant::Tonal
+                            on_press=Callback::new(move |()| {
+                                close.run(());
+                                navigate(Screen::Backup);
+                            })
+                        />
+                        <TextField
+                            label="Type DELETE to confirm"
+                            value=typed
+                            on_input=Callback::new(move |v| typed.set(v))
+                        />
+                        <Show when=move || !reset_error.with(String::is_empty)>
+                            <Banner message=reset_error.get() />
+                        </Show>
+                    </Dialog>
+                </Show>
                 <Text variant=TextVariant::Caption>
                     {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
                 </Text>
             </Stack>
         </Page>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirms_delete;
+
+    #[test]
+    fn only_the_exact_word_confirms() {
+        assert!(confirms_delete("DELETE"));
+        for wrong in [
+            "", "delete", "Delete", "DELETE ", " DELETE", "DELET", "DELETEE",
+        ] {
+            assert!(!confirms_delete(wrong), "{wrong:?}");
+        }
     }
 }
