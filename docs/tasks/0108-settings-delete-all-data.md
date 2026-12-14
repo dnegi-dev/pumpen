@@ -40,4 +40,8 @@ The user can wipe everything pumpen stores on the phone and start again from the
 
 ## Deviations
 
-none
+- `pumpen-ui` `DialogAction` gained a `disabled` signal (builder `.disabled(..)`, default enabled), because the red button must stay disabled until `DELETE` is typed.
+- Before the delete, `Database::delete_all()` runs a probe: opening `pumpen` one version higher with an upgrade that aborts at once. A blocked `deleteDatabase` stays queued and would wipe the data later, when the other page closes, after an error was shown. The queued probe changes nothing when it runs later. Blocked reports `StorageError::Blocked`; the page must be reloaded before use, because its own connection is closed.
+- The app uses no local or session storage keys, so there are none to list. The reset still calls `clear()` on both, which only affects this origin.
+- Also deletes the `pumpen-backup-before-v{n}` safety copies of an interrupted upgrade.
+- `web-sys` feature `Storage` added to `pumpen-web`.

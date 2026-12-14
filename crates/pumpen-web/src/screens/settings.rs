@@ -8,8 +8,8 @@ use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
-use pumpen_ui::feedback::Banner;
-use pumpen_ui::input::{Choice, ValueField};
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
 
@@ -30,6 +30,32 @@ async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     state.set_active_person(Some(person));
     Ok(())
+}
+
+/// The word the user types to confirm the reset.
+const CONFIRM_WORD: &str = "DELETE";
+
+/// `true` only for exactly `DELETE`: no other case, no spaces around it.
+fn confirms_delete(typed: &str) -> bool {
+    typed == CONFIRM_WORD
+}
+
+/// Deletes the database, clears the page's local and session storage (the app stores nothing
+/// there, so everything of this origin goes) and reloads into the first start. The service
+/// worker and its cache stay. On error nothing was deleted.
+async fn delete_all_data(state: &AppState) -> Result<(), String> {
+    state.db().delete_all().await.map_err(|e| e.to_string())?;
+    let window = web_sys::window().ok_or("no browser window")?;
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = storage.clear();
+    }
+    if let Ok(Some(storage)) = window.session_storage() {
+        let _ = storage.clear();
+    }
+    window
+        .location()
+        .reload()
+        .map_err(|_| "the page could not be reloaded".to_string())
 }
 
 const COLOR_MODES: [ColorMode; 3] = [ColorMode::Auto, ColorMode::Dark, ColorMode::Light];
@@ -113,6 +139,7 @@ pub fn View() -> impl IntoView {
     let nav_state = state.clone();
     let nav_style = state.nav_style;
 
+    let delete_state = StoredValue::new_local(state.clone());
     let hold_state = state.clone();
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
@@ -163,6 +190,24 @@ pub fn View() -> impl IntoView {
     let labels = Signal::stored(labels);
     let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
     let custom = Signal::derive(move || format!("{} ms", hold.get()));
+    let asking = RwSignal::new(false);
+    let typed = RwSignal::new(String::new());
+    let reset_error = RwSignal::new(String::new());
+    let not_confirmed = Signal::derive(move || !confirms_delete(&typed.get()));
+    let close = Callback::new(move |()| {
+        asking.set(false);
+        typed.set(String::new());
+        reset_error.set(String::new());
+    });
+    let run_delete = Callback::new(move |()| {
+        reset_error.set(String::new());
+        let state = delete_state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = delete_all_data(&state).await {
+                reset_error.set(format!("Nothing was deleted: {e}"));
+            }
+        });
+    });
     let motion_options = Signal::stored(vec!["Slide".to_string(), "Off".to_string()]);
     let motion_selected = Signal::derive(move || {
         Some(match transition.get() {
@@ -317,10 +362,67 @@ pub fn View() -> impl IntoView {
                         />
                     </Stack>
                 </Section>
+                <Section title="Danger zone">
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Removes every person, gym, machine, plan and workout from this phone."
+                        </Text>
+                        <Button
+                            label="Delete all data"
+                            variant=ButtonVariant::Danger
+                            on_press=Callback::new(move |()| asking.set(true))
+                        />
+                    </Stack>
+                </Section>
+                <Show when=move || asking.get()>
+                    <Dialog
+                        title="Delete all data?"
+                        actions=vec![
+                            DialogAction::new("Cancel", ButtonVariant::Plain, close),
+                            DialogAction::new("Delete everything", ButtonVariant::Danger, run_delete)
+                                .disabled(not_confirmed),
+                        ]
+                    >
+                        <Text>
+                            "All people, gyms, machines, plans, workouts and settings on this phone are deleted. This cannot be undone."
+                        </Text>
+                        <Button
+                            label="Export a backup first"
+                            variant=ButtonVariant::Tonal
+                            on_press=Callback::new(move |()| {
+                                close.run(());
+                                navigate(Screen::Backup);
+                            })
+                        />
+                        <TextField
+                            label="Type DELETE to confirm"
+                            value=typed
+                            on_input=Callback::new(move |v| typed.set(v))
+                        />
+                        <Show when=move || !reset_error.with(String::is_empty)>
+                            <Banner message=reset_error.get() />
+                        </Show>
+                    </Dialog>
+                </Show>
                 <Text variant=TextVariant::Caption>
                     {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
                 </Text>
             </Stack>
         </Page>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirms_delete;
+
+    #[test]
+    fn only_the_exact_word_confirms() {
+        assert!(confirms_delete("DELETE"));
+        for wrong in [
+            "", "delete", "Delete", "DELETE ", " DELETE", "DELET", "DELETEE",
+        ] {
+            assert!(!confirms_delete(wrong), "{wrong:?}");
+        }
     }
 }

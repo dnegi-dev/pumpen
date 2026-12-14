@@ -16,6 +16,8 @@ pub enum StorageError {
     Aborted,
     /// Data named a store that does not exist.
     UnknownStore(String),
+    /// Another open page of the app keeps the database open; nothing was deleted.
+    Blocked,
     /// A failure forced by a debug build to test the safety copy.
     #[cfg(debug_assertions)]
     Forced,
@@ -29,6 +31,10 @@ impl std::fmt::Display for StorageError {
             StorageError::Migration(e) => write!(f, "{e}"),
             StorageError::Aborted => write!(f, "transaction aborted"),
             StorageError::UnknownStore(s) => write!(f, "unknown store: {s}"),
+            StorageError::Blocked => write!(
+                f,
+                "another open page of pumpen blocks the delete; close it, reload this page and try again"
+            ),
             #[cfg(debug_assertions)]
             StorageError::Forced => write!(f, "forced failure"),
         }
