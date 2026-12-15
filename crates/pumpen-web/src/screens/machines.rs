@@ -13,7 +13,7 @@ use pumpen_ui::feedback::Banner;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{IdentifyIntent, Screen, history_back, navigate, use_bar};
+use crate::nav::{Screen, history_back, navigate, use_bar};
 use crate::state::AppState;
 
 /// One row of the list.
@@ -65,7 +65,7 @@ pub fn View() -> impl IntoView {
             }
         }
     });
-    let scan = Callback::new(|()| navigate(Screen::Identify(IdentifyIntent::Open)));
+    let scan = Callback::new(|()| navigate(Screen::ScanSetup));
     use_bar(
         Signal::derive(|| Some(history_back())),
         Signal::derive(move || Some(BarAction::new("Scan", scan))),
