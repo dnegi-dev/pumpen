@@ -273,13 +273,20 @@ fn off_list_text(grams: Grams) -> String {
     format!("{} kg (off list)", format_kg_exact(grams))
 }
 
-fn value_text(value: &SettingValue) -> String {
+/// A setting value in words; a choice shows the name of its option.
+fn value_text(kind: &SettingKind, value: &SettingValue) -> String {
     match value {
         SettingValue::Number(n) => n.to_string(),
         SettingValue::Letter(c) => c.to_string(),
         SettingValue::On(true) => "on".to_string(),
         SettingValue::On(false) => "off".to_string(),
-        SettingValue::Choice(i) => (i + 1).to_string(),
+        SettingValue::Choice(i) => match kind {
+            SettingKind::Choice { options } => options
+                .get(*i as usize)
+                .cloned()
+                .unwrap_or_else(|| (i + 1).to_string()),
+            _ => (i + 1).to_string(),
+        },
     }
 }
 
@@ -321,7 +328,7 @@ struct Ask {
     machine: RecordId,
     exercise: RecordId,
     per_exercise_only: bool,
-    changes: Vec<(RecordId, String, SettingValue)>,
+    changes: Vec<(RecordId, String, SettingValue, SettingKind)>,
 }
 
 /// An exercise to choose for a machine that was just added and offers several.
@@ -700,7 +707,15 @@ impl Ctx {
                         .value_letter(c.to_ascii_uppercase())
                         .map_err(|e| e.to_string())
                 }),
-            SettingKind::OnOff | SettingKind::Choice { .. } => return,
+            SettingKind::Choice { options } => {
+                let typed = text.trim().to_lowercase();
+                options
+                    .iter()
+                    .position(|o| o.to_lowercase() == typed)
+                    .ok_or_else(|| "Enter the name of one of the options.".to_string())
+                    .and_then(|i| field.kind.value_choice(i as u32).map_err(|e| e.to_string()))
+            }
+            SettingKind::OnOff => return,
         };
         match parsed {
             Ok(value) => self.set_setting(field, value),
@@ -847,7 +862,7 @@ impl Ctx {
             .filter_map(|f| {
                 changes
                     .get(&f.id)
-                    .map(|v| (f.id.clone(), f.name.clone(), v.clone()))
+                    .map(|v| (f.id.clone(), f.name.clone(), v.clone(), f.kind.clone()))
             })
             .collect();
         (!changes.is_empty()).then(|| Ask {
@@ -1120,7 +1135,7 @@ impl Ctx {
             exercise: Some(ask.exercise.clone()),
         };
         let (mut save_default, mut save_over) = (false, false);
-        for (field, _, value) in &ask.changes {
+        for (field, _, value, _) in &ask.changes {
             let result = apply_keep(
                 &scope,
                 default.as_ref(),
@@ -1471,6 +1486,7 @@ impl Ctx {
             ),
         };
         let kind = field.kind.clone();
+        let label_kind = field.kind.clone();
         let count = labels.len();
         view! {
             <Stack>
@@ -1494,7 +1510,7 @@ impl Ctx {
                     })
                     on_edit=Callback::new(move |text: String| edit.edit_setting(&edit_field, &text))
                     custom_label=Signal::derive(move || {
-                        value.get().map_or_else(|| "Not set".to_string(), |v| value_text(&v))
+                        value.get().map_or_else(|| "Not set".to_string(), |v| value_text(&label_kind, &v))
                     })
                 />
             </Stack>
@@ -1507,7 +1523,7 @@ impl Ctx {
         let lines: Vec<String> = ask
             .changes
             .iter()
-            .map(|(_, name, value)| format!("{name}: {}", value_text(value)))
+            .map(|(_, name, value, kind)| format!("{name}: {}", value_text(kind, value)))
             .collect();
         let actions = offered_choices(ask.per_exercise_only)
             .into_iter()
@@ -1852,6 +1868,19 @@ mod tests {
         assert_eq!(
             displayed_step(&w, &id("b"), &[], &[], None),
             Some(w.steps[0].id.clone())
+        );
+    }
+
+    #[test]
+    fn a_choice_value_shows_its_option_name() {
+        let kind = SettingKind::Choice {
+            options: vec!["Manual".into(), "Hills".into()],
+        };
+        assert_eq!(value_text(&kind, &SettingValue::Choice(1)), "Hills");
+        assert_eq!(value_text(&kind, &SettingValue::Choice(5)), "6");
+        assert_eq!(
+            value_text(&SettingKind::OnOff, &SettingValue::On(true)),
+            "on"
         );
     }
 

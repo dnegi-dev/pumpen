@@ -29,4 +29,6 @@ A machine can have a setting that is picked from a list, for example the treadmi
 
 ## Deviations
 
-none
+- `value_text` in `workout.rs` now takes the field's kind so a choice shows its option name (also in the keep question); the `Ask` changes carry the kind for that.
+- Typing a name into a list field's value field picks the option with that name (case ignored).
+- The error for invalid options is the core's `invalid setting range`.
