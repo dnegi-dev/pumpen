@@ -29,6 +29,31 @@ enum FieldDialog {
     Remove(RecordId),
 }
 
+/// The ways a set can be measured, in the order the choice shows them.
+const MEASURES: [(Measure, &str); 3] = [
+    (Measure::Weight, "Weight"),
+    (Measure::Level, "Level"),
+    (Measure::Duration, "Time only"),
+];
+
+/// The labels of the measure choice.
+pub(crate) fn measure_options() -> Vec<String> {
+    MEASURES.iter().map(|(_, l)| (*l).to_string()).collect()
+}
+
+/// The position of `measure` in the measure choice.
+pub(crate) fn measure_index(measure: Measure) -> usize {
+    MEASURES
+        .iter()
+        .position(|(m, _)| *m == measure)
+        .unwrap_or(0)
+}
+
+/// The measure at `index` of the measure choice; out of range falls back to weight.
+pub(crate) fn measure_at(index: usize) -> Measure {
+    MEASURES.get(index).map_or(Measure::Weight, |(m, _)| *m)
+}
+
 /// The handles every action of the screen shares. All of them are `Copy`.
 #[derive(Clone, Copy)]
 struct Ctx {
@@ -255,17 +280,50 @@ fn copy_to_clipboard(ctx: Ctx, text: String) {
 #[component]
 fn Exercises(ctx: Ctx) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
+    let new_measure = RwSignal::new(0usize);
+    // An exercise whose measure the user wants to change, and the measure, until confirmed.
+    let change: RwSignal<Option<(RecordId, Measure)>> = RwSignal::new(None);
     let linked = move || {
         let ids = ctx.machine.get().map(|m| m.exercises).unwrap_or_default();
         let all = ctx.exercises.get();
         ids.into_iter()
             .map(|id| {
-                all.iter()
-                    .find(|e| e.meta.id == id)
-                    .map_or_else(|| "Missing exercise".to_string(), |e| e.name.clone())
+                all.iter().find(|e| e.meta.id == id).map_or_else(
+                    || (id.clone(), "Missing exercise".to_string(), None),
+                    |e| (id.clone(), e.name.clone(), Some(e.measure)),
+                )
             })
             .collect::<Vec<_>>()
     };
+    let confirm_change = Callback::new(move |()| {
+        let Some((id, measure)) = change.get_untracked() else {
+            return;
+        };
+        change.set(None);
+        let Some(mut exercise) = ctx
+            .exercises
+            .get_untracked()
+            .into_iter()
+            .find(|e| e.meta.id == id)
+        else {
+            return;
+        };
+        let state = ctx.state.get_value();
+        exercise.measure = measure;
+        exercise.meta.touch(state.clock.now());
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = state.exercises().put(&exercise).await {
+                return ctx.fail(e.to_string());
+            }
+            ctx.error.set(None);
+            ctx.saved.set(Some("Measure changed".to_string()));
+            ctx.exercises.update(|all| {
+                if let Some(slot) = all.iter_mut().find(|e| e.meta.id == exercise.meta.id) {
+                    *slot = exercise;
+                }
+            });
+        });
+    });
     // Live exercises that are not linked yet, as (id, name).
     let free = Memo::new(move |_| {
         let ids = ctx.machine.get().map(|m| m.exercises).unwrap_or_default();
@@ -300,7 +358,7 @@ fn Exercises(ctx: Ctx) -> impl IntoView {
             meta: RecordMeta::new(state.ids.new_id(), state.clock.now()),
             name,
             kind: ExerciseKind::Machine,
-            measure: Measure::Weight,
+            measure: measure_at(new_measure.get_untracked()),
             aliases: Vec::new(),
         };
         wasm_bindgen_futures::spawn_local(async move {
@@ -323,8 +381,8 @@ fn Exercises(ctx: Ctx) -> impl IntoView {
         <Stack gap=Gap::Small>
             <Heading level=2>"Exercises"</Heading>
             {move || {
-                let names = linked();
-                if names.is_empty() {
+                let items = linked();
+                if items.is_empty() {
                     view! {
                         <Text variant=TextVariant::Caption>
                             "No exercise is linked to this machine yet."
@@ -334,10 +392,32 @@ fn Exercises(ctx: Ctx) -> impl IntoView {
                 } else {
                     view! {
                         <List>
-                            {names
+                            {items
                                 .into_iter()
-                                .map(|name| {
-                                    view! { <ListItem title=name on_press=Callback::new(|()| {}) /> }
+                                .map(|(id, name, measure)| {
+                                    let subtitle = measure
+                                        .map(|m| MEASURES[measure_index(m)].1.to_string())
+                                        .unwrap_or_default();
+                                    view! {
+                                        <ListItem
+                                            title=name
+                                            subtitle=subtitle
+                                            on_press=Callback::new(|()| {})
+                                        >
+                                            <Choice
+                                                options=Signal::derive(measure_options)
+                                                selected=Signal::derive(move || {
+                                                    measure.map(measure_index)
+                                                })
+                                                on_select=Callback::new(move |i: usize| {
+                                                    let next = measure_at(i);
+                                                    if Some(next) != measure {
+                                                        change.set(Some((id.clone(), next)));
+                                                    }
+                                                })
+                                            />
+                                        </ListItem>
+                                    }
                                 })
                                 .collect_view()}
                         </List>
@@ -354,6 +434,29 @@ fn Exercises(ctx: Ctx) -> impl IntoView {
                 value=new_name
                 on_input=Callback::new(move |text| new_name.set(text))
             />
+            <Text variant=TextVariant::Caption>"Measured by"</Text>
+            <Choice
+                options=Signal::derive(measure_options)
+                selected=Signal::derive(move || Some(new_measure.get()))
+                on_select=Callback::new(move |i: usize| new_measure.set(i))
+            />
+            <Show when=move || change.get().is_some()>
+                <Dialog
+                    title="Change how it is measured?"
+                    actions=vec![
+                        DialogAction::new(
+                            "Cancel",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| change.set(None)),
+                        ),
+                        DialogAction::new("Change", ButtonVariant::Primary, confirm_change),
+                    ]
+                >
+                    <Text>
+                        "Old sets keep the values they were logged with. New sets use the new measure."
+                    </Text>
+                </Dialog>
+            </Show>
             <Button label="Create and add" variant=ButtonVariant::Plain on_press=create />
         </Stack>
     }
@@ -779,6 +882,17 @@ mod tests {
 
     fn kg(list: &WeightList) -> Vec<String> {
         list.values().iter().map(|g| format_kg(*g)).collect()
+    }
+
+    #[test]
+    fn measure_choice_round_trips() {
+        for (i, (m, _)) in MEASURES.iter().enumerate() {
+            assert_eq!(measure_index(*m), i);
+            assert_eq!(measure_at(i), *m);
+        }
+        assert_eq!(measure_at(0), Measure::Weight);
+        assert_eq!(measure_at(99), Measure::Weight);
+        assert_eq!(measure_options(), ["Weight", "Level", "Time only"]);
     }
 
     #[test]

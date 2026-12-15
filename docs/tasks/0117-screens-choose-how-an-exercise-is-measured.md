@@ -29,4 +29,7 @@ When the owner sets up a machine, they choose what each set is measured by: weig
 
 ## Deviations
 
-none
+- The measure choice reuses the existing `Choice` chips of `pumpen-ui`; no new component.
+- The choice is shown where a new exercise is made: when a new machine is created (Identify: the "new code" form and the catalog confirm step, only when an exercise is created) and when a new exercise is created on the Machine screen.
+- Changing the measure of an existing exercise is done on the Machine screen, in the list of linked exercises, and asks in a `Dialog` first.
+- The elapsed time of a stopped Time only set is shown as a message (`Time: 3 min 5 s`) after the stop.

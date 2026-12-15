@@ -244,6 +244,17 @@ fn diff_edits(
     .collect()
 }
 
+/// Elapsed milliseconds as minutes and seconds, for example `3 min 5 s`.
+fn format_elapsed(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    let (minutes, seconds) = (total / 60, total % 60);
+    if minutes == 0 {
+        format!("{seconds} s")
+    } else {
+        format!("{minutes} min {seconds} s")
+    }
+}
+
 /// Reps typed into the field.
 fn parse_reps(text: &str) -> Option<u32> {
     text.trim()
@@ -621,7 +632,7 @@ impl Ctx {
             .exercise
             .as_ref()
             .map_or(Measure::Weight, |e| e.measure);
-        let reps = Some(self.reps.get_untracked());
+        let reps = (measure != Measure::Duration).then(|| self.reps.get_untracked());
         let load = self.load.get_untracked();
         if let Err(e) = update_values(&mut set, measure, reps, load, &self.state.clock) {
             self.say(e.to_string());
@@ -752,7 +763,7 @@ impl Ctx {
                 return;
             }
         };
-        let reps = Some(self.reps.get_untracked());
+        let reps = (measure != Measure::Duration).then(|| self.reps.get_untracked());
         let load = self.load.get_untracked();
         if let Err(e) = update_values(&mut set, measure, reps, load, &self.state.clock) {
             self.say(e.to_string());
@@ -788,7 +799,7 @@ impl Ctx {
             .exercise
             .as_ref()
             .map_or(Measure::Weight, |e| e.measure);
-        let reps = Some(self.reps.get_untracked());
+        let reps = (measure != Measure::Duration).then(|| self.reps.get_untracked());
         let load = self.load.get_untracked();
         let result = update_values(&mut set, measure, reps, load, &self.state.clock)
             .and_then(|()| stop_set(&mut set, measure, &self.state.clock));
@@ -802,10 +813,19 @@ impl Ctx {
             .as_ref()
             .zip(snap.step.as_ref())
             .and_then(|(machine, step)| self.question(&person, machine, step));
+        let elapsed = (measure == Measure::Duration)
+            .then(|| {
+                set.stopped_at
+                    .map(|end| format_elapsed(end.0 - set.started_at.0))
+            })
+            .flatten();
         self.busy.set(true);
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if this.put_set(set).await {
+                if let Some(text) = elapsed {
+                    this.say(format!("Time: {text}"));
+                }
                 this.ask.set(question);
                 this.turn_to_next(&person);
             }
@@ -1281,7 +1301,7 @@ impl Ctx {
             .map(|f| self.setting_field(&snap.person.meta.id, &machine, &step, f))
             .collect();
         let machine_name = machine.name.clone();
-        let reps_field = self.reps_field();
+        let reps_field = (measure != Measure::Duration).then(|| self.reps_field());
         let load_field = self.load_field(measure, &machine);
         view! {
             <Stack>
@@ -1833,6 +1853,14 @@ mod tests {
             displayed_step(&w, &id("b"), &[], &[], None),
             Some(w.steps[0].id.clone())
         );
+    }
+
+    #[test]
+    fn elapsed_time_is_minutes_and_seconds() {
+        assert_eq!(format_elapsed(0), "0 s");
+        assert_eq!(format_elapsed(42_999), "42 s");
+        assert_eq!(format_elapsed(185_000), "3 min 5 s");
+        assert_eq!(format_elapsed(-5), "0 s");
     }
 
     #[test]

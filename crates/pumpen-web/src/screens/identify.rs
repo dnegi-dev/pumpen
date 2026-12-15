@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::machine::{measure_at, measure_options};
 use leptos::prelude::*;
 use pumpen_core::catalog::Catalog;
 use pumpen_core::exercise::Exercise;
@@ -140,6 +141,7 @@ async fn ensure_exercise(
     state: &AppState,
     name: &str,
     kind: ExerciseKind,
+    measure: Measure,
 ) -> Result<RecordId, String> {
     let repo = state.exercises();
     let existing = repo.list().await.map_err(store_error)?;
@@ -158,7 +160,7 @@ async fn ensure_exercise(
         ),
         name,
         kind,
-        measure: Measure::Weight,
+        measure,
         aliases: Vec::new(),
     };
     repo.put(&exercise).await.map_err(store_error)?;
@@ -166,14 +168,18 @@ async fn ensure_exercise(
 }
 
 /// Saves the confirmed machine (and its exercise, when one is to be created).
-async fn save_pending(state: &AppState, pending: Pending) -> Result<RecordId, String> {
+async fn save_pending(
+    state: &AppState,
+    pending: Pending,
+    measure: Measure,
+) -> Result<RecordId, String> {
     let mut machine = pending.machine;
     if machine.exercises.is_empty()
         && let Some((name, kind)) = pending.exercise
     {
         machine
             .exercises
-            .push(ensure_exercise(state, &name, kind).await?);
+            .push(ensure_exercise(state, &name, kind, measure).await?);
     }
     state
         .repository::<Machine>()
@@ -541,6 +547,8 @@ fn ConfirmStep(
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let busy = RwSignal::new(false);
+    let measure = RwSignal::new(0usize);
+    let creates_exercise = pending.machine.exercises.is_empty() && pending.exercise.is_some();
     let machine = &pending.machine;
     let name = machine.name.clone();
     let exercises = if pending.exercise_names.is_empty() {
@@ -561,10 +569,11 @@ fn ConfirmStep(
         }
         busy.set(true);
         error.set(None);
+        let measure = measure_at(measure.get_untracked());
         let state = state.clone();
         let pending = pending.clone();
         leptos::task::spawn_local(async move {
-            match save_pending(&state, pending).await {
+            match save_pending(&state, pending, measure).await {
                 Ok(id) => finish(intent, id),
                 Err(message) => {
                     error.set(Some(message));
@@ -577,6 +586,14 @@ fn ConfirmStep(
         <Heading level=2>{name}</Heading>
         <Text>"Exercise: " {exercises}</Text>
         <Text>"Weights: " {weights}</Text>
+        <Show when=move || creates_exercise>
+            <Text>"Measured by"</Text>
+            <Choice
+                options=Signal::derive(measure_options)
+                selected=Signal::derive(move || Some(measure.get()))
+                on_select=Callback::new(move |i: usize| measure.set(i))
+            />
+        </Show>
         <Text variant=TextVariant::Caption>{codes}</Text>
         <Text>"Save this machine for this gym?"</Text>
         <Button label="Save machine" on_press=save disabled=busy />
@@ -598,6 +615,7 @@ fn LinkStep(
     let exercises: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
     let busy = RwSignal::new(false);
     let maker = RwSignal::new(String::new());
+    let measure = RwSignal::new(0usize);
     let model = RwSignal::new(String::new());
     let new_exercise = RwSignal::new(String::new());
     let picked_exercise: RwSignal<Option<usize>> = RwSignal::new(None);
@@ -692,6 +710,7 @@ fn LinkStep(
             error.set(Some("Pick an exercise or type a new one.".to_string()));
             return;
         };
+        let measure_idx = measure_at(measure.get_untracked());
         busy.set(true);
         error.set(None);
         let state = create_state.clone();
@@ -700,7 +719,7 @@ fn LinkStep(
         let all = machines.get_untracked();
         leptos::task::spawn_local(async move {
             let result: Result<RecordId, String> = async {
-                let exercise = ensure_exercise(&state, &exercise_name, kind).await?;
+                let exercise = ensure_exercise(&state, &exercise_name, kind, measure_idx).await?;
                 let mut machine = new_from_name_plate(
                     &gym,
                     &maker_text,
@@ -829,6 +848,12 @@ fn LinkStep(
             label="New exercise"
             value=new_exercise
             on_input=Callback::new(move |v| new_exercise.set(v))
+        />
+        <Text>"Measured by"</Text>
+        <Choice
+            options=Signal::derive(measure_options)
+            selected=Signal::derive(move || Some(measure.get()))
+            on_select=Callback::new(move |i: usize| measure.set(i))
         />
         <Button label="Create machine" on_press=create disabled=busy />
         <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
