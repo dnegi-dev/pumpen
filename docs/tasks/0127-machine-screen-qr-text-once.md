@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Issue | #127 |
-| Related | [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md), [#41](0041-screen-machine.md) |
+| Related | [ADR 0007](../adr/0007-identify-machines-offline-with-qr-number-and-catalog.md), [#41](0041-screen-machine-detail-and-setup.md) |
 
 ## Goal
 
