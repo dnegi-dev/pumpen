@@ -29,12 +29,12 @@ use pumpen_core::weights::format_kg;
 use pumpen_core::workout::Workout;
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::camera::VideoView;
-use pumpen_ui::feedback::Banner;
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::{Choice, FileInput, TextField};
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{IdentifyIntent, Nav, Screen, back, replace, use_next};
+use crate::nav::{IdentifyIntent, Nav, Screen, back, history_back, replace, use_bar};
 use crate::platform::camera::ScanSession;
 use crate::platform::image::decode_photo;
 use crate::state::AppState;
@@ -204,6 +204,9 @@ pub fn View() -> impl IntoView {
     // Set when the live camera could not start: "Back" in the photo step then leaves the scan
     // instead of retrying the camera in a loop.
     let camera_failed = RwSignal::new(false);
+    // Set while the link step shows the list of machines to link to: Back then returns to the
+    // two choices instead of leaving the screen.
+    let link_pick = RwSignal::new(false);
 
     let load_state = state.clone();
     leptos::task::spawn_local(async move {
@@ -297,13 +300,16 @@ pub fn View() -> impl IntoView {
                         exercise_names: names,
                     })));
                 }
-                Identification::LinkOnce => step.set(Step::Link(
-                    match scanned {
-                        Scanned::Qr(t) => Identifier::QrText(t),
-                        Scanned::Number(n) => Identifier::Number(n),
-                    }
-                    .normalized(),
-                )),
+                Identification::LinkOnce => {
+                    link_pick.set(false);
+                    step.set(Step::Link(
+                        match scanned {
+                            Scanned::Qr(t) => Identifier::QrText(t),
+                            Scanned::Number(n) => Identifier::Number(n),
+                        }
+                        .normalized(),
+                    ));
+                }
             }
         });
     });
@@ -314,20 +320,34 @@ pub fn View() -> impl IntoView {
     };
     let number = RwSignal::new(String::new());
     // "Look up" on the bar, while the number can be typed.
-    use_next(Signal::derive(move || {
-        step.with(|s| matches!(s, Step::Input)).then(|| {
-            BarAction::new(
-                "Look up",
-                Callback::new(move |()| {
-                    let typed = number.get_untracked();
-                    if !typed.trim().is_empty() {
-                        lookup.run(Scanned::Number(typed));
-                    }
-                }),
-            )
-            .enabled(Signal::derive(move || !number.get().trim().is_empty()))
-        })
-    }));
+    // Back returns from the machine list of the link step to its two choices (ADR 0012).
+    let bar_back = Signal::derive(move || {
+        if step.with(|s| matches!(s, Step::Link(_))) && link_pick.get() {
+            Some(BarAction::new(
+                "Back",
+                Callback::new(move |()| link_pick.set(false)),
+            ))
+        } else {
+            Some(history_back())
+        }
+    });
+    use_bar(
+        bar_back,
+        Signal::derive(move || {
+            step.with(|s| matches!(s, Step::Input)).then(|| {
+                BarAction::new(
+                    "Look up",
+                    Callback::new(move |()| {
+                        let typed = number.get_untracked();
+                        if !typed.trim().is_empty() {
+                            lookup.run(Scanned::Number(typed));
+                        }
+                    }),
+                )
+                .enabled(Signal::derive(move || !number.get().trim().is_empty()))
+            })
+        }),
+    );
     let content_state = state.clone();
     view! {
         <Page scroll=true>
@@ -436,6 +456,7 @@ pub fn View() -> impl IntoView {
                                 identifier=identifier
                                 intent=intent
                                 error=error
+                                pick_existing=link_pick
                                 on_cancel=Callback::new(move |()| step.set(Step::Input))
                             />
                         }
@@ -609,9 +630,14 @@ fn LinkStep(
     identifier: Identifier,
     intent: IdentifyIntent,
     error: RwSignal<Option<String>>,
+    pick_existing: RwSignal<bool>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let machines: RwSignal<Vec<Machine>> = RwSignal::new(Vec::new());
+    let loaded = RwSignal::new(false);
+    let make_new = RwSignal::new(false);
+    // The machine a tap on the list asks about, until the owner confirms or cancels.
+    let asking: RwSignal<Option<Machine>> = RwSignal::new(None);
     let exercises: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
     let busy = RwSignal::new(false);
     let maker = RwSignal::new(String::new());
@@ -630,6 +656,7 @@ fn LinkStep(
                 .unwrap_or_default(),
         );
         exercises.set(load_state.exercises().list().await.unwrap_or_default());
+        loaded.set(true);
     });
 
     let gym_machines = {
@@ -787,7 +814,7 @@ fn LinkStep(
                 view! {
                     <ListItem
                         title=title
-                        on_press=Callback::new(move |()| link_existing.run(machine.clone()))
+                        on_press=Callback::new(move |()| asking.set(Some(machine.clone())))
                     />
                 }
             })
@@ -809,54 +836,101 @@ fn LinkStep(
             .collect_view()
     };
 
+    let link_actions = move || {
+        vec![
+            DialogAction::new(
+                "Link",
+                ButtonVariant::Primary,
+                Callback::new(move |()| {
+                    if let Some(machine) = asking.get_untracked() {
+                        asking.set(None);
+                        link_existing.run(machine);
+                    }
+                }),
+            ),
+            DialogAction::new(
+                "Cancel",
+                ButtonVariant::Plain,
+                Callback::new(move |()| asking.set(None)),
+            ),
+        ]
+    };
+    let has_machines = move || !gym_machines.get().is_empty();
+    let show_form = move || loaded.get() && (!has_machines() || make_new.get());
+    let show_choices = move || loaded.get() && has_machines() && !make_new.get();
+    let form = move || {
+        view! {
+            <Heading level=2>"Make a new machine"</Heading>
+            <Text variant=TextVariant::Caption>"Copy the name plate."</Text>
+            <Choice
+                options=maker_options.clone()
+                selected=maker_selected
+                on_select=Callback::new(move |i: usize| {
+                    if let Some(m) = Catalog::builtin().makers().get(i) {
+                        maker.set((*m).to_string());
+                    }
+                })
+            />
+            <TextField
+                label="Maker"
+                value=maker
+                on_input=Callback::new(move |v| maker.set(v))
+            />
+            <TextField
+                label="Model"
+                value=model
+                on_input=Callback::new(move |v| model.set(v))
+            />
+            <List>{suggestion_items}</List>
+            <Text>"Exercise"</Text>
+            <Choice
+                options=exercise_names
+                selected=picked_exercise
+                on_select=Callback::new(move |i: usize| picked_exercise.set(Some(i)))
+            />
+            <TextField
+                label="New exercise"
+                value=new_exercise
+                on_input=Callback::new(move |v| new_exercise.set(v))
+            />
+            <Text>"Measured by"</Text>
+            <Choice
+                options=Signal::derive(measure_options)
+                selected=Signal::derive(move || Some(measure.get()))
+                on_select=Callback::new(move |i: usize| measure.set(i))
+            />
+            <Button label="Create machine" on_press=create disabled=busy />
+        }
+    };
+
     view! {
         <Text>"This code is new here."</Text>
         <Text variant=TextVariant::Caption>{describe_identifier(&identifier)}</Text>
-        <Show when=move || !gym_machines.get().is_empty()>
-            <Heading level=2>"Link it to a machine you have"</Heading>
+        <Show when=move || show_choices() && !pick_existing.get()>
+            <Button
+                label="Link to an existing machine"
+                on_press=Callback::new(move |()| pick_existing.set(true))
+            />
+            <Button
+                label="Make a new machine"
+                on_press=Callback::new(move |()| make_new.set(true))
+            />
+        </Show>
+        <Show when=move || has_machines() && pick_existing.get()>
+            <Heading level=2>"Which machine is this code for?"</Heading>
             <List>{existing_items}</List>
         </Show>
-        <Heading level=2>"Or make a new machine"</Heading>
-        <Text variant=TextVariant::Caption>"Copy the name plate."</Text>
-        <Choice
-            options=maker_options
-            selected=maker_selected
-            on_select=Callback::new(move |i: usize| {
-                if let Some(m) = Catalog::builtin().makers().get(i) {
-                    maker.set((*m).to_string());
-                }
-            })
-        />
-        <TextField
-            label="Maker"
-            value=maker
-            on_input=Callback::new(move |v| maker.set(v))
-        />
-        <TextField
-            label="Model"
-            value=model
-            on_input=Callback::new(move |v| model.set(v))
-        />
-        <List>{suggestion_items}</List>
-        <Text>"Exercise"</Text>
-        <Choice
-            options=exercise_names
-            selected=picked_exercise
-            on_select=Callback::new(move |i: usize| picked_exercise.set(Some(i)))
-        />
-        <TextField
-            label="New exercise"
-            value=new_exercise
-            on_input=Callback::new(move |v| new_exercise.set(v))
-        />
-        <Text>"Measured by"</Text>
-        <Choice
-            options=Signal::derive(measure_options)
-            selected=Signal::derive(move || Some(measure.get()))
-            on_select=Callback::new(move |i: usize| measure.set(i))
-        />
-        <Button label="Create machine" on_press=create disabled=busy />
-        <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+        <Show when=move || show_form() && !pick_existing.get()>{form()}</Show>
+        <Show when=move || !pick_existing.get()>
+            <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+        </Show>
+        <Show when=move || asking.with(Option::is_some)>
+            <Dialog title="Link this code to the machine?" actions=link_actions()>
+                <Text>
+                    {move || asking.get().map(|m| m.name).unwrap_or_default()}
+                </Text>
+            </Dialog>
+        </Show>
     }
 }
 
