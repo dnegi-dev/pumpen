@@ -83,6 +83,8 @@ We use **Option A**, with a small built-in catalog.
 
 `rqrr` is added to `pumpen-core` as `rqrr = { version = "=0.11.0", default-features = false }`. This ADR is its crate ADR. `pumpen-web` calls `get_image_data` through `js_sys::Reflect`; no cfg flag is set (the first plan, `web_sys_unstable_apis`, was dropped in task #36 because the global cfg changed other web-sys types).
 
+Update, task [#120](../tasks/0120-scanner-zxing-wasm.md): the web adapter reads codes with the vendored `zxing-wasm` first, because `rqrr` could not read a light-on-dark gym80 sticker. `rqrr` stays in `pumpen-core` as the fallback when the ZXing files cannot load, with a second pass on inverted pixels.
+
 ### Identification
 
 - A machine belongs to one gym ([ADR 0006](0006-send-workouts-and-profiles-between-phones.md)). It has one or more **identifiers**:

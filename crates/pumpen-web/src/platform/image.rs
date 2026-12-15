@@ -5,7 +5,7 @@
 //! uses a canvas. QR decoding itself is in `pumpen-core` (ADR 0007).
 #![allow(dead_code)] // Used by the identify and first-start screens (#40, #39).
 
-use pumpen_core::qr::{GrayImage, decode_qr, rgba_to_gray};
+use super::zxing::{self, Frame, Mode};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, CanvasRenderingContext2d, File, HtmlCanvasElement, ImageBitmap};
@@ -50,8 +50,8 @@ pub async fn decode_photo(file: &File) -> Result<Option<String>, ImageError> {
     )
     .map_err(browser_error)?;
     bitmap.close();
-    let gray = gray_pixels(&ctx, width, height)?;
-    Ok(decode_qr(&gray))
+    let frame = rgba_frame(&ctx, width, height)?;
+    Ok(zxing::decode(&frame, Mode::Photo).await)
 }
 
 /// Scales a photo to a `size × size` square JPEG, centre-cropped, as a `data:image/jpeg;base64,`
@@ -86,12 +86,12 @@ pub async fn scale_to_square_jpeg(file: &File, size: u32) -> Result<String, Imag
         .map_err(browser_error)
 }
 
-/// Reads the canvas pixels as greyscale for `decode_qr`. Shared with the live camera view.
-pub(crate) fn gray_pixels(
+/// Reads the canvas pixels for the QR decoder. Shared with the live camera view.
+pub(crate) fn rgba_frame(
     ctx: &CanvasRenderingContext2d,
     width: u32,
     height: u32,
-) -> Result<GrayImage, ImageError> {
+) -> Result<Frame, ImageError> {
     // Sizes are at most a few thousand pixels here, so the i32 conversion cannot fail in practice.
     let w = i32::try_from(width).unwrap_or(i32::MAX);
     let h = i32::try_from(height).unwrap_or(i32::MAX);
@@ -104,8 +104,12 @@ pub(crate) fn gray_pixels(
         .map_err(|_| ImageError::Browser("getImageData missing".to_string()))?;
     let image_data = method.apply(ctx, &args).map_err(browser_error)?;
     let pixels = js_sys::Reflect::get(&image_data, &"data".into()).map_err(browser_error)?;
-    let data = js_sys::Uint8ClampedArray::new(&pixels).to_vec();
-    rgba_to_gray(width, height, &data).map_err(|e| ImageError::Browser(e.to_string()))
+    let rgba = js_sys::Uint8ClampedArray::new(&pixels).to_vec();
+    Ok(Frame {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// A new canvas of the given size and its 2D context. Shared with the live camera view.

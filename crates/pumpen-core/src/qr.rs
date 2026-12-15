@@ -81,8 +81,10 @@ pub fn rgba_to_gray(width: u32, height: u32, rgba: &[u8]) -> Result<GrayImage, Q
 
 /// Decodes the first QR code in the image and returns its text, trimmed.
 ///
-/// Returns `None` when no code is found, when the code has no text after trimming, or when the
-/// image is empty or inconsistent. It never panics.
+/// This is the fallback decoder, used when ZXing cannot be loaded (task #120). It tries the
+/// pixels as they are, then once more with every pixel inverted, so light-on-dark codes are read
+/// too. Returns `None` when no code is found, when the code has no text after trimming, or when
+/// the image is empty or inconsistent. It never panics.
 pub fn decode_qr(image: &GrayImage) -> Option<String> {
     let width = usize::try_from(image.width).ok()?;
     let height = usize::try_from(image.height).ok()?;
@@ -90,8 +92,13 @@ pub fn decode_qr(image: &GrayImage) -> Option<String> {
         return None;
     }
     let pixels = image.pixels.as_slice();
-    let mut prepared =
-        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| pixels[y * width + x]);
+    decode_pass(width, height, |x, y| pixels[y * width + x])
+        .or_else(|| decode_pass(width, height, |x, y| 255 - pixels[y * width + x]))
+}
+
+/// One decoding pass over `width × height` pixels given by `pixel(x, y)`.
+fn decode_pass(width: usize, height: usize, pixel: impl Fn(usize, usize) -> u8) -> Option<String> {
+    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, pixel);
     prepared.detect_grids().into_iter().find_map(|grid| {
         let (_, text) = grid.decode().ok()?;
         let trimmed = text.trim();
@@ -226,5 +233,70 @@ mod tests {
             let image = GrayImage::new(side, side, pixels).unwrap();
             let _ = decode_qr(&image);
         }
+    }
+
+    /// A QR code for `https://example.org/p/42` (ZXing writer, level M), 25 × 25 modules plus a
+    /// four-module quiet zone, as half-block text: `█` both rows black, `▀` top black, `▄`
+    /// bottom black, space both white.
+    const FIXTURE: [&str; 17] = [
+        "                                 ",
+        "                                 ",
+        "    █▀▀▀▀▀█  ▀█▀▀▄▀▄█ █▀▀▀▀▀█    ",
+        "    █ ███ █ █ █▄▄▄▄ ▀ █ ███ █    ",
+        "    █ ▀▀▀ █ █▄▀█▀▄▄▄▀ █ ▀▀▀ █    ",
+        "    ▀▀▀▀▀▀▀ █▄█▄█ █ █ ▀▀▀▀▀▀▀    ",
+        "    █▄███▀▀▄▄ ▀ ██   ▄▀█▀▀▀▄     ",
+        "    ▀▄█▀ ▄▀▄▀█▀▀ ▀███ ▄█ ▀ ▀█    ",
+        "    ▄▀ ▀▄ ▀ ██▀ ▄▀█▀▄▀▀▄▀▄▀█▀    ",
+        "    █ █▄█ ▀▄▀▀▄ ▄  █▄▄███▀ ▀█    ",
+        "    ▀   ▀ ▀▀█ ▀ ▀█ ▄█▀▀▀█▄▀      ",
+        "    █▀▀▀▀▀█ ▄ ██▀▀█ █ ▀ █▄▀▀█    ",
+        "    █ ███ █ ██▄▀█▀▄█▀██▀█▄█▄▄    ",
+        "    █ ▀▀▀ █ ▀█ ▄█ ▀▀▄▄ ▄▄█▀ █    ",
+        "    ▀▀▀▀▀▀▀ ▀ ▀  ▀   ▀▀▀▀▀▀▀▀    ",
+        "                                 ",
+        "                                 ",
+    ];
+    const FIXTURE_TEXT: &str = "https://example.org/p/42";
+
+    /// Renders the fixture at `scale` pixels per module; `dark_on_light` false inverts it.
+    fn fixture_image(scale: usize, dark_on_light: bool) -> GrayImage {
+        let lines: Vec<Vec<char>> = FIXTURE.iter().map(|l| l.chars().collect()).collect();
+        let modules_w = lines[0].len();
+        let modules_h = lines.len() * 2;
+        let black = |x: usize, y: usize| {
+            let c = lines[y / 2][x];
+            match c {
+                '█' => true,
+                '▀' => y.is_multiple_of(2),
+                '▄' => y % 2 == 1,
+                _ => false,
+            }
+        };
+        let (w, h) = (modules_w * scale, modules_h * scale);
+        let mut pixels = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let dark = black(x / scale, y / scale);
+                pixels.push(if dark == dark_on_light { 0 } else { 255 });
+            }
+        }
+        GrayImage::new(w as u32, h as u32, pixels).unwrap()
+    }
+
+    #[test]
+    fn decode_reads_a_normal_code() {
+        assert_eq!(
+            decode_qr(&fixture_image(6, true)).as_deref(),
+            Some(FIXTURE_TEXT)
+        );
+    }
+
+    #[test]
+    fn decode_reads_an_inverted_code_in_a_second_pass() {
+        assert_eq!(
+            decode_qr(&fixture_image(6, false)).as_deref(),
+            Some(FIXTURE_TEXT)
+        );
     }
 }
