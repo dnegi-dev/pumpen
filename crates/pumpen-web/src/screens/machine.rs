@@ -208,7 +208,12 @@ fn Content(ctx: Ctx) -> impl IntoView {
 /// The raw QR text with a copy action, and the machine numbers.
 #[component]
 fn Identifiers(ctx: Ctx) -> impl IntoView {
-    let items = move || ctx.machine.get().map(|m| m.identifiers).unwrap_or_default();
+    let items = move || {
+        ctx.machine
+            .get()
+            .map(|m| displayed_identifiers(&m.identifiers))
+            .unwrap_or_default()
+    };
     view! {
         <Stack gap=Gap::Small>
             <Heading level=2>"QR text and numbers"</Heading>
@@ -232,6 +237,27 @@ fn Identifiers(ctx: Ctx) -> impl IntoView {
     }
 }
 
+/// The identifiers to show: trimmed, each once (the first of equal ones), in stored order.
+fn displayed_identifiers(identifiers: &[Identifier]) -> Vec<Identifier> {
+    let mut shown: Vec<Identifier> = Vec::new();
+    for identifier in identifiers {
+        let identifier = identifier.clone().normalized();
+        if !shown.contains(&identifier) {
+            shown.push(identifier);
+        }
+    }
+    shown
+}
+
+/// The notice after copying `text`: names its first 30 characters.
+fn copied_notice(text: &str) -> String {
+    let mut head: String = text.chars().take(30).collect();
+    if text.chars().count() > 30 {
+        head.push('\u{2026}');
+    }
+    format!("Copied: {head}")
+}
+
 fn identifier_row(ctx: Ctx, identifier: Identifier) -> impl IntoView {
     match identifier {
         Identifier::QrText(text) => {
@@ -241,7 +267,7 @@ fn identifier_row(ctx: Ctx, identifier: Identifier) -> impl IntoView {
                     <Text variant=TextVariant::Caption>"QR text"</Text>
                     <Text>{text}</Text>
                     <Button
-                        label="Copy QR text"
+                        label="Copy"
                         variant=ButtonVariant::Plain
                         on_press=Callback::new(move |()| copy_to_clipboard(ctx, copy.clone()))
                     />
@@ -269,7 +295,7 @@ fn copy_to_clipboard(ctx: Ctx, text: String) {
         };
         if result {
             ctx.error.set(None);
-            ctx.saved.set(Some("Copied".to_string()));
+            ctx.saved.set(Some(copied_notice(&text)));
         } else {
             ctx.fail("The text could not be copied. Select it and copy it by hand.".to_string());
         }
@@ -900,6 +926,47 @@ mod tests {
 
     fn kg(list: &WeightList) -> Vec<String> {
         list.values().iter().map(|g| format_kg(*g)).collect()
+    }
+
+    #[test]
+    fn a_qr_text_stored_twice_shows_once() {
+        let shown = displayed_identifiers(&[
+            Identifier::QrText("ABC".into()),
+            Identifier::Number("7".into()),
+            Identifier::QrText("ABC  ".into()),
+        ]);
+        assert_eq!(
+            shown,
+            vec![
+                Identifier::QrText("ABC".into()),
+                Identifier::Number("7".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn different_qr_texts_each_show_once_in_order() {
+        let shown = displayed_identifiers(&[
+            Identifier::QrText("B".into()),
+            Identifier::QrText("A".into()),
+        ]);
+        assert_eq!(
+            shown,
+            vec![
+                Identifier::QrText("B".into()),
+                Identifier::QrText("A".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_copy_notice_names_the_first_30_characters() {
+        assert_eq!(copied_notice("short"), "Copied: short");
+        let long = "x".repeat(40);
+        assert_eq!(
+            copied_notice(&long),
+            format!("Copied: {}\u{2026}", "x".repeat(30))
+        );
     }
 
     #[test]
