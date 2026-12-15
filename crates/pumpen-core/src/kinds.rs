@@ -25,6 +25,8 @@ pub enum ExerciseKind {
 pub enum Measure {
     Weight,
     Level,
+    /// Neither weight nor level and no reps; the set's length is its duration.
+    Duration,
 }
 
 #[cfg(test)]
@@ -44,6 +46,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&ExerciseKind::Dumbbell).unwrap(),
             "\"dumbbell\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Measure::Duration).unwrap(),
+            "\"duration\""
         );
         assert_eq!(
             serde_json::from_str::<Measure>("\"level\"").unwrap(),

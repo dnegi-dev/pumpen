@@ -22,6 +22,7 @@ pub enum CatalogKind {
     Number { min: i32, max: i32 },
     Letter { min: char, max: char },
     OnOff,
+    Choice(&'static [&'static str]),
 }
 
 /// A setting field of a model (for example a seat height).
@@ -249,6 +250,16 @@ mod tests {
                             assert!(min <= max, "{}", f.name);
                         }
                         CatalogKind::OnOff => {}
+                        CatalogKind::Choice(o) => {
+                            assert!(
+                                crate::settings::SettingKind::new_choice(
+                                    o.iter().map(|s| s.to_string()).collect()
+                                )
+                                .is_ok(),
+                                "{}",
+                                f.name
+                            );
+                        }
                     }
                 }
             }

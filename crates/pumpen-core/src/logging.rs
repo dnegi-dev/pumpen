@@ -186,12 +186,13 @@ pub fn update_values(
     Ok(())
 }
 
-/// Stops a running set now. Its reps must be at least 1.
-pub fn stop_set(set: &mut Set, clock: &dyn Clock) -> Result<(), LogError> {
+/// Stops a running set now. Its reps must be at least 1, unless the exercise is measured by
+/// `Duration`.
+pub fn stop_set(set: &mut Set, measure: Measure, clock: &dyn Clock) -> Result<(), LogError> {
     if !set.is_running() {
         return Err(LogError::AlreadyStopped);
     }
-    if set.reps.unwrap_or(0) < 1 {
+    if measure != Measure::Duration && set.reps.unwrap_or(0) < 1 {
         return Err(LogError::RepsMissing);
     }
     let now = clock.now();
@@ -543,17 +544,53 @@ mod tests {
     }
 
     #[test]
+    fn duration_set_stops_without_reps() {
+        let w = workout(&["a"], 1);
+        let clock = FixedClock::new(Timestamp(20));
+        let mut s = start(&w, "a", 0, &[]).unwrap();
+        stop_set(&mut s, Measure::Duration, &clock).unwrap();
+        assert_eq!(s.stopped_at, Some(Timestamp(20)));
+    }
+
+    #[test]
+    fn duration_set_rejects_load() {
+        let w = workout(&["a"], 1);
+        let clock = FixedClock::new(Timestamp(20));
+        let mut s = start(&w, "a", 0, &[]).unwrap();
+        let weight = Load::Weight(Grams::new(20_000));
+        let level = Load::Level(Level::new(4));
+        assert_eq!(
+            update_values(&mut s, Measure::Duration, None, Some(weight), &clock),
+            Err(LogError::WrongMeasure(Measure::Duration))
+        );
+        assert_eq!(
+            update_values(&mut s, Measure::Duration, None, Some(level), &clock),
+            Err(LogError::WrongMeasure(Measure::Duration))
+        );
+        update_values(&mut s, Measure::Duration, None, None, &clock).unwrap();
+    }
+
+    #[test]
     fn stop_needs_reps() {
         let w = workout(&["a"], 1);
         let clock = FixedClock::new(Timestamp(20));
         let mut s = start(&w, "a", 0, &[]).unwrap();
-        assert_eq!(stop_set(&mut s, &clock), Err(LogError::RepsMissing));
+        assert_eq!(
+            stop_set(&mut s, Measure::Weight, &clock),
+            Err(LogError::RepsMissing)
+        );
         s.reps = Some(0);
-        assert_eq!(stop_set(&mut s, &clock), Err(LogError::RepsMissing));
+        assert_eq!(
+            stop_set(&mut s, Measure::Weight, &clock),
+            Err(LogError::RepsMissing)
+        );
         s.reps = Some(8);
-        stop_set(&mut s, &clock).unwrap();
+        stop_set(&mut s, Measure::Weight, &clock).unwrap();
         assert_eq!(s.stopped_at, Some(Timestamp(20)));
-        assert_eq!(stop_set(&mut s, &clock), Err(LogError::AlreadyStopped));
+        assert_eq!(
+            stop_set(&mut s, Measure::Weight, &clock),
+            Err(LogError::AlreadyStopped)
+        );
     }
 
     #[test]
