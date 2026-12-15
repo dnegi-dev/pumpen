@@ -8,7 +8,6 @@
 use std::cell::Cell;
 
 use js_sys::{Object, Promise, Reflect};
-use pumpen_core::qr::decode_qr;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -17,6 +16,7 @@ use web_sys::{
 };
 
 use super::image;
+use super::zxing::{self, Mode};
 
 /// Pause between two frames: about 8 frames per second.
 const FRAME_INTERVAL_MS: i32 = 125;
@@ -67,6 +67,8 @@ impl ScanSession {
     /// Errors: `Denied` when permission is refused, `NoCamera` when there is no usable camera,
     /// `NoFrames` when no picture arrives within a few seconds. On error the camera is released.
     pub async fn start(video: &HtmlVideoElement) -> Result<ScanSession, CameraError> {
+        // Load the ZXing files while the camera opens; the first frame waits for them (#120).
+        zxing::preload();
         let window = web_sys::window().ok_or(CameraError::NoCamera)?;
         let devices = window
             .navigator()
@@ -111,7 +113,7 @@ impl ScanSession {
                 return None;
             }
             if self.has_frame()
-                && let Some(text) = self.decode_current_frame()
+                && let Some(text) = self.decode_current_frame().await
             {
                 return Some(text);
             }
@@ -141,7 +143,7 @@ impl ScanSession {
         !self.stopped.get() && ready >= f64::from(HAVE_CURRENT_DATA) && self.video.video_width() > 0
     }
 
-    fn decode_current_frame(&self) -> Option<String> {
+    async fn decode_current_frame(&self) -> Option<String> {
         let (width, height) = image::fit_within(
             self.video.video_width(),
             self.video.video_height(),
@@ -160,8 +162,8 @@ impl ScanSession {
                 f64::from(height),
             )
             .ok()?;
-        let gray = image::gray_pixels(&self.ctx, width, height).ok()?;
-        decode_qr(&gray)
+        let frame = image::rgba_frame(&self.ctx, width, height).ok()?;
+        zxing::decode(&frame, Mode::Live).await
     }
 }
 

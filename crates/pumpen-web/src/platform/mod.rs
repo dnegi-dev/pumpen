@@ -8,3 +8,4 @@ pub mod geocode;
 pub mod ids;
 pub mod image;
 pub mod share;
+pub mod zxing;

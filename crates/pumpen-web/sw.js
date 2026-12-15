@@ -15,7 +15,16 @@ async function precache() {
   const cache = await caches.open(CACHE);
   const shell = await fetch("./", { cache: "reload" });
   const html = await shell.clone().text();
-  const urls = new Set(["./", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"]);
+  // The ZXing files are loaded lazily on the first scan, so the shell does not name them: list them
+  // here so scanning works offline (task #120).
+  const urls = new Set([
+    "./",
+    "manifest.webmanifest",
+    "icons/icon-192.png",
+    "icons/icon-512.png",
+    "zxing/zxing_reader.iife.js",
+    "zxing/zxing_reader.wasm",
+  ]);
   for (const m of html.matchAll(/(?:href|src)="([^"#]+)"|'([^']+\.(?:js|wasm))'/g)) {
     urls.add(m[1] || m[2]);
   }
