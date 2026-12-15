@@ -42,9 +42,19 @@ impl std::error::Error for SettingsError {}
 /// What a setting field holds, with its range.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SettingKind {
-    Number { min: i32, max: i32 },
-    Letter { min: char, max: char },
+    Number {
+        min: i32,
+        max: i32,
+    },
+    Letter {
+        min: char,
+        max: char,
+    },
     OnOff,
+    /// Picked from a list of named options, e.g. a treadmill program.
+    Choice {
+        options: Vec<String>,
+    },
 }
 
 /// A value of a setting field. Build it through the `SettingKind::value_*` methods.
@@ -53,6 +63,8 @@ pub enum SettingValue {
     Number(i32),
     Letter(char),
     On(bool),
+    /// The index into the options of a `Choice` kind.
+    Choice(u32),
 }
 
 impl SettingKind {
@@ -70,6 +82,32 @@ impl SettingKind {
             return Err(SettingsError::InvalidRange);
         }
         Ok(SettingKind::Letter { min, max })
+    }
+
+    /// A choice kind; errors with fewer than 2 or more than 30 options, or an empty or
+    /// duplicate name (ignoring case).
+    pub fn new_choice(options: Vec<String>) -> Result<Self, SettingsError> {
+        if !(2..=30).contains(&options.len()) {
+            return Err(SettingsError::InvalidRange);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for o in &options {
+            if o.trim().is_empty() || !seen.insert(o.to_lowercase()) {
+                return Err(SettingsError::InvalidRange);
+            }
+        }
+        Ok(SettingKind::Choice { options })
+    }
+
+    /// A range-checked choice value (the option index).
+    pub fn value_choice(&self, index: u32) -> Result<SettingValue, SettingsError> {
+        match self {
+            SettingKind::Choice { options } if (index as usize) < options.len() => {
+                Ok(SettingValue::Choice(index))
+            }
+            SettingKind::Choice { .. } => Err(SettingsError::OutOfRange),
+            _ => Err(SettingsError::WrongKind),
+        }
     }
 
     /// A range-checked number value.
@@ -112,6 +150,9 @@ impl SettingKind {
                 (*min..=*max).contains(c)
             }
             (SettingKind::OnOff, SettingValue::On(_)) => true,
+            (SettingKind::Choice { options }, SettingValue::Choice(i)) => {
+                (*i as usize) < options.len()
+            }
             _ => false,
         }
     }
@@ -131,6 +172,11 @@ impl SettingKind {
             }
             (SettingKind::OnOff, SettingValue::On(b)) => {
                 SettingValue::On(if delta != 0 { !*b } else { *b })
+            }
+            (SettingKind::Choice { options }, SettingValue::Choice(i)) => {
+                let last = options.len().saturating_sub(1) as i64;
+                let v = (i64::from(*i) + i64::from(delta)).clamp(0, last);
+                SettingValue::Choice(v as u32)
             }
             _ => value.clone(),
         }
@@ -353,6 +399,63 @@ pub fn apply_keep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn three() -> SettingKind {
+        SettingKind::new_choice(vec!["Fat burn".into(), "Hills".into(), "Intervals".into()])
+            .unwrap()
+    }
+
+    #[test]
+    fn choice_step_clamps_without_wrap() {
+        let k = three();
+        assert_eq!(k.step(&SettingValue::Choice(2), 1), SettingValue::Choice(2));
+        assert_eq!(
+            k.step(&SettingValue::Choice(0), -1),
+            SettingValue::Choice(0)
+        );
+        assert_eq!(k.step(&SettingValue::Choice(0), 5), SettingValue::Choice(2));
+        assert_eq!(k.step(&SettingValue::Choice(0), 1), SettingValue::Choice(1));
+    }
+
+    #[test]
+    fn choice_rejects_bad_options() {
+        let dup = vec!["Hills".to_string(), "hills".to_string()];
+        assert_eq!(
+            SettingKind::new_choice(dup),
+            Err(SettingsError::InvalidRange)
+        );
+        let one = vec!["Hills".to_string()];
+        assert_eq!(
+            SettingKind::new_choice(one),
+            Err(SettingsError::InvalidRange)
+        );
+        let empty = vec!["Hills".to_string(), " ".to_string()];
+        assert_eq!(
+            SettingKind::new_choice(empty),
+            Err(SettingsError::InvalidRange)
+        );
+        let many: Vec<String> = (0..31).map(|i| format!("p{i}")).collect();
+        assert_eq!(
+            SettingKind::new_choice(many),
+            Err(SettingsError::InvalidRange)
+        );
+        let ok: Vec<String> = (0..30).map(|i| format!("p{i}")).collect();
+        assert!(SettingKind::new_choice(ok).is_ok());
+    }
+
+    #[test]
+    fn choice_accepts_only_indexes_in_range() {
+        let k = three();
+        assert!(k.accepts(&SettingValue::Choice(2)));
+        assert!(!k.accepts(&SettingValue::Choice(3)));
+        assert!(!k.accepts(&SettingValue::Number(1)));
+        assert_eq!(k.value_choice(1), Ok(SettingValue::Choice(1)));
+        assert_eq!(k.value_choice(3), Err(SettingsError::OutOfRange));
+        assert_eq!(
+            SettingKind::OnOff.value_choice(0),
+            Err(SettingsError::WrongKind)
+        );
+    }
     use crate::testing::{FixedClock, SeqIdSource};
 
     fn id(s: &str) -> RecordId {

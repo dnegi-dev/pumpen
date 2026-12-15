@@ -552,6 +552,7 @@ fn kind_text(kind: &SettingKind) -> String {
         SettingKind::Number { min, max } => format!("Number {min}\u{2013}{max}"),
         SettingKind::Letter { min, max } => format!("Letter {min}\u{2013}{max}"),
         SettingKind::OnOff => "On/off".to_string(),
+        SettingKind::Choice { options } => format!("Choice of {}", options.len()),
     }
 }
 

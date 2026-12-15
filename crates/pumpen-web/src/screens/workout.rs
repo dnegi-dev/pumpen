@@ -268,6 +268,7 @@ fn value_text(value: &SettingValue) -> String {
         SettingValue::Letter(c) => c.to_string(),
         SettingValue::On(true) => "on".to_string(),
         SettingValue::On(false) => "off".to_string(),
+        SettingValue::Choice(i) => (i + 1).to_string(),
     }
 }
 
@@ -474,6 +475,7 @@ impl Ctx {
         let load_of = |s: &LoggedSet| match measure {
             Measure::Weight => s.weight.map(Load::Weight),
             Measure::Level => s.level.map(Load::Level),
+            Measure::Duration => None,
         };
         if let Some(running) = &snap.running {
             return (reps_of(running), load_of(running));
@@ -499,6 +501,7 @@ impl Ctx {
                 .and_then(|m| m.weights.values().first().copied())
                 .map(Load::Weight),
             Measure::Level => Some(Load::Level(Level::new(1))),
+            Measure::Duration => None,
         };
         (step.target_reps.max(1), load)
     }
@@ -686,7 +689,7 @@ impl Ctx {
                         .value_letter(c.to_ascii_uppercase())
                         .map_err(|e| e.to_string())
                 }),
-            SettingKind::OnOff => return,
+            SettingKind::OnOff | SettingKind::Choice { .. } => return,
         };
         match parsed {
             Ok(value) => self.set_setting(field, value),
@@ -788,7 +791,7 @@ impl Ctx {
         let reps = Some(self.reps.get_untracked());
         let load = self.load.get_untracked();
         let result = update_values(&mut set, measure, reps, load, &self.state.clock)
-            .and_then(|()| stop_set(&mut set, &self.state.clock));
+            .and_then(|()| stop_set(&mut set, measure, &self.state.clock));
         if let Err(e) = result {
             self.say(e.to_string());
             return;
@@ -1378,6 +1381,7 @@ impl Ctx {
                 }
                 .into_any()
             }
+            Measure::Duration => ().into_any(),
         }
     }
 
@@ -1438,6 +1442,13 @@ impl Ctx {
                     }),
                 )
             }
+            SettingKind::Choice { options } => (
+                options.clone(),
+                Signal::derive(move || match value.get() {
+                    Some(SettingValue::Choice(i)) => Some(i as usize),
+                    _ => None,
+                }),
+            ),
         };
         let kind = field.kind.clone();
         let count = labels.len();
@@ -1456,6 +1467,7 @@ impl Ctx {
                             SettingKind::Letter { min, .. } => SettingValue::Letter(
                                 char::from_u32(u32::from(*min) + i as u32).unwrap_or(*min),
                             ),
+                            SettingKind::Choice { .. } => SettingValue::Choice(i as u32),
                             SettingKind::OnOff => return,
                         };
                         change.set_setting(&change_field, next);

@@ -41,4 +41,4 @@ The core can describe a machine without a weight (a stepper, a treadmill) and a 
 
 ## Deviations
 
-none
+None from the contract. The minimal arms in `pumpen-web/src/screens/workout.rs` show a `Choice` as its option labels and a `Duration` exercise with no load field; the real screens follow in #117 and #118.

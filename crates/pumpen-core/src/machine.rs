@@ -157,6 +157,9 @@ fn catalog_fields(model: &CatalogModel, ids: &dyn IdSource) -> Vec<SettingField>
                 CatalogKind::Number { min, max } => SettingKind::new_number(min, max).ok()?,
                 CatalogKind::Letter { min, max } => SettingKind::new_letter(min, max).ok()?,
                 CatalogKind::OnOff => SettingKind::OnOff,
+                CatalogKind::Choice(o) => {
+                    SettingKind::new_choice(o.iter().map(|s| s.to_string()).collect()).ok()?
+                }
             };
             Some(SettingField {
                 id: ids.new_id(),
