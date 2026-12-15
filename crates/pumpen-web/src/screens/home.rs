@@ -7,7 +7,7 @@ use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Heading, Text, TextVariant};
 
 use super::reminder::ReminderBanner;
-use crate::nav::{IdentifyIntent, Screen, navigate};
+use crate::nav::{Screen, navigate};
 use crate::pwa;
 
 /// Home: the way to every other screen.
@@ -36,9 +36,7 @@ pub fn View() -> impl IntoView {
                     <Tile
                         icon=IconName::Scan
                         label="Machines"
-                        on_press=Callback::new(|()| {
-                            navigate(Screen::Identify(IdentifyIntent::Open))
-                        })
+                        on_press=Callback::new(|()| navigate(Screen::Machines))
                     />
                     <Tile
                         icon=IconName::List

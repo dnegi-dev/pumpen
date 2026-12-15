@@ -6,6 +6,7 @@ pub mod home;
 pub mod identify;
 pub mod legal;
 pub mod machine;
+pub mod machines;
 pub mod plan;
 pub mod reminder;
 pub mod settings;
