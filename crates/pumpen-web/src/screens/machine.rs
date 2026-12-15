@@ -620,10 +620,10 @@ fn Weights(ctx: Ctx) -> impl IntoView {
 }
 
 /// The kinds a new setting field can have, in the order of the chips.
-const KIND_NAMES: [&str; 3] = ["Number", "Letter", "On/off"];
+const KIND_NAMES: [&str; 4] = ["Number", "Letter", "On/off", "List"];
 
 /// Builds the kind of a new field from the chip and the range texts.
-fn build_kind(kind: usize, min: &str, max: &str) -> Result<SettingKind, String> {
+fn build_kind(kind: usize, min: &str, max: &str, options: &str) -> Result<SettingKind, String> {
     let (min, max) = (min.trim(), max.trim());
     match kind {
         0 => {
@@ -645,17 +645,25 @@ fn build_kind(kind: usize, min: &str, max: &str) -> Result<SettingKind, String> 
             SettingKind::new_letter(letter(min, "From")?, letter(max, "To")?)
                 .map_err(|e| e.to_string())
         }
-        _ => Ok(SettingKind::OnOff),
+        2 => Ok(SettingKind::OnOff),
+        _ => SettingKind::new_choice(
+            options
+                .split(',')
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .collect(),
+        )
+        .map_err(|e| e.to_string()),
     }
 }
 
-/// A field's kind in words: `Number 1-12`, `Letter A-F`, `On/off`.
+/// A field's kind in words: `Number 1-12`, `Letter A-F`, `On/off`, `List: 3 options`.
 fn kind_text(kind: &SettingKind) -> String {
     match kind {
         SettingKind::Number { min, max } => format!("Number {min}\u{2013}{max}"),
         SettingKind::Letter { min, max } => format!("Letter {min}\u{2013}{max}"),
         SettingKind::OnOff => "On/off".to_string(),
-        SettingKind::Choice { options } => format!("Choice of {}", options.len()),
+        SettingKind::Choice { options } => format!("List: {} options", options.len()),
     }
 }
 
@@ -687,6 +695,7 @@ fn Fields(ctx: Ctx) -> impl IntoView {
     let kind = RwSignal::new(0_usize);
     let min = RwSignal::new(String::new());
     let max = RwSignal::new(String::new());
+    let options = RwSignal::new(String::new());
     let dialog: RwSignal<Option<FieldDialog>> = RwSignal::new(None);
     let renamed = RwSignal::new(String::new());
 
@@ -707,6 +716,7 @@ fn Fields(ctx: Ctx) -> impl IntoView {
             kind.get_untracked(),
             &min.get_untracked(),
             &max.get_untracked(),
+            &options.get_untracked(),
         );
         let text = name.get_untracked();
         ctx.apply(
@@ -725,6 +735,7 @@ fn Fields(ctx: Ctx) -> impl IntoView {
                 name.set(String::new());
                 min.set(String::new());
                 max.set(String::new());
+                options.set(String::new());
             },
         );
     });
@@ -790,7 +801,14 @@ fn Fields(ctx: Ctx) -> impl IntoView {
                 selected=kind_index
                 on_select=Callback::new(move |i| kind.set(i))
             />
-            <Show when=move || kind.get() != 2>
+            <Show when=move || kind.get() == 3>
+                <TextField
+                    label="Options, separated by commas"
+                    value=options
+                    on_input=Callback::new(move |text| options.set(text))
+                />
+            </Show>
+            <Show when=move || kind.get() < 2>
                 <TextField
                     label="From"
                     value=min
@@ -932,17 +950,30 @@ mod tests {
     #[test]
     fn builds_number_and_letter_kinds() {
         assert_eq!(
-            build_kind(0, "1", "12"),
+            build_kind(0, "1", "12", ""),
             Ok(SettingKind::Number { min: 1, max: 12 })
         );
         assert_eq!(
-            build_kind(1, "a", "F"),
+            build_kind(1, "a", "F", ""),
             Ok(SettingKind::Letter { min: 'A', max: 'F' })
         );
-        assert_eq!(build_kind(2, "", ""), Ok(SettingKind::OnOff));
-        assert!(build_kind(0, "12", "1").is_err());
-        assert!(build_kind(1, "AB", "F").is_err());
-        assert!(build_kind(1, "F", "A").is_err());
+        assert_eq!(build_kind(2, "", "", ""), Ok(SettingKind::OnOff));
+        assert!(build_kind(0, "12", "1", "").is_err());
+        assert!(build_kind(1, "AB", "F", "").is_err());
+        assert!(build_kind(1, "F", "A", "").is_err());
+    }
+
+    #[test]
+    fn builds_a_list_kind_from_comma_separated_options() {
+        assert_eq!(
+            build_kind(3, "", "", "Manual, Hills, Fat burn"),
+            Ok(SettingKind::Choice {
+                options: vec!["Manual".into(), "Hills".into(), "Fat burn".into()]
+            })
+        );
+        assert!(build_kind(3, "", "", "Manual").is_err());
+        assert!(build_kind(3, "", "", "Hills, hills").is_err());
+        assert!(build_kind(3, "", "", "").is_err());
     }
 
     #[test]
@@ -967,5 +998,11 @@ mod tests {
             "Number 1\u{2013}12"
         );
         assert_eq!(kind_text(&SettingKind::OnOff), "On/off");
+        assert_eq!(
+            kind_text(&SettingKind::Choice {
+                options: vec!["a".into(), "b".into(), "c".into()]
+            }),
+            "List: 3 options"
+        );
     }
 }
