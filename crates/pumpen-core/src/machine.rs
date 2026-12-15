@@ -69,6 +69,12 @@ pub struct Machine {
     pub aliases: Vec<String>,
 }
 
+impl crate::person::Named for Machine {
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 impl Record for Machine {
     const STORE: &'static str = stores::MACHINES;
 

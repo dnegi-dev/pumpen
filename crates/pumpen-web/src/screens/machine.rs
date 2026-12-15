@@ -19,7 +19,7 @@ use pumpen_ui::input::{Choice, TextField, Toggle};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{Nav, Screen};
+use crate::nav::{Nav, Screen, back};
 use crate::state::AppState;
 
 /// What the user can do with a setting field in the open dialog.
@@ -183,6 +183,7 @@ fn Content(ctx: Ctx) -> impl IntoView {
                         .then(|| view! { <Text variant=TextVariant::Caption>{text}</Text> })
                 }}
             </Stack>
+            <NameSection ctx=ctx />
             <Identifiers ctx=ctx />
             <Exercises ctx=ctx />
             <Weights ctx=ctx />
@@ -203,6 +204,105 @@ fn Content(ctx: Ctx) -> impl IntoView {
             />
         </Stack>
     }
+}
+
+/// Rename the machine, or remove it after asking.
+#[component]
+fn NameSection(ctx: Ctx) -> impl IntoView {
+    let name = RwSignal::new(
+        ctx.machine
+            .get_untracked()
+            .map(|m| m.name)
+            .unwrap_or_default(),
+    );
+    let removing = RwSignal::new(false);
+    let save = Callback::new(move |()| {
+        let typed = name.get_untracked();
+        let Some(mut machine) = ctx.machine.get_untracked() else {
+            return;
+        };
+        let state = ctx.state.get_value();
+        ctx.error.set(None);
+        ctx.saved.set(None);
+        wasm_bindgen_futures::spawn_local(async move {
+            let all = state
+                .repository::<Machine>()
+                .list()
+                .await
+                .unwrap_or_default();
+            if let Err(message) = rename_machine(&mut machine, &typed, &all) {
+                ctx.fail(message);
+                return;
+            }
+            machine.meta.touch(state.clock.now());
+            match state.repository::<Machine>().put(&machine).await {
+                Ok(()) => {
+                    name.set(machine.name.clone());
+                    ctx.machine.set(Some(machine));
+                    ctx.saved.set(Some("Saved".to_string()));
+                }
+                Err(e) => ctx.fail(e.to_string()),
+            }
+        });
+    });
+    let remove = Callback::new(move |()| {
+        removing.set(false);
+        let Some(machine) = ctx.machine.get_untracked() else {
+            return;
+        };
+        let state = ctx.state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            let now = state.clock.now();
+            match state
+                .repository::<Machine>()
+                .soft_delete(&machine.meta.id, now)
+                .await
+            {
+                Ok(()) => back(),
+                Err(e) => ctx.fail(e.to_string()),
+            }
+        });
+    });
+    let actions = vec![
+        DialogAction::new("Remove", ButtonVariant::Primary, remove),
+        DialogAction::new(
+            "Cancel",
+            ButtonVariant::Plain,
+            Callback::new(move |()| removing.set(false)),
+        ),
+    ];
+    view! {
+        <Stack gap=Gap::Small>
+            <Heading level=2>"Name"</Heading>
+            <TextField label="Name" value=name on_input=Callback::new(move |v| name.set(v)) />
+            <Button label="Save" on_press=save />
+            <Button
+                label="Remove machine"
+                variant=ButtonVariant::Plain
+                on_press=Callback::new(move |()| removing.set(true))
+            />
+        </Stack>
+        <Show when=move || removing.get()>
+            <Dialog title="Remove this machine?" actions=actions.clone()>
+                <Text>
+                    {move || ctx.machine.get().map(|m| m.name).unwrap_or_default()}
+                </Text>
+                <Text>"Logged sets keep their history."</Text>
+            </Dialog>
+        </Show>
+    }
+}
+
+/// Renames `machine` to `typed`, checked against the other machines of its gym.
+fn rename_machine(machine: &mut Machine, typed: &str, all: &[Machine]) -> Result<(), String> {
+    let same_gym: Vec<Machine> = all
+        .iter()
+        .filter(|m| m.gym == machine.gym)
+        .cloned()
+        .collect();
+    machine.name = validate_name(typed, &same_gym, Some(&machine.meta.id))
+        .map_err(|e| format!("The name is not valid: {e}."))?;
+    Ok(())
 }
 
 /// The raw QR text with a copy action, and the machine numbers.

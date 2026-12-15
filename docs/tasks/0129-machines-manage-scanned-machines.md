@@ -38,4 +38,5 @@ The Home tile "Machines" opens a list of every machine that was scanned or creat
 
 ## Deviations
 
-none
+- `pumpen-core/src/machine.rs` got `impl Named for Machine` (4 lines), because `validate_name` needs it and the orphan rule forbids the impl in `pumpen-web`.
+- The bottom bar's Next is labelled "Scan" (the button at the bottom keeps "Scan a machine").
