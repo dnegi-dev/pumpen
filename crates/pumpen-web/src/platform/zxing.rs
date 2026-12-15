@@ -7,6 +7,10 @@
 //! choice lives only here: the camera and photo adapters call `decode`.
 
 use std::cell::RefCell;
+use std::future::Future;
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
 
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8ClampedArray};
 use pumpen_core::qr::{decode_qr, rgba_to_gray};
@@ -18,6 +22,72 @@ use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
 const SCRIPT_PATH: &str = "zxing/zxing_reader.iife.js";
 /// Folder of the wasm file, relative to the page. `locateFile` maps the library's file name to it.
 const WASM_DIR: &str = "zxing/";
+
+/// Time limit for loading the script and preparing the wasm.
+const LOAD_LIMIT: Duration = Duration::from_secs(5);
+/// Time limit for one `readBarcodes` call on a live frame.
+const LIVE_LIMIT: Duration = Duration::from_secs(3);
+/// Time limit for one `readBarcodes` call on a photo.
+const PHOTO_LIMIT: Duration = Duration::from_secs(10);
+
+/// Which reader does the work, for the caption in the scan steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Zxing,
+    Basic,
+}
+
+impl Engine {
+    /// The caption text that names the reader.
+    pub fn caption(self) -> &'static str {
+        match self {
+            Engine::Zxing => "Reader: ZXing",
+            Engine::Basic => "Reader: basic (ZXing could not start)",
+        }
+    }
+}
+
+/// Waits for the work, but at most `limit`; on a timeout it returns `on_timeout`. `sleep` makes
+/// the timer future for a duration, so the browser and the tests each bring their own clock.
+pub async fn with_limit<T, S: Future<Output = ()>>(
+    work: impl Future<Output = T>,
+    limit: Duration,
+    sleep: impl FnOnce(Duration) -> S,
+    on_timeout: T,
+) -> T {
+    let mut work = pin!(work);
+    let mut timer = pin!(sleep(limit));
+    let mut on_timeout = Some(on_timeout);
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(value) = work.as_mut().poll(cx) {
+            return Poll::Ready(value);
+        }
+        if timer.as_mut().poll(cx).is_ready()
+            && let Some(value) = on_timeout.take()
+        {
+            return Poll::Ready(value);
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// A timer on the browser clock.
+async fn sleep(limit: Duration) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let ms = i32::try_from(limit.as_millis()).unwrap_or(i32::MAX);
+    let promise = Promise::new(&mut |resolve, _reject| {
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+/// Writes a short reason to the console, so a remote debugging session can read it.
+fn log_reason(reason: &str) {
+    web_sys::console::warn_1(&format!("zxing: {reason}; using the basic reader").into());
+}
 
 /// What the pixels come from: a still photo is read slowly and thoroughly, a live frame fast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +118,15 @@ pub fn preload() {
     });
 }
 
+/// Waits for the load to finish and names the reader that will run.
+pub async fn engine() -> Engine {
+    if load().await {
+        Engine::Zxing
+    } else {
+        Engine::Basic
+    }
+}
+
 /// Decodes the first QR code in the frame and returns its text, trimmed.
 ///
 /// Tries ZXing first (`QRCode` and `MicroQRCode`, inverted and rotated codes included). If the
@@ -68,7 +147,13 @@ async fn load() -> bool {
     let promise = LOADING.with(|slot| {
         slot.borrow_mut()
             .get_or_insert_with(|| {
-                future_to_promise(async { Ok(JsValue::from_bool(load_once().await)) })
+                future_to_promise(async {
+                    let ok = with_limit(load_once(), LOAD_LIMIT, sleep, Err("timeout")).await;
+                    if let Err(reason) = ok {
+                        log_reason(reason);
+                    }
+                    Ok(JsValue::from_bool(ok.is_ok()))
+                })
             })
             .clone()
     });
@@ -79,16 +164,16 @@ async fn load() -> bool {
         .unwrap_or(false)
 }
 
-async fn load_once() -> bool {
+async fn load_once() -> Result<(), &'static str> {
     let global = js_sys::global();
     if !has_zxing(&global) && !load_script().await {
-        return false;
+        return Err("script error");
     }
     let Some(zxing) = Reflect::get(&global, &"ZXingWASM".into())
         .ok()
         .filter(|v| v.is_object())
     else {
-        return false;
+        return Err("script error");
     };
     // `locateFile` points the library at the vendored wasm file instead of its default CDN
     // address. `fireImmediately` starts compiling the wasm now and returns a promise.
@@ -100,11 +185,14 @@ async fn load_once() -> bool {
     let _ = Reflect::set(&options, &"overrides".into(), &overrides);
     let _ = Reflect::set(&options, &"fireImmediately".into(), &JsValue::TRUE);
     let Some(prepare) = function(&zxing, "prepareZXingModule") else {
-        return false;
+        return Err("script error");
     };
     match prepare.call1(&zxing, &options) {
-        Ok(promise) => JsFuture::from(Promise::from(promise)).await.is_ok(),
-        Err(_) => false,
+        Ok(promise) => JsFuture::from(Promise::from(promise))
+            .await
+            .map(|_| ())
+            .map_err(|_| "wasm error"),
+        Err(_) => Err("wasm error"),
     }
 }
 
@@ -172,7 +260,23 @@ async fn read_with_zxing(frame: &Frame, mode: Mode) -> Option<Option<String>> {
         &Uint8ClampedArray::from(frame.rgba.as_slice()),
     );
     let promise = read.call2(&zxing, &image, &reader_options(mode)).ok()?;
-    let results = JsFuture::from(Promise::from(promise)).await.ok()?;
+    let limit = if mode == Mode::Photo {
+        PHOTO_LIMIT
+    } else {
+        LIVE_LIMIT
+    };
+    let read = async {
+        JsFuture::from(Promise::from(promise))
+            .await
+            .map_err(|_| "read error")
+    };
+    let results = match with_limit(read, limit, sleep, Err("read timeout")).await {
+        Ok(results) => results,
+        Err(reason) => {
+            log_reason(reason);
+            return None;
+        }
+    };
     let results: Array = results.dyn_into().ok()?;
     let text = results.iter().find_map(|item| {
         let text = Reflect::get(&item, &"text".into()).ok()?.as_string()?;
@@ -201,6 +305,68 @@ fn function(target: &JsValue, name: &str) -> Option<Function> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Engine, with_limit};
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+    use std::time::{Duration, Instant};
+
+    struct Flag(std::thread::Thread);
+    impl Wake for Flag {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    fn block_on<T>(fut: impl std::future::Future<Output = T>) -> T {
+        let mut fut = std::pin::pin!(fut);
+        let waker = Waker::from(Arc::new(Flag(std::thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        loop {
+            if let Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+                return v;
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+    }
+
+    /// A timer on a real clock: ready once the duration has passed.
+    fn clock(limit: Duration) -> impl std::future::Future<Output = ()> {
+        let end = Instant::now() + limit;
+        std::future::poll_fn(move |cx| {
+            if Instant::now() >= end {
+                Poll::Ready(())
+            } else {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+    }
+
+    #[test]
+    fn a_promise_that_never_settles_returns_the_failure_value_after_the_limit() {
+        let start = Instant::now();
+        let out = block_on(with_limit(
+            std::future::pending::<&str>(),
+            Duration::from_millis(60),
+            clock,
+            "failed",
+        ));
+        assert_eq!(out, "failed");
+        assert!(start.elapsed() >= Duration::from_millis(60));
+    }
+
+    #[test]
+    fn work_that_finishes_in_time_keeps_its_value() {
+        let out = block_on(with_limit(async { 7 }, Duration::from_secs(5), clock, 0));
+        assert_eq!(out, 7);
+    }
+
+    #[test]
+    fn the_caption_names_the_reader() {
+        assert_eq!(Engine::Zxing.caption(), "Reader: ZXing");
+        assert!(Engine::Basic.caption().contains("basic"));
+    }
+
     use sha2::{Digest, Sha256};
 
     fn sha256_hex(bytes: &[u8]) -> String {

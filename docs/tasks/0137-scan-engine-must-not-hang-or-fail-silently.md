@@ -37,4 +37,6 @@ Scanning a QR code works on the owner's phone again, and when the ZXing engine c
 
 ## Deviations
 
-none
+- The `console` feature of `web-sys` is enabled (an existing pinned crate, no new dependency) to write the failure reasons to the console.
+- A failed or timed-out `readBarcodes` call on one frame falls back to `rqrr` for that frame only; the caption stays on "ZXing" because the engine itself loaded.
+- The `rqrr` fallback does not read the inverted gym80 sticker (light on dark) in the browser tests here; only the ZXing engine does. That is the expected limit of the basic reader.

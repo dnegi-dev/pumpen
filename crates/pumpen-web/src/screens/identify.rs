@@ -37,6 +37,7 @@ use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, Text
 use crate::nav::{IdentifyIntent, Nav, Screen, back, history_back, replace, use_bar};
 use crate::platform::camera::ScanSession;
 use crate::platform::image::decode_photo;
+use crate::platform::zxing::engine;
 use crate::state::AppState;
 
 thread_local! {
@@ -533,6 +534,16 @@ async fn exercise_names(state: &AppState, machine: &Machine) -> Vec<String> {
         .collect()
 }
 
+/// The caption that names the QR reader in use. It fills in once the reader library has loaded or
+/// failed (at most a few seconds).
+fn reader_caption() -> impl Fn() -> String {
+    let caption = RwSignal::new(String::new());
+    leptos::task::spawn_local(async move {
+        caption.try_set(engine().await.caption().to_owned());
+    });
+    move || caption.try_get().unwrap_or_default()
+}
+
 /// The live camera. Starts on show, stops when the step goes away.
 #[component]
 fn ScanStep(
@@ -579,8 +590,10 @@ fn ScanStep(
             }
         });
     });
+    let reader = reader_caption();
     view! {
         <Text>"Point the camera at the QR code on the machine."</Text>
+        <Text variant=TextVariant::Caption>{reader}</Text>
         <VideoView on_ready=on_ready />
         <Button label="Photo" on_press=on_photo />
         <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
@@ -605,8 +618,10 @@ fn PhotoStep(
             }
         });
     });
+    let reader = reader_caption();
     view! {
         <Text>"Take or choose a photo of the QR code."</Text>
+        <Text variant=TextVariant::Caption>{reader}</Text>
         <FileInput label="Photo" accept="image/*" on_file=on_file />
         <Button label="Back" variant=ButtonVariant::Plain on_press=on_cancel />
     }
