@@ -41,6 +41,40 @@ use crate::state::AppState;
 
 thread_local! {
     static PICKED: RefCell<Option<RecordId>> = const { RefCell::new(None) };
+    static NEXT_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The name for the next machine the identify screen makes (from the scan submenu). Trimmed;
+/// empty means none.
+pub fn set_next_machine_name(name: Option<String>) {
+    let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    NEXT_NAME.with(|n| *n.borrow_mut() = name);
+}
+
+/// The name set by [`set_next_machine_name`], once.
+pub fn take_next_machine_name() -> Option<String> {
+    NEXT_NAME.with(|n| n.borrow_mut().take())
+}
+
+/// The name a new machine gets: `wanted` when it is valid among the machines of its gym, else
+/// `generated`. The error is the reason `wanted` was not used.
+fn name_for_new_machine(
+    wanted: Option<&str>,
+    generated: &str,
+    gym: &RecordId,
+    machines: &[Machine],
+) -> (String, Option<String>) {
+    let Some(wanted) = wanted else {
+        return (generated.to_string(), None);
+    };
+    let same_gym: Vec<Machine> = machines.iter().filter(|m| &m.gym == gym).cloned().collect();
+    match validate_name(wanted, &same_gym, None) {
+        Ok(name) => (name, None),
+        Err(e) => (
+            generated.to_string(),
+            Some(format!("The name \"{wanted}\" is not used: {e}.")),
+        ),
+    }
 }
 
 /// The machine the identify screen handed back for intent `Pick`, once. The caller (the plan
@@ -70,6 +104,20 @@ struct Pending {
     exercise: Option<(String, ExerciseKind)>,
     /// Names shown in the confirm step.
     exercise_names: Vec<String>,
+}
+
+/// Gives a machine that is about to be saved the typed name, when it is valid for its gym.
+fn apply_wanted_name(
+    machine: &mut Machine,
+    wanted: Option<&str>,
+    machines: &[Machine],
+    error: RwSignal<Option<String>>,
+) {
+    let (name, problem) = name_for_new_machine(wanted, &machine.name, &machine.gym, machines);
+    machine.name = name;
+    if problem.is_some() {
+        error.set(problem);
+    }
 }
 
 /// Which gym the identification works in.
@@ -197,6 +245,7 @@ pub fn View() -> impl IntoView {
         Screen::Identify(intent) => intent,
         _ => IdentifyIntent::Open,
     };
+    let wanted_name = take_next_machine_name();
     let step = RwSignal::new(Step::Loading);
     let gym: RwSignal<Option<RecordId>> = RwSignal::new(None);
     let gym_name = RwSignal::new(String::new());
@@ -248,7 +297,9 @@ pub fn View() -> impl IntoView {
     });
 
     let lookup_state = state.clone();
+    let lookup_name = wanted_name.clone();
     let lookup = Callback::new(move |scanned: Scanned| {
+        let wanted_name = lookup_name.clone();
         let Some(active) = gym.get_untracked() else {
             error.set(Some("Choose a gym first.".to_string()));
             return;
@@ -275,7 +326,8 @@ pub fn View() -> impl IntoView {
             );
             match result {
                 Identification::Known(id) => finish(intent, id),
-                Identification::CopyFromOtherGym(draft) => {
+                Identification::CopyFromOtherGym(mut draft) => {
+                    apply_wanted_name(&mut draft.machine, wanted_name.as_deref(), &machines, error);
                     let names = exercise_names(&state, &draft.machine).await;
                     step.set(Step::Confirm(Box::new(Pending {
                         machine: draft.machine,
@@ -283,7 +335,8 @@ pub fn View() -> impl IntoView {
                         exercise_names: names,
                     })));
                 }
-                Identification::FromCatalog(draft) => {
+                Identification::FromCatalog(mut draft) => {
+                    apply_wanted_name(&mut draft.machine, wanted_name.as_deref(), &machines, error);
                     let exercise = draft
                         .machine
                         .identifiers
@@ -456,6 +509,7 @@ pub fn View() -> impl IntoView {
                                 identifier=identifier
                                 intent=intent
                                 error=error
+                                wanted_name=wanted_name.clone()
                                 pick_existing=link_pick
                                 on_cancel=Callback::new(move |()| step.set(Step::Input))
                             />
@@ -630,6 +684,7 @@ fn LinkStep(
     identifier: Identifier,
     intent: IdentifyIntent,
     error: RwSignal<Option<String>>,
+    wanted_name: Option<String>,
     pick_existing: RwSignal<bool>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
@@ -640,6 +695,7 @@ fn LinkStep(
     let asking: RwSignal<Option<Machine>> = RwSignal::new(None);
     let exercises: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
     let busy = RwSignal::new(false);
+    let machine_name = RwSignal::new(wanted_name.unwrap_or_default());
     let maker = RwSignal::new(String::new());
     let measure = RwSignal::new(0usize);
     let model = RwSignal::new(String::new());
@@ -738,6 +794,22 @@ fn LinkStep(
             return;
         };
         let measure_idx = measure_at(measure.get_untracked());
+        let typed_name = machine_name.get_untracked();
+        let typed_name = typed_name.trim().to_string();
+        let all = machines.get_untracked();
+        if !typed_name.is_empty() {
+            let same_gym: Vec<Machine> = all
+                .iter()
+                .filter(|m| m.gym == create_gym)
+                .cloned()
+                .collect();
+            if let Err(e) = validate_name(&typed_name, &same_gym, None) {
+                error.set(Some(format!(
+                    "The name \"{typed_name}\" is not valid: {e}."
+                )));
+                return;
+            }
+        }
         busy.set(true);
         error.set(None);
         let state = create_state.clone();
@@ -755,6 +827,9 @@ fn LinkStep(
                     &state.ids,
                     &state.clock,
                 );
+                if !typed_name.is_empty() {
+                    machine.name = typed_name;
+                }
                 machine.exercises.push(exercise);
                 let machine =
                     link_identifier(&machine, identifier, &all).map_err(|e| e.to_string())?;
@@ -861,7 +936,14 @@ fn LinkStep(
     let form = move || {
         view! {
             <Heading level=2>"Make a new machine"</Heading>
-            <Text variant=TextVariant::Caption>"Copy the name plate."</Text>
+            <TextField
+            label="Name"
+            value=machine_name
+            on_input=Callback::new(move |v| machine_name.set(v))
+        />
+        <Text variant=TextVariant::Caption>
+            "Leave the name empty to use maker and model. Copy the name plate."
+        </Text>
             <Choice
                 options=maker_options.clone()
                 selected=maker_selected
@@ -1004,5 +1086,65 @@ mod tests {
             describe_identifier(&Identifier::QrText("X1".into())),
             "QR text: X1"
         );
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use pumpen_core::kinds::MachineType;
+    use pumpen_core::record::{RecordMeta, Timestamp};
+    use pumpen_core::units::Grams;
+    use pumpen_core::weights::generate_kg;
+
+    fn machine(id: &str, gym: &str, name: &str) -> Machine {
+        Machine {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            gym: RecordId::new(gym),
+            name: name.to_string(),
+            maker: None,
+            model: None,
+            machine_type: MachineType::Other,
+            exercises: Vec::new(),
+            identifiers: Vec::new(),
+            weights: generate_kg(Grams::new(5000), Grams::new(5000), 2).unwrap(),
+            setting_fields: Vec::new(),
+            per_exercise_only: false,
+            aliases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_next_name_is_taken_once() {
+        set_next_machine_name(Some("  Rower ".to_string()));
+        assert_eq!(take_next_machine_name(), Some("Rower".to_string()));
+        assert_eq!(take_next_machine_name(), None);
+        set_next_machine_name(Some("   ".to_string()));
+        assert_eq!(take_next_machine_name(), None);
+    }
+
+    #[test]
+    fn a_valid_wanted_name_replaces_the_generated_one() {
+        let gym = RecordId::new("g");
+        let (name, problem) = name_for_new_machine(Some("Rower"), "Gym80 Press", &gym, &[]);
+        assert_eq!((name.as_str(), problem), ("Rower", None));
+    }
+
+    #[test]
+    fn no_wanted_name_keeps_the_generated_one() {
+        let gym = RecordId::new("g");
+        let (name, problem) = name_for_new_machine(None, "Gym80 Press", &gym, &[]);
+        assert_eq!((name.as_str(), problem), ("Gym80 Press", None));
+    }
+
+    #[test]
+    fn a_name_taken_in_the_gym_falls_back_with_a_reason() {
+        let gym = RecordId::new("g");
+        let others = vec![machine("m", "g", "rower"), machine("n", "h", "Other")];
+        let (name, problem) = name_for_new_machine(Some("Rower"), "Gym80 Press", &gym, &others);
+        assert_eq!(name, "Gym80 Press");
+        assert!(problem.is_some());
+        let (name, problem) = name_for_new_machine(Some("Other"), "Gym80 Press", &gym, &others);
+        assert_eq!((name.as_str(), problem), ("Other", None));
     }
 }

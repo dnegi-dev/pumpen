@@ -87,6 +87,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::FirstStart => screens::first_start::View().into_any(),
             Screen::Identify(_) => screens::identify::View().into_any(),
             Screen::Machines => screens::machines::View().into_any(),
+            Screen::ScanSetup => screens::scan_setup::View().into_any(),
             Screen::Machine(_) => screens::machine::View().into_any(),
             Screen::StartWorkout => screens::start::View().into_any(),
             Screen::Workout(_) => screens::workout::View().into_any(),

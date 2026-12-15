@@ -39,4 +39,5 @@ Under "Machines" the scan is a submenu in which the owner can type the machine's
 
 ## Deviations
 
-none
+- A catalog or copy-from-other-gym machine (the confirm step) gets the typed name when it is valid; when it is not (taken in the gym) the generated name is kept and a banner says why, instead of blocking the save. The "Make a new machine" form blocks with the error, as specified.
+- The bottom bar's Next on the submenu is labelled "Start", like the button.

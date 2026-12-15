@@ -9,6 +9,7 @@ pub mod machine;
 pub mod machines;
 pub mod plan;
 pub mod reminder;
+pub mod scan_setup;
 pub mod settings;
 pub mod start;
 pub mod workout;

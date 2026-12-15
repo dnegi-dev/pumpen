@@ -36,6 +36,8 @@ pub enum Screen {
     Identify(IdentifyIntent),
     /// Every machine that was scanned or created: open, rename, remove, scan another.
     Machines,
+    /// The submenu before a scan: the name for a new machine.
+    ScanSetup,
     Machine(RecordId),
     StartWorkout,
     Workout(RecordId),
