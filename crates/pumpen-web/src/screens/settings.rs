@@ -7,6 +7,7 @@
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
+use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::person::HoldTime;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
@@ -20,6 +21,7 @@ use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone, SplitMenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
 use crate::nav::{Nav, Screen, SettingsPart, navigate, show_toast};
+use crate::screens::muscle_groups::{self, AddMuscleDialog};
 use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
 
@@ -192,7 +194,7 @@ fn load_look(state: &AppState) -> (RwSignal<ColorMode>, RwSignal<UiScale>) {
     (color_mode, ui_scale)
 }
 
-/// The summary of the Workout types row, for example `2 own`.
+/// The summary of the Workout types and Muscle groups rows, for example `2 own`.
 fn types_summary(own: usize) -> String {
     match own {
         0 => "Built-in".to_string(),
@@ -209,10 +211,12 @@ pub fn View() -> impl IntoView {
     let nav_style = state.nav_style;
     let (color_mode, ui_scale) = load_look(&state);
     let own_count = RwSignal::new(0_usize);
+    let own_muscles = RwSignal::new(0_usize);
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             own_count.set(workout_types::load(&state).await.len());
+            own_muscles.set(muscle_groups::load(&state).await.len());
         });
     }
     let delete_state = StoredValue::new_local(state);
@@ -275,6 +279,12 @@ pub fn View() -> impl IntoView {
                         icon=IconName::Tag
                         value=Signal::derive(move || types_summary(own_count.get()))
                         on_press=open(SettingsPart::WorkoutTypes)
+                    />
+                    <MenuRow
+                        title="Muscle groups"
+                        icon=IconName::Dumbbell
+                        value=Signal::derive(move || types_summary(own_muscles.get()))
+                        on_press=open(SettingsPart::MuscleGroups)
                     />
                 </MenuGroup>
                 <MenuGroup header="Data">
@@ -354,6 +364,7 @@ pub fn Part() -> impl IntoView {
         SettingsPart::Display => "Display",
         SettingsPart::Navigation => "Navigation",
         SettingsPart::WorkoutTypes => "Workout types",
+        SettingsPart::MuscleGroups => "Muscle groups",
     };
     let error = RwSignal::new(String::new());
     view! {
@@ -366,6 +377,9 @@ pub fn Part() -> impl IntoView {
                     SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
                     SettingsPart::WorkoutTypes => {
                         view! { <WorkoutTypesPart error=error /> }.into_any()
+                    }
+                    SettingsPart::MuscleGroups => {
+                        view! { <MuscleGroupsPart error=error /> }.into_any()
                     }
                 }}
                 <Show when=move || !error.with(String::is_empty)>
@@ -726,9 +740,210 @@ fn WorkoutTypesPart(error: RwSignal<String>) -> impl IntoView {
     }
 }
 
+/// The muscle groups: the built-in ones read-only, the own ones with a remove button that asks
+/// first and says how many exercises use the group.
+#[component]
+fn MuscleGroupsPart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let groups: RwSignal<Vec<MuscleGroup>> = RwSignal::new(Vec::new());
+    let exercises: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
+    let adding = RwSignal::new(false);
+    let removing = RwSignal::new(None::<MuscleGroup>);
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            groups.set(muscle_groups::load(&state).await);
+            exercises.set(state.exercises().list().await.unwrap_or_default());
+        });
+    }
+    let built_in = muscle::BUILTIN
+        .iter()
+        .map(|b| b.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let confirm = {
+        let state = state.clone();
+        Callback::new(move |()| {
+            let Some(mut group) = removing.get_untracked() else {
+                return;
+            };
+            removing.set(None);
+            error.set(String::new());
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let result: Result<Vec<Exercise>, String> = async {
+                    let mut all = state
+                        .repository::<Exercise>()
+                        .list()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let changed = muscle::remove(&mut group, &mut all, state.clock.now());
+                    state
+                        .repository::<MuscleGroup>()
+                        .put(&group)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for i in changed {
+                        state
+                            .repository::<Exercise>()
+                            .put(&all[i])
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(all)
+                }
+                .await;
+                match result {
+                    Ok(all) => {
+                        groups.update(|own| own.retain(|g| g.meta.id != group.meta.id));
+                        exercises.set(all);
+                        show_toast("Removed");
+                    }
+                    Err(e) => error.set(format!("The muscle group could not be removed: {e}")),
+                }
+            });
+        })
+    };
+    view! {
+        <Stack gap=Gap::Large>
+            <MenuGroup header="Built-in">
+                {muscle::BUILTIN
+                    .iter()
+                    .map(|b| {
+                        view! {
+                            <MenuRow
+                                title=b.name
+                                chevron=false
+                                on_press=Callback::new(|()| {})
+                            />
+                        }
+                    })
+                    .collect_view()}
+            </MenuGroup>
+            <Show
+                when=move || groups.with(|own| !own.is_empty())
+                fallback=|| view! { <Text>"You have no own muscle groups yet."</Text> }
+            >
+                <MenuGroup header="Your muscle groups">
+                    <For
+                        each=move || groups.get()
+                        key=|g| (g.meta.id.clone(), g.name.clone())
+                        children=move |g| {
+                            let name = g.name.clone();
+                            let key = g.key().to_string();
+                            view! {
+                                <SplitMenuRow
+                                    title=name.clone()
+                                    icon=IconName::Dumbbell
+                                    value=Signal::derive(move || {
+                                        used_text(exercises.with(|all| exercises_using(all, &key)))
+                                    })
+                                    on_press=Callback::new(|()| {})
+                                    side_icon=IconName::Trash
+                                    side_label=format!("Remove {name}")
+                                    on_side=Callback::new(move |()| removing.set(Some(g.clone())))
+                                />
+                            }
+                        }
+                    />
+                </MenuGroup>
+            </Show>
+            <MenuGroup>
+                <MenuRow
+                    title="Add a muscle group"
+                    icon=IconName::Plus
+                    on_press=Callback::new(move |()| adding.set(true))
+                />
+            </MenuGroup>
+            <Text variant=TextVariant::Caption>
+                {format!("Built-in groups cannot be changed: {built_in}.")}
+            </Text>
+            <AddMuscleDialog open=adding groups=groups />
+            {move || {
+                removing
+                    .get()
+                    .map(|g| {
+                        let used = exercises.with(|all| exercises_using(all, g.key()));
+                        view! {
+                            <Dialog
+                                title="Remove muscle group?"
+                                actions=vec![
+                                    DialogAction::new(
+                                        "Keep",
+                                        ButtonVariant::Plain,
+                                        Callback::new(move |()| removing.set(None)),
+                                    ),
+                                    DialogAction::new("Remove", ButtonVariant::Danger, confirm),
+                                ]
+                            >
+                                <Text>{remove_text(&g.name, used)}</Text>
+                            </Dialog>
+                        }
+                    })
+            }}
+        </Stack>
+    }
+}
+
+/// How many live exercises train the group with this key.
+fn exercises_using(exercises: &[Exercise], key: &str) -> usize {
+    exercises
+        .iter()
+        .filter(|e| !e.meta.is_deleted() && e.muscles.iter().any(|k| k == key))
+        .count()
+}
+
+/// "Not used", "1 exercise" or "3 exercises".
+fn used_text(count: usize) -> String {
+    match count {
+        0 => "Not used".to_string(),
+        1 => "1 exercise".to_string(),
+        n => format!("{n} exercises"),
+    }
+}
+
+/// The text of the remove dialog: how many exercises lose the group.
+fn remove_text(name: &str, used: usize) -> String {
+    match used {
+        0 => format!("{name} will be removed. No exercise uses it."),
+        1 => format!("{name} will be removed from 1 exercise."),
+        n => format!("{name} will be removed from {n} exercises."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muscle_group_use_is_counted_over_live_exercises_only() {
+        use pumpen_core::kinds::{ExerciseKind, Measure};
+        use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
+        let make = |id: &str, muscles: &[&str]| Exercise {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            name: id.to_string(),
+            kind: ExerciseKind::Other,
+            measure: Measure::Weight,
+            aliases: vec![],
+            muscles: muscles.iter().map(|m| m.to_string()).collect(),
+            workout_types: vec![],
+        };
+        let mut gone = make("e3", &["g1"]);
+        gone.meta.soft_delete(Timestamp(2));
+        let all = vec![make("e1", &["chest", "g1"]), make("e2", &["back"]), gone];
+        assert_eq!(exercises_using(&all, "g1"), 1);
+        assert_eq!(exercises_using(&all, "g9"), 0);
+        assert_eq!(used_text(0), "Not used");
+        assert_eq!(used_text(3), "3 exercises");
+        assert_eq!(
+            remove_text("Neck", 2),
+            "Neck will be removed from 2 exercises."
+        );
+        assert_eq!(
+            remove_text("Neck", 0),
+            "Neck will be removed. No exercise uses it."
+        );
+    }
 
     #[test]
     fn the_types_summary_counts_own_types() {
