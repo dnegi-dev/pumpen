@@ -13,6 +13,7 @@ pub mod icon;
 pub mod input;
 pub mod layout;
 pub mod magic_button;
+pub mod menu;
 pub mod motion;
 pub mod style;
 pub mod text;

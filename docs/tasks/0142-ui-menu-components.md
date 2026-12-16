@@ -28,4 +28,6 @@ Design: 0140, sections "New generic components in pumpen-ui" and "Visual and mot
 
 ## Deviations
 
-none
+- The `Disclosure` content fades and slides in over 160 ms instead of animating its height, because the content is not mounted while closed. The chevron turns 90 degrees as designed.
+- Motion Off in Settings only controls the screen transition; the row and disclosure animations follow `prefers-reduced-motion` (like every other press animation), so they are not switched off by Motion Off alone.
+- The rows are 56 px high (the design) and the criterion's 48 px minimum holds.

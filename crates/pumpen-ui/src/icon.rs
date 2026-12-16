@@ -77,6 +77,16 @@ pub const CSS: &str = r##"
 .pu-tile-wide .pu-icon {
   color: var(--pu-primary-fg);
 }
+.pu-tile-detail {
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  font-weight: 400;
+  color: var(--pu-muted);
+}
+.pu-tile-wide .pu-tile-detail {
+  color: var(--pu-primary-fg);
+  opacity: 0.85;
+}
 .pu-tile-wide:active {
   background: var(--pu-primary);
   filter: brightness(0.92);
@@ -104,6 +114,26 @@ pub enum IconName {
     Camera,
     /// A gear wheel.
     Gear,
+    /// An arrow head pointing right.
+    ChevronRight,
+    /// A pencil.
+    Pencil,
+    /// Two sliders.
+    Sliders,
+    /// A price tag.
+    Tag,
+    /// Two overlapping sheets.
+    Copy,
+    /// A bin with a lid.
+    Trash,
+    /// A stopwatch.
+    Timer,
+    /// A paint palette.
+    Palette,
+    /// A circle with an i.
+    Info,
+    /// A stack of discs.
+    Plates,
 }
 
 impl IconName {
@@ -124,6 +154,20 @@ impl IconName {
             }
             IconName::Camera => {
                 "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"
+            }
+            IconName::ChevronRight => "M9 5l7 7-7 7",
+            IconName::Pencil => "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14 7l3 3",
+            IconName::Sliders => "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+            IconName::Tag => "M3 12V4h8l10 10-8 8zM7.5 8h.01",
+            IconName::Copy => "M9 9h11v11H9zM5 15H4V4h11v1",
+            IconName::Trash => "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+            IconName::Timer => "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 9v4l2.5 2M9.5 2.5h5",
+            IconName::Palette => {
+                "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2-.6-1.2.2-2.5 1.5-2.5H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01"
+            }
+            IconName::Info => "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
+            IconName::Plates => {
+                "M4 7c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 7v5c0 1.1 3.6 2 8 2s8-.9 8-2V7M4 12v5c0 1.1 3.6 2 8 2s8-.9 8-2v-5"
             }
         }
     }
@@ -181,14 +225,18 @@ pub fn TileGrid(children: Children) -> impl IntoView {
 }
 
 /// A large tappable tile: an icon above a label. A `wide` tile spans the whole grid row and is
-/// drawn in the primary colour.
+/// drawn in the primary colour. An optional `detail` is a small muted line under the label.
 #[component]
 pub fn Tile(
     icon: IconName,
     #[prop(into)] label: String,
     on_press: Callback<()>,
     #[prop(optional)] wide: bool,
+    #[prop(optional, into)] detail: Option<Signal<String>>,
 ) -> impl IntoView {
+    let detail_view = detail.map(|detail| {
+        view! { <span class="pu-tile-detail">{move || detail.get()}</span> }
+    });
     let item_class = if wide {
         "pu-tile-item pu-tile-item-wide"
     } else {
@@ -204,6 +252,7 @@ pub fn Tile(
             <button type="button" class=class on:click=move |_| on_press.run(())>
                 <Icon name=icon size=IconSize::Large />
                 <span>{label}</span>
+                {detail_view}
             </button>
         </li>
     }
@@ -213,7 +262,7 @@ pub fn Tile(
 mod tests {
     use super::{CSS, IconName};
 
-    const ALL: [IconName; 9] = [
+    const ALL: [IconName; 19] = [
         IconName::Dumbbell,
         IconName::Scan,
         IconName::List,
@@ -223,6 +272,16 @@ mod tests {
         IconName::Back,
         IconName::Camera,
         IconName::Gear,
+        IconName::ChevronRight,
+        IconName::Pencil,
+        IconName::Sliders,
+        IconName::Tag,
+        IconName::Copy,
+        IconName::Trash,
+        IconName::Timer,
+        IconName::Palette,
+        IconName::Info,
+        IconName::Plates,
     ];
 
     #[test]
