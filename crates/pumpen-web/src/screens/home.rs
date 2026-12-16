@@ -1,9 +1,10 @@
 //! Screen `home`. Owned by task #37, reworked by task #146.
 //!
-//! The hero tile Start workout, tiles Plans, Exercises and Machines with a count each, and one Settings row.
+//! The hero tile Start workout, tiles Plans, Exercises, Machines and Gyms with a count each, and one Settings row.
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::Gym;
 use pumpen_core::machine::Machine;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
@@ -13,6 +14,7 @@ use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::Heading;
 
+use super::identify::set_next_gym;
 use super::reminder::ReminderBanner;
 use crate::nav::{Screen, navigate};
 use crate::pwa;
@@ -35,9 +37,14 @@ pub fn View() -> impl IntoView {
     let machines = RwSignal::new(String::new());
     let plans = RwSignal::new(String::new());
     let exercises = RwSignal::new(String::new());
+    let gyms = RwSignal::new(String::new());
+    set_next_gym(None);
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(list) = state.repository::<Machine>().list().await {
             machines.try_set(count_text(list.len(), "machine", "machines"));
+        }
+        if let Ok(list) = state.repository::<Gym>().list().await {
+            gyms.try_set(count_text(list.len(), "gym", "gyms"));
         }
         if let Ok(list) = state.repository::<Exercise>().list().await {
             exercises.try_set(count_text(list.len(), "exercise", "exercises"));
@@ -81,7 +88,13 @@ pub fn View() -> impl IntoView {
                         icon=IconName::Scan
                         label="Machines"
                         detail=machines
-                        on_press=Callback::new(|()| navigate(Screen::Machines))
+                        on_press=Callback::new(|()| navigate(Screen::Machines(None)))
+                    />
+                    <Tile
+                        icon=IconName::Pin
+                        label="Gyms"
+                        detail=gyms
+                        on_press=Callback::new(|()| navigate(Screen::Gyms))
                     />
                 </TileGrid>
                 <MenuGroup>

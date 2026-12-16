@@ -45,6 +45,17 @@ use crate::state::AppState;
 thread_local! {
     static PICKED: RefCell<Option<RecordId>> = const { RefCell::new(None) };
     static NEXT_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+    static NEXT_GYM: RefCell<Option<RecordId>> = const { RefCell::new(None) };
+}
+
+/// The gym the next scan works in, from the gym's own machine list. Read once by the identify
+/// screen; Home and the gym screens clear it, so a scan started elsewhere never picks it up.
+pub fn set_next_gym(gym: Option<RecordId>) {
+    NEXT_GYM.with(|g| *g.borrow_mut() = gym);
+}
+
+fn take_next_gym() -> Option<RecordId> {
+    NEXT_GYM.with(|g| g.borrow_mut().take())
 }
 
 /// The name for the next machine the identify screen makes (from the scan submenu). Trimmed;
@@ -133,7 +144,8 @@ enum GymChoice {
     None,
 }
 
-/// The running workout's gym if it is a live gym, else the only gym, else ask.
+/// The wanted gym (a gym's own scan, or the running workout's) if it is a live gym, else the only
+/// gym, else ask.
 fn choose_active_gym(workout_gym: Option<&RecordId>, gyms: &[Gym]) -> GymChoice {
     let ordered = order_for_picking(gyms, None);
     if let Some(id) = workout_gym
@@ -253,6 +265,7 @@ pub fn View() -> impl IntoView {
         _ => IdentifyIntent::Open,
     };
     let wanted_name = take_next_machine_name();
+    let wanted_gym = take_next_gym();
     let step = RwSignal::new(Step::Loading);
     let gym: RwSignal<Option<RecordId>> = RwSignal::new(None);
     let gym_name = RwSignal::new(String::new());
@@ -284,6 +297,7 @@ pub fn View() -> impl IntoView {
                 .map(|w| w.gym),
             None => None,
         };
+        let workout_gym = wanted_gym.or(workout_gym);
         match choose_active_gym(workout_gym.as_ref(), &gyms) {
             GymChoice::Chosen(id) => {
                 gym_name.set(

@@ -62,8 +62,13 @@ pub enum Screen {
     Home,
     FirstStart,
     Identify(IdentifyIntent),
-    /// Every machine that was scanned or created: open, rename, remove, scan another.
-    Machines,
+    /// Every machine that was scanned or created: open, rename, remove, scan another. With a gym,
+    /// only the machines of that gym.
+    Machines(Option<RecordId>),
+    /// The gyms: open one or add one.
+    Gyms,
+    /// The hub of one gym.
+    Gym(RecordId),
     /// The submenu before a scan: the name for a new machine.
     ScanSetup,
     /// The hub of one machine: a row per sub-page.
@@ -503,13 +508,26 @@ mod tests {
     fn system_back_from_a_machine_part_returns_to_the_hub() {
         let id = RecordId::new("m");
         let mut h = History::new(Screen::Home);
-        h.push(Screen::Machines);
+        h.push(Screen::Machines(None));
         h.push(Screen::Machine(id.clone()));
         h.push(Screen::MachinePart(id.clone(), MachinePart::Weights));
         assert!(h.go_to(2));
         assert_eq!(h.current(), &Screen::Machine(id));
         assert!(h.go_to(1));
-        assert_eq!(h.current(), &Screen::Machines);
+        assert_eq!(h.current(), &Screen::Machines(None));
+    }
+
+    #[test]
+    fn system_back_from_a_gym_machine_list_returns_to_the_gym_hub() {
+        let id = RecordId::new("g");
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Gyms);
+        h.push(Screen::Gym(id.clone()));
+        h.push(Screen::Machines(Some(id.clone())));
+        assert!(h.go_to(2));
+        assert_eq!(h.current(), &Screen::Gym(id));
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Gyms);
     }
 
     #[test]

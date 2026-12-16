@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::machine::Machine;
 use crate::person::Named;
 use crate::record::{Record, RecordId, RecordMeta, Timestamp, stores};
 
@@ -94,6 +95,60 @@ pub fn order_for_picking<'a>(gyms: &'a [Gym], last_used: Option<&RecordId>) -> V
 pub fn confirm_position(gym: &mut Gym, position: GeoPoint, now: Timestamp) {
     gym.position = Some(position);
     gym.meta.touch(now);
+}
+
+/// Why a gym cannot be removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveError {
+    /// It is the only live gym; the app always keeps one.
+    LastGym,
+    /// The gym is already removed.
+    AlreadyRemoved,
+}
+
+impl std::fmt::Display for RemoveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RemoveError::LastGym => f.write_str("The last gym cannot be removed."),
+            RemoveError::AlreadyRemoved => f.write_str("This gym is removed already."),
+        }
+    }
+}
+
+impl std::error::Error for RemoveError {}
+
+/// Whether `gym` may be removed: it is live and another live gym exists in `gyms`.
+pub fn can_remove(gym: &Gym, gyms: &[Gym]) -> bool {
+    !gym.meta.is_deleted()
+        && gyms
+            .iter()
+            .any(|g| !g.meta.is_deleted() && g.meta.id != gym.meta.id)
+}
+
+/// Removes a gym (soft delete) and its live machines. Returns the indices in `machines` that were
+/// removed; the caller saves the gym and those machines. Workouts keep their gym id. The last
+/// live gym is refused.
+pub fn remove(
+    gym: &mut Gym,
+    gyms: &[Gym],
+    machines: &mut [Machine],
+    now: Timestamp,
+) -> Result<Vec<usize>, RemoveError> {
+    if gym.meta.is_deleted() {
+        return Err(RemoveError::AlreadyRemoved);
+    }
+    if !can_remove(gym, gyms) {
+        return Err(RemoveError::LastGym);
+    }
+    gym.meta.soft_delete(now);
+    let mut removed = Vec::new();
+    for (i, machine) in machines.iter_mut().enumerate() {
+        if machine.gym == gym.meta.id && !machine.meta.is_deleted() {
+            machine.meta.soft_delete(now);
+            removed.push(i);
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -222,5 +277,68 @@ mod tests {
         let back: Gym = serde_json::from_value(json).unwrap();
         assert_eq!(back, g);
         assert_eq!(Gym::STORE, stores::GYMS);
+    }
+
+    fn machine_in(id: &str, gym: &str) -> Machine {
+        use crate::kinds::MachineType;
+        use crate::units::Grams;
+        use crate::weights::generate_kg;
+        Machine {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            gym: RecordId::new(gym),
+            name: id.to_string(),
+            maker: None,
+            model: None,
+            machine_type: MachineType::Other,
+            exercises: Vec::new(),
+            identifiers: Vec::new(),
+            weights: generate_kg(Grams::new(5000), Grams::new(5000), 2).unwrap(),
+            setting_fields: Vec::new(),
+            per_exercise_only: false,
+            aliases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn remove_soft_deletes_the_gym_and_only_its_live_machines() {
+        let gyms = vec![gym("1", "Alpha", None), gym("2", "Beta", None)];
+        let mut target = gyms[0].clone();
+        let mut gone = machine_in("m3", "1");
+        gone.meta.soft_delete(Timestamp(2));
+        let mut machines = vec![machine_in("m1", "1"), machine_in("m2", "2"), gone];
+        let removed = remove(&mut target, &gyms, &mut machines, Timestamp(9)).unwrap();
+        assert_eq!(removed, vec![0]);
+        assert_eq!(target.meta.deleted_at, Some(Timestamp(9)));
+        assert!(machines[0].meta.is_deleted());
+        assert!(!machines[1].meta.is_deleted());
+        // The machine that was removed earlier keeps its own removal time.
+        assert_eq!(machines[2].meta.deleted_at, Some(Timestamp(2)));
+    }
+
+    #[test]
+    fn the_last_live_gym_is_refused_and_nothing_changes() {
+        let mut other = gym("2", "Beta", None);
+        other.meta.soft_delete(Timestamp(2));
+        let gyms = vec![gym("1", "Alpha", None), other];
+        let mut target = gyms[0].clone();
+        let mut machines = vec![machine_in("m1", "1")];
+        assert!(!can_remove(&target, &gyms));
+        assert_eq!(
+            remove(&mut target, &gyms, &mut machines, Timestamp(9)),
+            Err(RemoveError::LastGym)
+        );
+        assert!(!target.meta.is_deleted());
+        assert!(!machines[0].meta.is_deleted());
+    }
+
+    #[test]
+    fn a_removed_gym_cannot_be_removed_again() {
+        let gyms = vec![gym("1", "Alpha", None), gym("2", "Beta", None)];
+        let mut target = gyms[0].clone();
+        target.meta.soft_delete(Timestamp(2));
+        assert_eq!(
+            remove(&mut target, &gyms, &mut [], Timestamp(9)),
+            Err(RemoveError::AlreadyRemoved)
+        );
     }
 }
