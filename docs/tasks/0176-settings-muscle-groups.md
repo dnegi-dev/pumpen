@@ -25,4 +25,5 @@ Settings has the sub-page Workout types (`SettingsPart::WorkoutTypes` in `nav.rs
 
 ## Deviations
 
-none
+- Each own group's row shows how many exercises use it ("Not used", "2 exercises"), next to the remove button, so the question is not a surprise.
+- The row summary "Built-in" / "2 own" reuses `types_summary`, now shared with Workout types.

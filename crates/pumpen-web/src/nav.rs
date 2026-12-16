@@ -54,6 +54,8 @@ pub enum SettingsPart {
     Navigation,
     /// The own workout types: add and remove.
     WorkoutTypes,
+    /// The own muscle groups: add and remove.
+    MuscleGroups,
 }
 
 /// A screen of the app.
