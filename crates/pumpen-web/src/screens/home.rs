@@ -1,8 +1,9 @@
 //! Screen `home`. Owned by task #37, reworked by task #146.
 //!
-//! The hero tile Start workout, tiles Machines and Plans with a count each, and one Settings row.
+//! The hero tile Start workout, tiles Plans, Exercises and Machines with a count each, and one Settings row.
 
 use leptos::prelude::*;
+use pumpen_core::exercise::Exercise;
 use pumpen_core::machine::Machine;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
@@ -33,9 +34,13 @@ pub fn View() -> impl IntoView {
     let state = expect_context::<AppState>();
     let machines = RwSignal::new(String::new());
     let plans = RwSignal::new(String::new());
+    let exercises = RwSignal::new(String::new());
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(list) = state.repository::<Machine>().list().await {
             machines.try_set(count_text(list.len(), "machine", "machines"));
+        }
+        if let Ok(list) = state.repository::<Exercise>().list().await {
+            exercises.try_set(count_text(list.len(), "exercise", "exercises"));
         }
         if let Ok(list) = state.repository::<Plan>().list().await {
             plans.try_set(count_text(list.len(), "plan", "plans"));
@@ -61,16 +66,22 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(|()| navigate(Screen::StartWorkout))
                     />
                     <Tile
-                        icon=IconName::Scan
-                        label="Machines"
-                        detail=machines
-                        on_press=Callback::new(|()| navigate(Screen::Machines))
-                    />
-                    <Tile
                         icon=IconName::List
                         label="Plans"
                         detail=plans
                         on_press=Callback::new(|()| navigate(Screen::Plans))
+                    />
+                    <Tile
+                        icon=IconName::Plates
+                        label="Exercises"
+                        detail=exercises
+                        on_press=Callback::new(|()| navigate(Screen::Exercises))
+                    />
+                    <Tile
+                        icon=IconName::Scan
+                        label="Machines"
+                        detail=machines
+                        on_press=Callback::new(|()| navigate(Screen::Machines))
                     />
                 </TileGrid>
                 <MenuGroup>
