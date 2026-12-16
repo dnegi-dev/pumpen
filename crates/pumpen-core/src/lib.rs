@@ -13,6 +13,7 @@ pub mod logging;
 pub mod machine;
 pub mod memory;
 pub mod migration;
+pub mod muscle;
 pub mod person;
 pub mod plan;
 pub mod ports;

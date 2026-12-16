@@ -275,6 +275,37 @@ mod tests {
         .to_string()
     }
 
+    fn fixture_v3() -> String {
+        json!({
+            "format": BACKUP_FORMAT,
+            "format_version": 3,
+            "app_version": "0.1.0",
+            "exported_at": "2026-12-16T10:00:00.000Z",
+            "stores": {
+                "exercises": [
+                    {"id": "e1", "updated_at": 1, "name": "Bench press", "kind": "barbell",
+                     "measure": "weight", "muscles": ["chest", "m1"],
+                     "workout_types": ["push"]}
+                ],
+                "muscle_groups": [
+                    {"id": "m1", "updated_at": 1, "name": "Neck"}
+                ]
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn version_3_fixture_keeps_the_muscle_groups() {
+        let parsed = parse_backup(&fixture_v3()).expect("v3 fixture parses");
+        assert_eq!(parsed.file.format_version, FORMAT_VERSION);
+        assert_eq!(parsed.file.stores[stores::MUSCLE_GROUPS].len(), 1);
+        assert_eq!(
+            parsed.file.stores[stores::EXERCISES][0]["muscles"][0],
+            "chest"
+        );
+    }
+
     #[test]
     fn version_2_fixture_keeps_the_workout_types() {
         let parsed = parse_backup(&fixture_v2()).expect("v2 fixture parses");

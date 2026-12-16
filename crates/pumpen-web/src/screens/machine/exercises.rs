@@ -118,6 +118,8 @@ pub(super) fn Exercises(ctx: Ctx) -> impl IntoView {
             kind: ExerciseKind::Machine,
             measure: measure_at(new_measure.get_untracked()),
             aliases: Vec::new(),
+            muscles: Vec::new(),
+            workout_types: Vec::new(),
         };
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = state.exercises().put(&exercise).await {
