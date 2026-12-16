@@ -6,6 +6,7 @@
 use leptos::prelude::*;
 use pumpen_core::logging::{NavStyle, ScreenTransition};
 use pumpen_ui::bottom_bar::BottomBar;
+use pumpen_ui::feedback::Toast;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
 use pumpen_ui::motion::{Mode, Transition};
@@ -89,6 +90,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::Machines => screens::machines::View().into_any(),
             Screen::ScanSetup => screens::scan_setup::View().into_any(),
             Screen::Machine(_) => screens::machine::View().into_any(),
+            Screen::MachinePart(..) => screens::machine::Part().into_any(),
             Screen::StartWorkout => screens::start::View().into_any(),
             Screen::Workout(_) => screens::workout::View().into_any(),
             Screen::PlanWizard => screens::plan::View().into_any(),
@@ -98,6 +100,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::Imprint => screens::legal::Imprint().into_any(),
         }}
         </Transition>
+        <Toast message=nav.toast_message() />
         {move || {
             // Rebuilt on every screen change, so a bar never outlives the screen it shows.
             if in_workout() || nav_style.get() != NavStyle::Bar {

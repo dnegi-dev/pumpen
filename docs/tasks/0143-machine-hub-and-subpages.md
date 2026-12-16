@@ -29,4 +29,6 @@ Design: 0140, section "Machine (hub)" and "Sub-page rules". Needs the components
 
 ## Deviations
 
-none
+- Tapping a number row on Codes copies it too (the design only names QR rows), so all rows in the group behave alike.
+- The toast lives in the shell (`Nav::toast_message`, `show_toast`) so "Saved" survives the step back to the hub. `PageTitle` hides an empty overline.
+- Weights keeps today's choice labels "Generate" and "Enter values".

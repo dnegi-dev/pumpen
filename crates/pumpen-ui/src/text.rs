@@ -184,13 +184,16 @@ pub fn Heading(#[prop(default = 2)] level: u8, children: Children) -> impl IntoV
     }
 }
 
-/// The level-1 heading of a page with an optional small `overline` caption above it.
+/// The level-1 heading of a page with an optional small `overline` caption above it (none when
+/// it is empty).
 #[component]
 pub fn PageTitle(
     #[prop(into)] title: String,
     #[prop(into, optional)] overline: Option<String>,
 ) -> impl IntoView {
-    let overline_view = overline.map(|text| view! { <p class="pu-overline">{text}</p> });
+    let overline_view = overline
+        .filter(|text| !text.is_empty())
+        .map(|text| view! { <p class="pu-overline">{text}</p> });
     view! {
         <div class="pu-page-title">
             {overline_view} <Heading level=1>{title}</Heading>
