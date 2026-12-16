@@ -333,6 +333,7 @@ mod tests {
             meta: RecordMeta::new(id("plan-1"), Timestamp(1)),
             name: "Push".into(),
             steps,
+            workout_type: None,
         }
     }
 

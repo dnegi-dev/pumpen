@@ -7,16 +7,19 @@
 use leptos::prelude::*;
 use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
 use pumpen_core::person::HoldTime;
+use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
+use pumpen_core::workout_type::{self, WorkoutType};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{ColorScheme, Gap, Page, Stack, set_color_scheme, set_ui_scale};
-use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone, SplitMenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
-use crate::nav::{Nav, Screen, SettingsPart, navigate};
+use crate::nav::{Nav, Screen, SettingsPart, navigate, show_toast};
+use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
 
 /// Saves `hold` on the active person and on the shared state. Returns an error text on failure.
@@ -188,6 +191,14 @@ fn load_look(state: &AppState) -> (RwSignal<ColorMode>, RwSignal<UiScale>) {
     (color_mode, ui_scale)
 }
 
+/// The summary of the Workout types row, for example `2 own`.
+fn types_summary(own: usize) -> String {
+    match own {
+        0 => "Built-in".to_string(),
+        n => format!("{n} own"),
+    }
+}
+
 /// The settings hub: groups of rows with a summary each. A row opens a sub-page, or an action.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
@@ -196,6 +207,13 @@ pub fn View() -> impl IntoView {
     let hold = state.hold_time;
     let nav_style = state.nav_style;
     let (color_mode, ui_scale) = load_look(&state);
+    let own_count = RwSignal::new(0_usize);
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            own_count.set(workout_types::load(&state).await.len());
+        });
+    }
     let delete_state = StoredValue::new_local(state);
     let asking = RwSignal::new(false);
     let typed = RwSignal::new(String::new());
@@ -250,6 +268,12 @@ pub fn View() -> impl IntoView {
                         icon=IconName::List
                         value=Signal::derive(move || nav_style_label(nav_style.get()).to_string())
                         on_press=open(SettingsPart::Navigation)
+                    />
+                    <MenuRow
+                        title="Workout types"
+                        icon=IconName::Tag
+                        value=Signal::derive(move || types_summary(own_count.get()))
+                        on_press=open(SettingsPart::WorkoutTypes)
                     />
                 </MenuGroup>
                 <MenuGroup header="Data">
@@ -328,6 +352,7 @@ pub fn Part() -> impl IntoView {
         SettingsPart::HoldTime => "Hold time",
         SettingsPart::Display => "Display",
         SettingsPart::Navigation => "Navigation",
+        SettingsPart::WorkoutTypes => "Workout types",
     };
     let error = RwSignal::new(String::new());
     view! {
@@ -338,6 +363,9 @@ pub fn Part() -> impl IntoView {
                     SettingsPart::HoldTime => view! { <HoldTimePart error=error /> }.into_any(),
                     SettingsPart::Display => view! { <DisplayPart error=error /> }.into_any(),
                     SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
+                    SettingsPart::WorkoutTypes => {
+                        view! { <WorkoutTypesPart error=error /> }.into_any()
+                    }
                 }}
                 <Show when=move || !error.with(String::is_empty)>
                     <Banner message=error.get() />
@@ -551,9 +579,144 @@ fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
     }
 }
 
+/// The own workout types: add one, or remove one after a question. The built-in types are
+/// listed in a caption; they cannot be changed.
+#[component]
+fn WorkoutTypesPart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
+    let adding = RwSignal::new(false);
+    let removing = RwSignal::new(None::<WorkoutType>);
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            types.set(workout_types::load(&state).await);
+        });
+    }
+    let built_in = workout_type::BUILTIN
+        .iter()
+        .map(|b| b.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let confirm = {
+        let state = state.clone();
+        Callback::new(move |()| {
+            let Some(mut ty) = removing.get_untracked() else {
+                return;
+            };
+            removing.set(None);
+            error.set(String::new());
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let result: Result<(), String> = async {
+                    let mut plans = state
+                        .repository::<Plan>()
+                        .list()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let changed = workout_type::remove(&mut ty, &mut plans, state.clock.now());
+                    state
+                        .repository::<WorkoutType>()
+                        .put(&ty)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for i in changed {
+                        state
+                            .repository::<Plan>()
+                            .put(&plans[i])
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                }
+                .await;
+                match result {
+                    Ok(()) => {
+                        types.update(|own| own.retain(|t| t.meta.id != ty.meta.id));
+                        show_toast("Type removed");
+                    }
+                    Err(e) => error.set(format!("The type could not be removed: {e}")),
+                }
+            });
+        })
+    };
+    view! {
+        <Stack gap=Gap::Large>
+            <Text variant=TextVariant::Caption>
+                {format!("Built-in: {built_in}. They cannot be changed. Add your own below.")}
+            </Text>
+            <Show
+                when=move || types.with(|own| !own.is_empty())
+                fallback=|| view! { <Text>"You have no own types yet."</Text> }
+            >
+                <MenuGroup header="Your types">
+                    <For
+                        each=move || types.get()
+                        key=|t| (t.meta.id.clone(), t.name.clone())
+                        children=move |t| {
+                            let name = t.name.clone();
+                            view! {
+                                <SplitMenuRow
+                                    title=name.clone()
+                                    icon=IconName::Tag
+                                    value=Signal::stored(String::new())
+                                    on_press=Callback::new(|()| {})
+                                    side_icon=IconName::Trash
+                                    side_label=format!("Remove {name}")
+                                    on_side=Callback::new(move |()| removing.set(Some(t.clone())))
+                                />
+                            }
+                        }
+                    />
+                </MenuGroup>
+            </Show>
+            <MenuGroup>
+                <MenuRow
+                    title="Add a type"
+                    icon=IconName::Plus
+                    on_press=Callback::new(move |()| adding.set(true))
+                />
+            </MenuGroup>
+            <AddTypeDialog open=adding types=types />
+            {move || {
+                removing
+                    .get()
+                    .map(|t| {
+                        view! {
+                            <Dialog
+                                title="Remove type?"
+                                actions=vec![
+                                    DialogAction::new(
+                                        "Keep",
+                                        ButtonVariant::Plain,
+                                        Callback::new(move |()| removing.set(None)),
+                                    ),
+                                    DialogAction::new("Remove", ButtonVariant::Danger, confirm),
+                                ]
+                            >
+                                <Text>
+                                    {format!(
+                                        "{} will be removed. Plans that use it keep no type.",
+                                        t.name,
+                                    )}
+                                </Text>
+                            </Dialog>
+                        }
+                    })
+            }}
+        </Stack>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_types_summary_counts_own_types() {
+        assert_eq!(types_summary(0), "Built-in");
+        assert_eq!(types_summary(3), "3 own");
+    }
 
     #[test]
     fn display_summary_reads_mode_and_size() {

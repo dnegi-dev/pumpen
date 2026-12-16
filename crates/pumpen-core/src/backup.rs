@@ -256,21 +256,51 @@ mod tests {
         assert_eq!(parsed.summary.exported_at, "2026-12-01T10:00:00.000Z");
     }
 
+    fn fixture_v2() -> String {
+        json!({
+            "format": BACKUP_FORMAT,
+            "format_version": 2,
+            "app_version": "0.1.0",
+            "exported_at": "2026-12-15T10:00:00.000Z",
+            "stores": {
+                "plans": [
+                    {"id": "p1", "updated_at": 1, "name": "Push day", "steps": [],
+                     "workout_type": "push"}
+                ],
+                "workout_types": [
+                    {"id": "t1", "updated_at": 1, "name": "Arms"}
+                ]
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn version_2_fixture_keeps_the_workout_types() {
+        let parsed = parse_backup(&fixture_v2()).expect("v2 fixture parses");
+        assert_eq!(parsed.file.format_version, FORMAT_VERSION);
+        assert_eq!(parsed.file.stores[stores::WORKOUT_TYPES].len(), 1);
+        assert_eq!(parsed.file.stores[stores::PLANS][0]["workout_type"], "push");
+    }
+
     #[test]
     fn newer_version_is_refused() {
-        let newer = fixture_v1().replace("\"format_version\":1", "\"format_version\":3");
+        let newer = fixture_v1().replace("\"format_version\":1", "\"format_version\":4");
         assert_eq!(
-            parse_with_version(&newer, 2, |_, _| Ok(())).map(|_| ()),
+            parse_with_version(&newer, 3, |_, _| Ok(())).map(|_| ()),
             Err(BackupError::Newer {
-                file: 3,
-                supported: 2
+                file: 4,
+                supported: 3
             })
         );
-        let newer_real = fixture_v1().replace("\"format_version\":1", "\"format_version\":2");
+        let newer_real = fixture_v1().replace(
+            "\"format_version\":1",
+            &format!("\"format_version\":{}", FORMAT_VERSION + 1),
+        );
         assert_eq!(
             parse_backup(&newer_real).map(|_| ()),
             Err(BackupError::Newer {
-                file: 2,
+                file: FORMAT_VERSION + 1,
                 supported: FORMAT_VERSION
             })
         );

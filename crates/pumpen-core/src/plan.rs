@@ -49,6 +49,10 @@ pub struct Plan {
     pub name: String,
     #[serde(default)]
     pub steps: Vec<PlanStep>,
+    /// The workout type: a built-in key or the id of an own type, see [`crate::workout_type`].
+    /// `None` for no type, also for plans saved before types existed.
+    #[serde(default)]
+    pub workout_type: Option<String>,
 }
 
 impl Record for Plan {
@@ -98,6 +102,7 @@ pub fn create(
         meta: RecordMeta::new(ids.new_id(), clock.now()),
         name: name.trim().to_string(),
         steps,
+        workout_type: None,
     })
 }
 
@@ -163,6 +168,7 @@ mod tests {
             meta: RecordMeta::new(RecordId::new("p1"), Timestamp(1)),
             name: "Push".into(),
             steps,
+            workout_type: None,
         }
     }
 
@@ -246,6 +252,20 @@ mod tests {
             move_step(&mut p, 4, 0, &clock),
             Err(PlanError::IndexOutOfRange(4))
         );
+    }
+
+    #[test]
+    fn the_type_is_kept_and_an_old_plan_loads_without_one() {
+        let mut p = plan(vec![step("a")]);
+        p.workout_type = Some("push".into());
+        let back: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(back.workout_type.as_deref(), Some("push"));
+        let old = serde_json::json!({
+            "id": "p0", "updated_at": 1, "name": "Old",
+            "steps": [{"exercise": "e1", "target_sets": 3, "target_reps": 10}]
+        });
+        let old: Plan = serde_json::from_value(old).unwrap();
+        assert_eq!(old.workout_type, None);
     }
 
     #[test]

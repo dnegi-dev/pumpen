@@ -52,6 +52,8 @@ pub enum SettingsPart {
     Display,
     /// How Back and Next work outside the workout.
     Navigation,
+    /// The own workout types: add and remove.
+    WorkoutTypes,
 }
 
 /// A screen of the app.

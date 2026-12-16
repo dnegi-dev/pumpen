@@ -23,3 +23,4 @@ pub mod testing;
 pub mod units;
 pub mod weights;
 pub mod workout;
+pub mod workout_type;

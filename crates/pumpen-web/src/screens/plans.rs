@@ -6,6 +6,7 @@
 use leptos::prelude::*;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
+use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::EmptyState;
 use pumpen_ui::feedback::Banner;
@@ -13,7 +14,7 @@ use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{PageTitle, Text};
 
-use super::plan;
+use super::{plan, workout_types};
 use crate::nav::{Screen, history_back, navigate, use_bar};
 use crate::state::AppState;
 
@@ -23,6 +24,14 @@ fn exercise_count(count: usize) -> String {
         "1 exercise".to_string()
     } else {
         format!("{count} exercises")
+    }
+}
+
+/// The summary of a plan row: the type, when it has one, and the number of exercises.
+fn row_summary(count: usize, type_name: Option<&str>) -> String {
+    match type_name {
+        Some(name) => format!("{name} \u{b7} {}", exercise_count(count)),
+        None => exercise_count(count),
     }
 }
 
@@ -38,6 +47,13 @@ pub fn View() -> impl IntoView {
     let state = expect_context::<AppState>();
     let plans: RwSignal<Option<Vec<Plan>>> = RwSignal::new(None);
     let error = RwSignal::new(None::<String>);
+    let own_types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            own_types.set(workout_types::load(&state).await);
+        });
+    }
     wasm_bindgen_futures::spawn_local(async move {
         match state.repository::<Plan>().list().await {
             Ok(list) => plans.set(Some(sorted(list))),
@@ -73,7 +89,13 @@ pub fn View() -> impl IntoView {
                         let rows = list
                             .into_iter()
                             .map(|saved| {
-                                let value = exercise_count(saved.steps.len());
+                                let value = own_types.with(|own| {
+                                    let name = saved
+                                        .workout_type
+                                        .as_deref()
+                                        .and_then(|key| type_name(key, own));
+                                    row_summary(saved.steps.len(), name)
+                                });
                                 let title = saved.name.clone();
                                 view! {
                                     <MenuRow
@@ -105,6 +127,7 @@ mod tests {
         Plan {
             meta: RecordMeta::new(RecordId::new(name), Timestamp(1)),
             name: name.to_string(),
+            workout_type: None,
             steps: (0..steps)
                 .map(|i| PlanStep {
                     exercise: RecordId::new(format!("e{i}")),
@@ -121,6 +144,12 @@ mod tests {
         assert_eq!(exercise_count(0), "0 exercises");
         assert_eq!(exercise_count(1), "1 exercise");
         assert_eq!(exercise_count(5), "5 exercises");
+    }
+
+    #[test]
+    fn the_row_summary_leads_with_the_type() {
+        assert_eq!(row_summary(5, None), "5 exercises");
+        assert_eq!(row_summary(1, Some("Push")), "Push \u{b7} 1 exercise");
     }
 
     #[test]
