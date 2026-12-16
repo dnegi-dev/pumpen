@@ -1,11 +1,13 @@
-//! Sub-page Codes: the QR texts and machine numbers. Read-only; a row copies its text and
-//! says so in the toast.
+//! Sub-page Codes: the QR texts and machine numbers. A row copies its text and
+//! says so in the toast; a separate bin button per row removes the code after a Dialog asks.
 
 use leptos::prelude::*;
-use pumpen_core::machine::Identifier;
+use pumpen_core::machine::{Identifier, unlink_identifier};
 use pumpen_ui::card::EmptyState;
+use pumpen_ui::feedback::{Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
-use pumpen_ui::menu::{MenuGroup, MenuRow};
+use pumpen_ui::menu::{MenuGroup, SplitMenuRow};
+use pumpen_ui::text::{ButtonVariant, Text};
 
 use super::Ctx;
 use crate::nav::show_toast;
@@ -48,9 +50,19 @@ fn copy_to_clipboard(ctx: Ctx, text: String) {
     });
 }
 
+/// The warning of the remove dialog: stronger when `last` is the only code left.
+fn remove_warning(last: bool) -> &'static str {
+    if last {
+        "This is the last code. The machine can no longer be found by scanning."
+    } else {
+        "A scan of this code will no longer find this machine."
+    }
+}
+
 /// The list of codes, or a hint when there is none.
 #[component]
 pub(super) fn Codes(ctx: Ctx) -> impl IntoView {
+    let removing: RwSignal<Option<Identifier>> = RwSignal::new(None);
     let items = move || {
         ctx.machine
             .get()
@@ -77,24 +89,74 @@ pub(super) fn Codes(ctx: Ctx) -> impl IntoView {
                             Identifier::Number(number) => ("Machine number", number),
                         };
                         let copy = text.clone();
+                        let target = match title {
+                            "QR text" => Identifier::QrText(text.clone()),
+                            _ => Identifier::Number(text.clone()),
+                        };
                         view! {
-                            <MenuRow
+                            <SplitMenuRow
                                 title=title
                                 icon=IconName::Copy
                                 value=Signal::stored(text)
-                                chevron=false
                                 on_press=Callback::new(move |()| {
                                     copy_to_clipboard(ctx, copy.clone())
                                 })
+                                side_icon=IconName::Trash
+                                side_label="Remove this code"
+                                on_side=Callback::new(move |()| removing.set(Some(target.clone())))
                             />
                         }
                     })
                     .collect_view();
                 view! {
-                    <MenuGroup footer="Tap a row to copy it.">{rows}</MenuGroup>
+                    <MenuGroup footer="Tap a row to copy it. The bin removes the code.">
+                        {rows}
+                    </MenuGroup>
                 }
                 .into_any()
             }
+        }}
+        {move || {
+            removing
+                .get()
+                .map(|identifier| {
+                    let text = match &identifier {
+                        Identifier::QrText(t) | Identifier::Number(t) => t.clone(),
+                    };
+                    let last = items().len() <= 1;
+                    let confirm = identifier.clone();
+                    view! {
+                        <Dialog
+                            title="Remove this code?"
+                            actions=vec![
+                                DialogAction::new(
+                                    "Cancel",
+                                    ButtonVariant::Plain,
+                                    Callback::new(move |()| removing.set(None)),
+                                ),
+                                DialogAction::new(
+                                    "Remove",
+                                    ButtonVariant::Danger,
+                                    Callback::new(move |()| {
+                                        let confirm = confirm.clone();
+                                        removing.set(None);
+                                        ctx.apply(
+                                            "Saved",
+                                            move |machine, _| {
+                                                *machine = unlink_identifier(machine, &confirm);
+                                                Ok(())
+                                            },
+                                            || {},
+                                        );
+                                    }),
+                                ),
+                            ]
+                        >
+                            <Text>{text}</Text>
+                            <Text>{remove_warning(last)}</Text>
+                        </Dialog>
+                    }
+                })
         }}
     }
 }

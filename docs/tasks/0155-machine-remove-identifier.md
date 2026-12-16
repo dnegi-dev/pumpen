@@ -30,4 +30,5 @@ A machine keeps its codes in `identifiers` (`Identifier::QrText` or `Identifier:
 
 ## Deviations
 
-none
+- Added the generic `SplitMenuRow` to `pumpen-ui` (`menu.rs`): a `MenuRow` with a second icon button, because a `MenuRow` is one button and nesting buttons is invalid HTML.
+- `unlink_identifier` takes `&Identifier` and compares normalized (trimmed) values.

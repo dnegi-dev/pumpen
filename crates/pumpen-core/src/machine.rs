@@ -289,6 +289,15 @@ pub fn link_identifier(
     Ok(out)
 }
 
+/// Removes an identifier from a machine. An identifier the machine does not have changes nothing.
+pub fn unlink_identifier(machine: &Machine, identifier: &Identifier) -> Machine {
+    let identifier = identifier.clone().normalized();
+    let mut out = machine.clone();
+    out.identifiers
+        .retain(|i| i.clone().normalized() != identifier);
+    out
+}
+
 /// A new machine from the name plate, named `"Maker Model"`. Type, kind and weights come from
 /// the catalog model when it exists, else from `default_weights`.
 pub fn new_from_name_plate(
@@ -553,6 +562,19 @@ mod tests {
         assert_eq!(linked.identifiers, vec![qr("X1")]);
         let again = link_identifier(&linked, qr("X1"), &[]).unwrap();
         assert_eq!(again.identifiers.len(), 1);
+    }
+
+    #[test]
+    fn unlink_removes_only_the_given_identifier() {
+        let m = machine("m1", GYM_A, vec![qr("X1"), num("7")]);
+        let out = unlink_identifier(&m, &qr(" X1 "));
+        assert_eq!(out.identifiers, vec![num("7")]);
+    }
+
+    #[test]
+    fn unlink_of_an_unknown_identifier_changes_nothing() {
+        let m = machine("m1", GYM_A, vec![qr("X1")]);
+        assert_eq!(unlink_identifier(&m, &qr("nope")), m);
     }
 
     #[test]
