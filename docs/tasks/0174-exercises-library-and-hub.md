@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #174 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#screen-map-and-navigation), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0173](0173-core-starter-exercise-suggestions.md), [0140](0140-navigation-redesign.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal

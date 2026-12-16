@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #171 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#data-model), [0162](0162-workout-types.md) |
 
 ## Goal

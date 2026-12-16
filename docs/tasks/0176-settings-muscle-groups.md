@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #176 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#screen-map-and-navigation), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0174](0174-exercises-library-and-hub.md), [0162](0162-workout-types.md) |
 
 ## Goal

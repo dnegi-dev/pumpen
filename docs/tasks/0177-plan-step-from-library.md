@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #177 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#plan-step), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0044](0044-screen-plan-wizard.md), [0160](0160-pick-registered-machine.md) |
 
 ## Goal

@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #175 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#screen-map-and-navigation), [0172](0172-core-adapt-plan-to-gym.md), [0174](0174-exercises-library-and-hub.md), [0147](0147-machines-grouped-by-gym.md) |
 
 ## Goal

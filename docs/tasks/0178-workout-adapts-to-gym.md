@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #178 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#the-workout-at-a-gym), [0172](0172-core-adapt-plan-to-gym.md), [0174](0174-exercises-library-and-hub.md), [ADR 0009](../adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md) |
 
 ## Goal

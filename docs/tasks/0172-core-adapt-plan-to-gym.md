@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #172 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#adaptation-algorithm), [0171](0171-core-muscle-groups-and-exercise-attributes.md) |
 
 ## Goal
