@@ -33,4 +33,5 @@ Given a plan and a gym, pumpen tells per step which machine to use there, or tha
 
 ## Deviations
 
-none
+- `Workout::start` got a parameter `machines: &[Option<RecordId>]` after `plan` (the output of `adapt::resolve`), and the Start screen (`pumpen-web/src/screens/start.rs`) loads exercises and machines to compute it. Without this the workspace would not compile and the app would still copy foreign machines.
+- `Workout::add_step` sets `replaces: None`.

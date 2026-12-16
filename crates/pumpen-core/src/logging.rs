@@ -438,7 +438,7 @@ mod tests {
         let ids = SeqIdSource::new();
         let clock = FixedClock::new(Timestamp(1));
         let group: Vec<RecordId> = people.iter().map(|p| id(p)).collect();
-        let mut w = Workout::start(id("gym"), None, &group, &ids, &clock);
+        let mut w = Workout::start(id("gym"), None, &[], &group, &ids, &clock);
         for i in 0..steps {
             let step = PlanStep {
                 exercise: id(&format!("ex{i}")),

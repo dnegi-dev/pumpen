@@ -216,6 +216,30 @@ fn from_catalog_model(
     }
 }
 
+/// A copy of `src` for another gym: new id, the given gym, the same name, exercises, weights and
+/// settings fields (new field ids), no identifiers. The caller saves the result.
+pub fn copy_to_gym(
+    src: &Machine,
+    gym: &RecordId,
+    ids: &dyn IdSource,
+    clock: &dyn Clock,
+) -> Machine {
+    Machine {
+        meta: RecordMeta::new(ids.new_id(), clock.now()),
+        gym: gym.clone(),
+        name: src.name.clone(),
+        maker: src.maker.clone(),
+        model: src.model.clone(),
+        machine_type: src.machine_type,
+        exercises: src.exercises.clone(),
+        identifiers: Vec::new(),
+        weights: src.weights.clone(),
+        setting_fields: copy_fields(&src.setting_fields, ids),
+        per_exercise_only: src.per_exercise_only,
+        aliases: src.aliases.clone(),
+    }
+}
+
 /// Turns a scan or typed number into an [`Identification`].
 ///
 /// Order: a live machine of the active gym with the identifier is `Known`; a QR text of a
@@ -243,20 +267,8 @@ pub fn identify(
         return Identification::LinkOnce;
     };
     if let Some(src) = live().find(|m| &m.gym != active_gym && m.has_identifier(&identifier)) {
-        let machine = Machine {
-            meta: RecordMeta::new(ids.new_id(), clock.now()),
-            gym: active_gym.clone(),
-            name: src.name.clone(),
-            maker: src.maker.clone(),
-            model: src.model.clone(),
-            machine_type: src.machine_type,
-            exercises: src.exercises.clone(),
-            identifiers: vec![identifier.clone()],
-            weights: src.weights.clone(),
-            setting_fields: copy_fields(&src.setting_fields, ids),
-            per_exercise_only: src.per_exercise_only,
-            aliases: src.aliases.clone(),
-        };
+        let mut machine = copy_to_gym(src, active_gym, ids, clock);
+        machine.identifiers = vec![identifier.clone()];
         return Identification::CopyFromOtherGym(MachineDraft { machine });
     }
     if let Some(model) = catalog.find_by_code(text) {
@@ -475,6 +487,27 @@ mod tests {
             run(Scanned::Qr("X1".into()), &ms, c),
             Identification::LinkOnce
         );
+    }
+
+    #[test]
+    fn copy_to_gym_copies_everything_but_ids_and_identifiers() {
+        let src = machine("m1", GYM_A, vec![qr("QR-1"), num("7")]);
+        let ids = SeqIdSource::new();
+        let copy = copy_to_gym(
+            &src,
+            &RecordId::new(GYM_B),
+            &ids,
+            &FixedClock::new(Timestamp(100)),
+        );
+        assert_ne!(copy.meta.id, src.meta.id);
+        assert_eq!(copy.gym, RecordId::new(GYM_B));
+        assert!(copy.identifiers.is_empty());
+        assert_eq!(copy.exercises, src.exercises);
+        assert_eq!(copy.weights, src.weights);
+        assert_eq!(copy.name, src.name);
+        assert_eq!(copy.setting_fields.len(), 1);
+        assert_ne!(copy.setting_fields[0].id, src.setting_fields[0].id);
+        assert_eq!(copy.setting_fields[0].name, "Seat");
     }
 
     #[test]
