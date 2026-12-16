@@ -298,7 +298,8 @@ pub fn unlink_identifier(machine: &Machine, identifier: &Identifier) -> Machine 
     out
 }
 
-/// A new machine from the name plate, named `"Maker Model"`. Type, kind and weights come from
+/// A new machine from the name plate, named `"Maker Model"` (the maker alone when the model is
+/// empty, which stores `model: None`). Type, kind and weights come from
 /// the catalog model when it exists, else from `default_weights`.
 pub fn new_from_name_plate(
     gym: &RecordId,
@@ -330,9 +331,13 @@ pub fn new_from_name_plate(
     Machine {
         meta: RecordMeta::new(ids.new_id(), clock.now()),
         gym: gym.clone(),
-        name: format!("{maker} {model}"),
+        name: if model.is_empty() {
+            maker.to_string()
+        } else {
+            format!("{maker} {model}")
+        },
         maker: Some(maker.to_string()),
-        model: Some(model.to_string()),
+        model: (!model.is_empty()).then(|| model.to_string()),
         machine_type,
         exercises: Vec::new(),
         identifiers: Vec::new(),
@@ -594,6 +599,26 @@ mod tests {
         );
         assert_eq!(m.weights.values().len(), 30);
         assert!(m.identifiers.is_empty());
+    }
+
+    #[test]
+    fn name_plate_empty_model_is_none_and_name_is_maker() {
+        let m = new_from_name_plate(
+            &RecordId::new(GYM_A),
+            "Technogym",
+            "  ",
+            Catalog::builtin(),
+            &SeqIdSource::new(),
+            &FixedClock::new(Timestamp(7)),
+        );
+        assert_eq!(m.name, "Technogym");
+        assert_eq!(m.maker.as_deref(), Some("Technogym"));
+        assert_eq!(m.model, None);
+        assert_eq!(m.machine_type, MachineType::Other);
+        assert_eq!(
+            m.weights,
+            default_weights(None, Some(MachineType::Other), None)
+        );
     }
 
     #[test]
