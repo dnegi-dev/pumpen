@@ -29,4 +29,5 @@ The plan wizard adds a step through `Screen::Identify(IdentifyIntent::Pick)` (`s
 
 ## Deviations
 
-none
+- `IdentifyIntent` has only `Open` and `Pick`; there is no `Link` intent, so criterion 5 applies to `Open` only.
+- The group of the active gym is headed "This gym"; other gyms are headed by their name ("Other gyms" if the gym is unknown). Rows reuse the Machines screen's `sorted_machines` and `group_by_gym`.

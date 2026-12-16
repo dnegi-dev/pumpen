@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::machine::{measure_at, measure_options};
+use super::machines::{GymGroup, MachineRow, group_by_gym, sorted_machines};
 use leptos::prelude::*;
 use pumpen_core::catalog::Catalog;
 use pumpen_core::exercise::Exercise;
@@ -32,6 +33,7 @@ use pumpen_ui::camera::VideoView;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::{Choice, FileInput, TextField};
 use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{IdentifyIntent, Nav, Screen, back, history_back, replace, use_bar};
@@ -94,6 +96,8 @@ enum Step {
     Input,
     Scanning,
     Photo,
+    /// The list of registered machines, offered for intent `Pick`.
+    Registered,
     Confirm(Box<Pending>),
     Link(Identifier),
 }
@@ -381,6 +385,11 @@ pub fn View() -> impl IntoView {
                 "Back",
                 Callback::new(move |()| link_pick.set(false)),
             ))
+        } else if step.with(|s| matches!(s, Step::Registered)) {
+            Some(BarAction::new(
+                "Back",
+                Callback::new(move |()| step.set(Step::Input)),
+            ))
         } else {
             Some(history_back())
         }
@@ -438,6 +447,20 @@ pub fn View() -> impl IntoView {
                         }
                         Step::Input => view! {
                             <Text variant=TextVariant::Caption>{gym_name.get()}</Text>
+                            {(intent == IdentifyIntent::Pick)
+                                .then(|| {
+                                    view! {
+                                        <MenuGroup>
+                                            <MenuRow
+                                                title="Choose from my machines"
+                                                on_press=Callback::new(move |()| {
+                                                    error.set(None);
+                                                    step.set(Step::Registered);
+                                                })
+                                            />
+                                        </MenuGroup>
+                                    }
+                                })}
                             <Button
                                 label="Scan QR code"
                                 on_press=Callback::new(move |()| {
@@ -490,6 +513,15 @@ pub fn View() -> impl IntoView {
                                         step.set(Step::Scanning);
                                     }
                                 })
+                            />
+                        }
+                        .into_any(),
+                        Step::Registered => view! {
+                            <RegisteredStep
+                                state=content_state.clone()
+                                gym=gym.get_untracked().unwrap_or_else(|| RecordId::new(""))
+                                intent=intent
+                                error=error
                             />
                         }
                         .into_any(),
@@ -597,6 +629,88 @@ fn ScanStep(
         <VideoView on_ready=on_ready />
         <Button label="Photo" on_press=on_photo />
         <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+    }
+}
+
+/// The registered machines of the active gym, then those of the other gyms grouped by gym name.
+fn split_registered(
+    machines: &[Machine],
+    gyms: &[Gym],
+    active: &RecordId,
+) -> (Vec<MachineRow>, Vec<GymGroup>) {
+    let (here, elsewhere): (Vec<Machine>, Vec<Machine>) =
+        machines.iter().cloned().partition(|m| &m.gym == active);
+    (
+        sorted_machines(&here, gyms),
+        group_by_gym(sorted_machines(&elsewhere, gyms)),
+    )
+}
+
+/// The list of registered machines; a tap hands the machine back like a scanned one.
+#[component]
+fn RegisteredStep(
+    state: AppState,
+    gym: RecordId,
+    intent: IdentifyIntent,
+    error: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let lists: RwSignal<Option<(Vec<MachineRow>, Vec<GymGroup>)>> = RwSignal::new(None);
+    leptos::task::spawn_local(async move {
+        let machines = state.repository::<Machine>().list().await;
+        let gyms = state.gyms().list().await;
+        match (machines, gyms) {
+            (Ok(m), Ok(g)) => lists.set(Some(split_registered(&m, &g, &gym))),
+            _ => {
+                error.set(Some("Could not read the machines.".to_string()));
+                lists.set(Some((Vec::new(), Vec::new())));
+            }
+        }
+    });
+    let rows = move |rows: Vec<MachineRow>| {
+        rows.into_iter()
+            .map(|row| {
+                let id = row.id;
+                view! {
+                    <MenuRow
+                        title=row.name
+                        value=row.summary
+                        on_press=Callback::new(move |()| finish(intent, id.clone()))
+                    />
+                }
+            })
+            .collect_view()
+    };
+    move || match lists.get() {
+        None => view! { <Text>"Loading"</Text> }.into_any(),
+        Some((here, elsewhere)) => {
+            let empty = here.is_empty() && elsewhere.is_empty();
+            let here_view = (!here.is_empty()).then(|| {
+                view! { <MenuGroup header="This gym">{rows(here)}</MenuGroup> }
+            });
+            let other_views = elsewhere
+                .into_iter()
+                .map(|group| {
+                    let header = if group.gym.is_empty() {
+                        "Other gyms".to_string()
+                    } else {
+                        group.gym
+                    };
+                    view! { <MenuGroup header=header>{rows(group.rows)}</MenuGroup> }
+                })
+                .collect_view();
+            view! {
+                {empty
+                    .then(|| {
+                        view! {
+                            <Text variant=TextVariant::Caption>
+                                "No machines yet. Go back to scan or type a code."
+                            </Text>
+                        }
+                    })}
+                {here_view} {other_views}
+            }
+            .into_any()
+        }
     }
 }
 
@@ -1110,6 +1224,15 @@ mod name_tests {
     use pumpen_core::units::Grams;
     use pumpen_core::weights::generate_kg;
 
+    fn gym(id: &str, name: &str) -> Gym {
+        Gym {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            name: name.to_string(),
+            position: None,
+            aliases: Vec::new(),
+        }
+    }
+
     fn machine(id: &str, gym: &str, name: &str) -> Machine {
         Machine {
             meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
@@ -1125,6 +1248,22 @@ mod name_tests {
             per_exercise_only: false,
             aliases: Vec::new(),
         }
+    }
+
+    #[test]
+    fn registered_machines_split_into_this_gym_and_the_others() {
+        let gyms = vec![gym("g1", "Home"), gym("g2", "Club")];
+        let machines = vec![
+            machine("m1", "g1", "Row"),
+            machine("m2", "g2", "Press"),
+            machine("m3", "g1", "Abs"),
+        ];
+        let (here, others) = split_registered(&machines, &gyms, &RecordId::new("g1"));
+        let here: Vec<_> = here.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(here, vec!["Abs", "Row"]);
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].gym, "Club");
+        assert_eq!(others[0].rows[0].name, "Press");
     }
 
     #[test]
