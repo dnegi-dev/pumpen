@@ -43,6 +43,17 @@ pub enum MachinePart {
     Codes,
 }
 
+/// The sub-pages of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPart {
+    /// How long the round button is held (for the active person).
+    HoldTime,
+    /// Appearance, size and motion.
+    Display,
+    /// How Back and Next work outside the workout.
+    Navigation,
+}
+
 /// A screen of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
@@ -62,6 +73,8 @@ pub enum Screen {
     PlanWizard,
     Backup,
     Settings,
+    /// One sub-page of the settings.
+    SettingsPart(SettingsPart),
     Privacy,
     Imprint,
 }
@@ -466,6 +479,18 @@ mod tests {
         assert_eq!(h.current(), &Screen::Machine(id));
         assert!(h.go_to(1));
         assert_eq!(h.current(), &Screen::Machines);
+    }
+
+    #[test]
+    fn system_back_from_a_settings_part_and_from_backup_returns_to_settings() {
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Settings);
+        h.push(Screen::SettingsPart(SettingsPart::Display));
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Settings);
+        h.push(Screen::Backup);
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Settings);
     }
 
     #[test]
