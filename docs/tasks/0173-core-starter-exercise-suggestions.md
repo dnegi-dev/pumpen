@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #173 |
 | Related | [0170 design](0170-exercise-gym-mapping-design.md#first-run-and-lazy-mapping), [0171](0171-core-muscle-groups-and-exercise-attributes.md) |
 
 ## Goal
