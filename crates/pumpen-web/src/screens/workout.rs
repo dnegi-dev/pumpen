@@ -12,17 +12,20 @@
 use std::collections::BTreeMap;
 
 use leptos::prelude::*;
+use pumpen_core::adapt::{self, Fit, Proposal, Reason};
 use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::Gym;
 use pumpen_core::kinds::Measure;
 use pumpen_core::logging::{
     AppSettings, Load, NextOutcome, Set as LoggedSet, current_step, next_active, next_exercise,
     running_set, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
+use pumpen_core::muscle::{MuscleGroup, muscle_name};
 use pumpen_core::person::{Person, initials};
-use pumpen_core::plan::PlanStep;
+use pumpen_core::plan::{Plan, PlanStep};
 use pumpen_core::ports::{Clock, Repository};
-use pumpen_core::record::{Record, RecordId};
+use pumpen_core::record::{Record, RecordId, RecordMeta, Timestamp};
 use pumpen_core::settings::{
     KeepChoice, MachineSetting, SettingField, SettingKind, SettingScope, SettingValue, apply_keep,
     offered_choices, resolve, snapshot,
@@ -30,16 +33,21 @@ use pumpen_core::settings::{
 use pumpen_core::units::{Grams, Level};
 use pumpen_core::weights::{WeightList, format_kg, format_kg_exact, parse_kg};
 use pumpen_core::workout::{Skip, Step, Workout};
+use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Toggle, ValueField};
 use pumpen_ui::layout::{Page, Stack, Tint};
 use pumpen_ui::magic_button::MoveSpec;
+use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{IdentifyIntent, Nav, Screen, back, navigate, replace, use_moves};
+use crate::nav::{IdentifyIntent, Nav, Screen, back, navigate, replace, show_toast, use_moves};
+use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
+use crate::screens::muscle_groups;
+use crate::screens::workout_types;
 use crate::state::AppState;
 
 /// The tint while nobody is selected.
@@ -67,6 +75,11 @@ struct Data {
     skips: Vec<Skip>,
     settings: Vec<MachineSetting>,
     app: Option<AppSettings>,
+    /// The plan the workout was started from, if it still exists.
+    plan: Option<Plan>,
+    gym_name: String,
+    own_muscles: Vec<MuscleGroup>,
+    own_types: Vec<WorkoutType>,
 }
 
 async fn load(state: &AppState, id: &RecordId) -> Result<Data, String> {
@@ -109,6 +122,26 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Data, String> {
         .unwrap_or_default()
         .into_iter()
         .next();
+    let plan = match &workout.plan {
+        Some(plan_id) => state
+            .repository::<Plan>()
+            .get(plan_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|p| !p.meta.is_deleted()),
+        None => None,
+    };
+    let gym_name = state
+        .repository::<Gym>()
+        .get(&workout.gym)
+        .await
+        .ok()
+        .flatten()
+        .map(|g| g.name)
+        .unwrap_or_default();
+    let own_muscles = muscle_groups::load(state).await;
+    let own_types = workout_types::load(state).await;
     Ok(Data {
         workout,
         people,
@@ -118,6 +151,10 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Data, String> {
         skips,
         settings,
         app,
+        plan,
+        gym_name,
+        own_muscles,
+        own_types,
     })
 }
 
@@ -127,6 +164,151 @@ fn upsert<T: Record>(list: &mut Vec<T>, record: T) {
         Some(slot) => *slot = record,
         None => list.push(record),
     }
+}
+
+/// The fit of the exercise of a workout step at the workout's gym, as if it were a plan step
+/// without a preferred machine.
+fn fit_of(data: &Data, exercise: &RecordId, step: &Step) -> Fit {
+    let plan = data.plan.clone().unwrap_or_else(|| Plan {
+        meta: RecordMeta::new(RecordId::new(""), Timestamp(0)),
+        name: String::new(),
+        steps: Vec::new(),
+        workout_type: None,
+    });
+    let probe = PlanStep {
+        exercise: exercise.clone(),
+        machine: None,
+        target_sets: step.target_sets,
+        target_reps: step.target_reps,
+    };
+    adapt::fit_step(
+        &probe,
+        &plan,
+        &data.workout.gym,
+        &data.exercises,
+        &data.machines,
+    )
+}
+
+/// The name of an exercise of the workout's data.
+fn exercise_name(data: &Data, id: &RecordId) -> String {
+    data.exercises
+        .iter()
+        .find(|e| &e.meta.id == id)
+        .map_or_else(|| "Exercise".to_string(), |e| e.name.clone())
+}
+
+/// How the owner is told why an exercise is proposed.
+fn reason_text(reason: &Reason, muscles: &[MuscleGroup], types: &[WorkoutType]) -> String {
+    match reason {
+        Reason::SamePrimaryMuscle(key) | Reason::SharedMuscle(key) => format!(
+            "also trains {}",
+            muscle_name(key, muscles).unwrap_or("the same muscle")
+        ),
+        Reason::SameType(key) => format!(
+            "same workout type: {}",
+            type_name(key, types).unwrap_or("the same type")
+        ),
+    }
+}
+
+/// Puts `exercise` on `machine` in place of the exercise of `step`, and remembers the exercise
+/// the step had as planned. Choosing the planned exercise again undoes the replacement.
+/// Returns false when the step is unknown.
+fn replace_step(
+    workout: &mut Workout,
+    step: &RecordId,
+    exercise: &RecordId,
+    machine: &RecordId,
+) -> bool {
+    let Some(slot) = workout.steps.iter_mut().find(|s| &s.id == step) else {
+        return false;
+    };
+    if slot.replaces.is_none() {
+        slot.replaces = Some(slot.exercise.clone());
+    }
+    slot.exercise = exercise.clone();
+    slot.machine = Some(machine.clone());
+    if slot.replaces.as_ref() == Some(exercise) {
+        slot.replaces = None;
+    }
+    true
+}
+
+/// Takes a replacement back: the step has the planned exercise again and no machine. Returns
+/// false when the step has no replacement.
+fn restore_step(workout: &mut Workout, step: &RecordId) -> bool {
+    let Some(slot) = workout.steps.iter_mut().find(|s| &s.id == step) else {
+        return false;
+    };
+    match slot.replaces.take() {
+        Some(original) => {
+            slot.exercise = original;
+            slot.machine = None;
+            true
+        }
+        None => false,
+    }
+}
+
+/// The index of the plan step that `step` of the workout was copied from: the one at the same
+/// position when it has the planned exercise, else the first with that exercise.
+fn plan_index(plan: &Plan, workout: &Workout, step: &RecordId) -> Option<usize> {
+    let slot = workout.steps.iter().position(|s| &s.id == step)?;
+    let planned = workout.steps[slot]
+        .replaces
+        .as_ref()
+        .unwrap_or(&workout.steps[slot].exercise);
+    if plan.steps.get(slot).is_some_and(|p| &p.exercise == planned) {
+        return Some(slot);
+    }
+    plan.steps.iter().position(|p| &p.exercise == planned)
+}
+
+/// A copy of `plan` whose step for `step` has the exercise and machine of the replacement.
+/// `None` when no plan step matches or it has the exercise already.
+fn plan_with_replacement(
+    plan: &Plan,
+    workout: &Workout,
+    step: &RecordId,
+    now: Timestamp,
+) -> Option<Plan> {
+    let slot = workout.steps.iter().find(|s| &s.id == step)?;
+    slot.replaces.as_ref()?;
+    let index = plan_index(plan, workout, step)?;
+    if plan.steps[index].exercise == slot.exercise {
+        return None;
+    }
+    let mut changed = plan.clone();
+    changed.steps[index].exercise = slot.exercise.clone();
+    changed.steps[index].machine = slot.machine.clone();
+    changed.meta.touch(now);
+    Some(changed)
+}
+
+/// The live exercises that have a machine in the workout's gym, with that machine.
+fn ready_here(data: &Data) -> Vec<(RecordId, RecordId)> {
+    let probe = Step {
+        id: RecordId::new(""),
+        exercise: RecordId::new(""),
+        machine: None,
+        target_sets: 1,
+        target_reps: 1,
+        replaces: None,
+    };
+    data.exercises
+        .iter()
+        .filter(|e| !e.meta.is_deleted())
+        .filter_map(|e| match fit_of(data, &e.meta.id, &probe) {
+            Fit::Ready { machine } => Some((e.meta.id.clone(), machine)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the exercise trains nothing known: no muscles and no types of its own.
+fn trains_nothing_known(exercise: Option<&Exercise>) -> bool {
+    exercise.is_none_or(|e| e.muscles.is_empty() && e.workout_types.is_empty())
 }
 
 /// The workout as `person` sees it: the steps before the point where they joined are left out.
@@ -357,6 +539,10 @@ struct Ctx {
     ask: RwSignal<Option<Ask>>,
     choose_exercise: RwSignal<Option<ExerciseChoice>>,
     confirm_end: RwSignal<bool>,
+    /// The "Other options" dialog of a step that is not here or was replaced.
+    options_open: RwSignal<bool>,
+    /// The dialog that lists the exercises that are ready here.
+    pick_open: RwSignal<bool>,
 }
 
 impl Ctx {
@@ -374,6 +560,8 @@ impl Ctx {
             ask: RwSignal::new(None),
             choose_exercise: RwSignal::new(None),
             confirm_end: RwSignal::new(false),
+            options_open: RwSignal::new(false),
+            pick_open: RwSignal::new(false),
         }
     }
 
@@ -743,7 +931,11 @@ impl Ctx {
             return;
         }
         let (Some(step), Some(machine)) = (&snap.step, &snap.machine) else {
-            self.say("This exercise needs a machine first. Use Add a machine.");
+            if Self::missing_proposals(&snap).is_some() {
+                self.say("This exercise is not here. Use a replacement or skip it first.");
+            } else {
+                self.say("This exercise needs a machine first. Use Add a machine.");
+            }
             return;
         };
         let person = snap.person.meta.id.clone();
@@ -1042,11 +1234,43 @@ impl Ctx {
                 .any(|s| s.step == step.id && !s.meta.is_deleted())
         {
             let mut workout = data.workout.clone();
-            if let Some(slot) = workout.steps.iter_mut().find(|s| s.id == step.id) {
-                slot.machine = Some(machine_id);
-                workout.meta.touch(self.state.clock.now());
-                self.save_workout(workout);
-            }
+            let Some(slot) = workout.steps.iter_mut().find(|s| s.id == step.id) else {
+                return;
+            };
+            slot.machine = Some(machine_id);
+            workout.meta.touch(self.state.clock.now());
+            // The machine now has the exercise, so the next workout finds it here.
+            let link = (!machine.exercises.contains(&step.exercise)).then(|| {
+                let mut linked = machine.clone();
+                linked.exercises.push(step.exercise.clone());
+                linked.meta.touch(self.state.clock.now());
+                linked
+            });
+            let exercise_name = data
+                .exercises
+                .iter()
+                .find(|e| e.meta.id == step.exercise)
+                .map_or_else(|| "The exercise".to_string(), |e| e.name.clone());
+            let this = self.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(linked) = link {
+                    match this.state.repository::<Machine>().put(&linked).await {
+                        Ok(()) => {
+                            show_toast(format!("{exercise_name} is now on {}", linked.name));
+                            this.data.update(|d| {
+                                if let Some(d) = d {
+                                    upsert(&mut d.machines, linked);
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            this.say(format!("The machine could not be saved: {e}"));
+                            return;
+                        }
+                    }
+                }
+                this.save_workout(workout);
+            });
             return;
         }
         let options: Vec<(RecordId, String)> = machine
@@ -1084,6 +1308,380 @@ impl Ctx {
             Ok(()) => self.save_workout(workout),
             Err(e) => self.say(e.to_string()),
         }
+    }
+
+    // ---- an exercise that is not at this gym ----
+
+    /// The proposals for the current step of the snapshot when the step has no machine and its
+    /// exercise is not possible at this gym; `None` for any other step.
+    fn missing_proposals(snap: &Snap) -> Option<Vec<Proposal>> {
+        let step = snap.step.as_ref()?;
+        if step.machine.is_some() {
+            return None;
+        }
+        match fit_of(&snap.data, &step.exercise, step) {
+            Fit::Missing { proposals } => Some(proposals),
+            _ => None,
+        }
+    }
+
+    /// Saves a changed copy of the workout and then shows `notice` as a toast.
+    fn change_workout(&self, notice: String, change: impl FnOnce(&mut Workout) -> bool) {
+        self.message.set(None);
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let mut workout = data.workout;
+        if !change(&mut workout) {
+            return;
+        }
+        workout.meta.touch(self.state.clock.now());
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if this.put_workout(workout).await {
+                show_toast(notice);
+            }
+        });
+    }
+
+    /// One tap: the step gets `exercise` on `machine` for this workout. The plan stays as it is.
+    fn use_replacement(&self, step: RecordId, exercise: RecordId, machine: RecordId) {
+        self.options_open.set(false);
+        self.pick_open.set(false);
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let Some(current) = data.workout.steps.iter().find(|s| s.id == step) else {
+            return;
+        };
+        let planned = current.replaces.as_ref().unwrap_or(&current.exercise);
+        let notice = format!(
+            "{} instead of {}",
+            exercise_name(&data, &exercise),
+            exercise_name(&data, planned)
+        );
+        self.change_workout(notice, move |w| replace_step(w, &step, &exercise, &machine));
+    }
+
+    /// Takes a replacement back: the step has its planned exercise again, and no machine.
+    fn undo_replacement(&self, step: RecordId) {
+        self.options_open.set(false);
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let Some(original) = data
+            .workout
+            .steps
+            .iter()
+            .find(|s| s.id == step)
+            .and_then(|s| s.replaces.clone())
+        else {
+            return;
+        };
+        let notice = format!("Back to {}", exercise_name(&data, &original));
+        self.change_workout(notice, move |w| restore_step(w, &step));
+    }
+
+    /// Changes the plan step of the replaced step to the replacement, for every gym.
+    fn replace_in_plan(&self, step: RecordId) {
+        self.options_open.set(false);
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let Some(plan) = &data.plan else {
+            return;
+        };
+        let Some(changed) =
+            plan_with_replacement(plan, &data.workout, &step, self.state.clock.now())
+        else {
+            return;
+        };
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            match this.state.repository::<Plan>().put(&changed).await {
+                Ok(()) => {
+                    this.data.update(|d| {
+                        if let Some(d) = d {
+                            d.plan = Some(changed);
+                        }
+                    });
+                    show_toast("Plan changed");
+                }
+                Err(e) => this.say(format!("The plan could not be saved: {e}")),
+            }
+        });
+    }
+
+    /// The step in place of the set values when its exercise is not at this gym: what is
+    /// missing, the first proposal and the ways out.
+    fn missing_view(&self, snap: &Snap, step: &Step, proposals: Vec<Proposal>) -> AnyView {
+        let data = &snap.data;
+        let name = exercise_name(data, &step.exercise);
+        let this = self.clone();
+        let progress = move || this.progress_text();
+        let first = proposals.into_iter().next();
+        let message = if first.is_some() {
+            format!("{name} is not at {}.", data.gym_name)
+        } else {
+            format!("{name} is not at {}. No replacement found.", data.gym_name)
+        };
+        let options = {
+            let this = self.clone();
+            Callback::new(move |()| this.options_open.set(true))
+        };
+        let actions = match first {
+            Some(proposal) => {
+                let proposed = exercise_name(data, &proposal.exercise);
+                let caption = format!(
+                    "Proposal: {proposed} \u{2013} {}",
+                    reason_text(&proposal.reason, &data.own_muscles, &data.own_types)
+                );
+                let (this, step_id) = (self.clone(), step.id.clone());
+                view! {
+                    <Text variant=TextVariant::Caption>{caption}</Text>
+                    <Button
+                        label=format!("Use {proposed}")
+                        on_press=Callback::new(move |()| {
+                            this.use_replacement(
+                                step_id.clone(),
+                                proposal.exercise.clone(),
+                                proposal.machine.clone(),
+                            )
+                        })
+                    />
+                    <Button label="Other options" variant=ButtonVariant::Plain on_press=options />
+                }
+                .into_any()
+            }
+            None => {
+                let this = self.clone();
+                let original = data.exercises.iter().find(|e| e.meta.id == step.exercise);
+                let hint = trains_nothing_known(original).then(|| {
+                    let id = step.exercise.clone();
+                    view! {
+                        <Button
+                            label=format!("Tell pumpen what {name} trains")
+                            variant=ButtonVariant::Plain
+                            on_press=Callback::new(move |()| navigate(Screen::Exercise(id.clone())))
+                        />
+                    }
+                });
+                view! {
+                    <Button
+                        label="Pick another exercise"
+                        on_press=Callback::new(move |()| this.pick_open.set(true))
+                    />
+                    <Button label="Other options" variant=ButtonVariant::Plain on_press=options />
+                    {hint}
+                }
+                .into_any()
+            }
+        };
+        view! {
+            <Stack>
+                <Heading level=1>{name.clone()}</Heading>
+                <Text variant=TextVariant::Caption>{progress}</Text>
+                <Banner message=message />
+                {actions}
+            </Stack>
+        }
+        .into_any()
+    }
+
+    /// The "Other options" dialog of the current step.
+    fn options_dialog(&self) -> Option<AnyView> {
+        let snap = self.snap(false)?;
+        let step = snap.step.clone()?;
+        let data = &snap.data;
+        let planned = step
+            .replaces
+            .clone()
+            .unwrap_or_else(|| step.exercise.clone());
+        let planned_name = exercise_name(data, &planned);
+        let not_here = step.machine.is_none();
+        let proposals = match fit_of(data, &planned, &step) {
+            Fit::Missing { proposals } => proposals,
+            _ => Vec::new(),
+        };
+        // The first proposal of a missing step is already on the step itself.
+        let others: Vec<Proposal> = proposals
+            .into_iter()
+            .skip(usize::from(not_here))
+            .filter(|p| p.exercise != step.exercise)
+            .collect();
+        let has_sets = data
+            .sets
+            .iter()
+            .any(|s| s.step == step.id && !s.meta.is_deleted());
+        let proposal_rows = others
+            .into_iter()
+            .map(|p| {
+                let this = self.clone();
+                let step_id = step.id.clone();
+                let title = format!("Use {}", exercise_name(data, &p.exercise));
+                let reason = reason_text(&p.reason, &data.own_muscles, &data.own_types);
+                view! {
+                    <MenuRow
+                        title=title
+                        chevron=false
+                        value=Signal::stored(reason)
+                        on_press=Callback::new(move |()| {
+                            this.use_replacement(step_id.clone(), p.exercise.clone(), p.machine.clone())
+                        })
+                    />
+                }
+            })
+            .collect_view();
+        let pick = {
+            let this = self.clone();
+            view! {
+                <MenuRow
+                    title="Pick another exercise"
+                    chevron=false
+                    on_press=Callback::new(move |()| {
+                        this.options_open.set(false);
+                        this.pick_open.set(true);
+                    })
+                />
+            }
+        };
+        let scan = not_here.then(|| {
+            let this = self.clone();
+            view! {
+                <MenuRow
+                    title="It is here: scan it"
+                    chevron=false
+                    on_press=Callback::new(move |()| {
+                        this.options_open.set(false);
+                        this.pick_machine();
+                    })
+                />
+            }
+        });
+        let skip = not_here.then(|| {
+            let this = self.clone();
+            view! {
+                <MenuRow
+                    title="Skip this exercise"
+                    chevron=false
+                    on_press=Callback::new(move |()| {
+                        this.options_open.set(false);
+                        this.next();
+                    })
+                />
+            }
+        });
+        let undo = (step.replaces.is_some() && !has_sets).then(|| {
+            let (this, step_id) = (self.clone(), step.id.clone());
+            view! {
+                <MenuRow
+                    title=format!("Back to {planned_name}")
+                    chevron=false
+                    on_press=Callback::new(move |()| this.undo_replacement(step_id.clone()))
+                />
+            }
+        });
+        let in_plan = data
+            .plan
+            .as_ref()
+            .and_then(|plan| {
+                plan_with_replacement(plan, &data.workout, &step.id, self.state.clock.now())
+            })
+            .is_some()
+            .then(|| {
+                let (this, step_id) = (self.clone(), step.id.clone());
+                view! {
+                    <MenuRow
+                        title="Replace in the plan too"
+                        chevron=false
+                        on_press=Callback::new(move |()| this.replace_in_plan(step_id.clone()))
+                    />
+                }
+            });
+        let close = {
+            let this = self.clone();
+            DialogAction::new(
+                "Close",
+                ButtonVariant::Plain,
+                Callback::new(move |()| this.options_open.set(false)),
+            )
+        };
+        Some(
+            view! {
+                <Dialog title="Other options" actions=vec![close]>
+                    <MenuGroup>{proposal_rows}{pick}{scan}{skip}{undo}{in_plan}</MenuGroup>
+                </Dialog>
+            }
+            .into_any(),
+        )
+    }
+
+    /// The dialog that lists the exercises that are ready here, grouped by what they train.
+    fn pick_dialog(&self) -> Option<AnyView> {
+        let snap = self.snap(false)?;
+        let step = snap.step.clone()?;
+        let data = &snap.data;
+        let ready = ready_here(data);
+        let close = {
+            let this = self.clone();
+            DialogAction::new(
+                "Cancel",
+                ButtonVariant::Plain,
+                Callback::new(move |()| this.pick_open.set(false)),
+            )
+        };
+        let body = if ready.is_empty() {
+            view! { <Text>"No exercise is ready here yet. Scan a machine of this gym."</Text> }
+                .into_any()
+        } else {
+            let live: Vec<&Exercise> = data
+                .exercises
+                .iter()
+                .filter(|e| ready.iter().any(|(id, _)| id == &e.meta.id))
+                .collect();
+            group_by_muscle(&live, &data.machines, &data.own_muscles)
+                .into_iter()
+                .map(|group| {
+                    let rows = group
+                        .rows
+                        .into_iter()
+                        .map(|row| {
+                            let (this, step_id) = (self.clone(), step.id.clone());
+                            let machine = ready
+                                .iter()
+                                .find(|(id, _)| id == &row.id)
+                                .map(|(_, m)| m.clone());
+                            let id = row.id;
+                            view! {
+                                <MenuRow
+                                    title=row.name
+                                    chevron=false
+                                    on_press=Callback::new(move |()| {
+                                        if let Some(machine) = &machine {
+                                            this.use_replacement(
+                                                step_id.clone(),
+                                                id.clone(),
+                                                machine.clone(),
+                                            )
+                                        }
+                                    })
+                                />
+                            }
+                        })
+                        .collect_view();
+                    view! { <MenuGroup header=group.title>{rows}</MenuGroup> }
+                })
+                .collect_view()
+                .into_any()
+        };
+        Some(
+            view! {
+                <Dialog title="Pick another exercise" actions=vec![close]>
+                    {body}
+                </Dialog>
+            }
+            .into_any(),
+        )
     }
 
     /// Asks to finish the workout, unless a set is still running.
@@ -1284,12 +1882,38 @@ impl Ctx {
             }
             .into_any();
         };
+        if let Some(proposals) = Self::missing_proposals(&snap) {
+            return self.missing_view(&snap, &step, proposals);
+        }
         let name = snap
             .exercise
             .as_ref()
             .map_or_else(|| "Exercise".to_string(), |e| e.name.clone());
         let this = self.clone();
         let progress = move || this.progress_text();
+        let has_sets = snap
+            .data
+            .sets
+            .iter()
+            .any(|s| s.step == step.id && !s.meta.is_deleted());
+        // A replaced step says what it stands in for, and keeps the way back.
+        let instead = step.replaces.as_ref().map(|original| {
+            let text = format!("Instead of {}", exercise_name(&snap.data, original));
+            let this = self.clone();
+            view! {
+                <Text variant=TextVariant::Caption>{text}</Text>
+                {(!has_sets)
+                    .then(|| {
+                        view! {
+                            <Button
+                                label="Other options"
+                                variant=ButtonVariant::Plain
+                                on_press=Callback::new(move |()| this.options_open.set(true))
+                            />
+                        }
+                    })}
+            }
+        });
         let Some(machine) = snap.machine.clone() else {
             let this = self.clone();
             return view! {
@@ -1321,6 +1945,7 @@ impl Ctx {
         view! {
             <Stack>
                 <Heading level=1>{name}</Heading>
+                {instead}
                 <Text variant=TextVariant::Caption>{progress}</Text>
                 <Text variant=TextVariant::Caption>{machine_name}</Text>
                                     {reps_field}
@@ -1738,6 +2363,14 @@ pub fn View() -> impl IntoView {
                 .map(|choice| c.exercise_dialog(choice))
         }
     };
+    let options_view = {
+        let c = c.clone();
+        move || c.options_open.get().then(|| c.options_dialog()).flatten()
+    };
+    let pick_view = {
+        let c = c.clone();
+        move || c.pick_open.get().then(|| c.pick_dialog()).flatten()
+    };
     let message = c.message;
     let selected = c.selected;
 
@@ -1764,6 +2397,8 @@ pub fn View() -> impl IntoView {
             </Tint>
             {ask_view}
             {exercise_view}
+            {options_view}
+            {pick_view}
         </Page>
     }
 }
@@ -1918,5 +2553,96 @@ mod tests {
     fn only_the_choices_a_machine_allows_get_a_label() {
         let labels: Vec<_> = offered_choices(true).into_iter().map(keep_label).collect();
         assert_eq!(labels, vec!["For the machine and this exercise", "Neither"]);
+    }
+
+    #[test]
+    fn a_replacement_keeps_the_planned_exercise_and_choosing_it_again_undoes_it() {
+        let mut w = workout(&["a"], 2);
+        let step = w.steps[0].id.clone();
+        let planned = w.steps[0].exercise.clone();
+        assert!(replace_step(&mut w, &step, &id("chest"), &id("m1")));
+        assert_eq!(w.steps[0].exercise, id("chest"));
+        assert_eq!(w.steps[0].machine, Some(id("m1")));
+        assert_eq!(w.steps[0].replaces, Some(planned.clone()));
+        // Another replacement still remembers the planned exercise, not the first replacement.
+        assert!(replace_step(&mut w, &step, &id("fly"), &id("m2")));
+        assert_eq!(w.steps[0].replaces, Some(planned.clone()));
+        // The other step is untouched.
+        assert_eq!(w.steps[1].replaces, None);
+        // Choosing the planned exercise again is no replacement.
+        assert!(replace_step(&mut w, &step, &planned, &id("m3")));
+        assert_eq!(w.steps[0].replaces, None);
+        assert!(!replace_step(&mut w, &id("nope"), &id("x"), &id("m")));
+    }
+
+    #[test]
+    fn going_back_restores_the_planned_exercise_without_a_machine() {
+        let mut w = workout(&["a"], 1);
+        let step = w.steps[0].id.clone();
+        let planned = w.steps[0].exercise.clone();
+        assert!(!restore_step(&mut w, &step));
+        replace_step(&mut w, &step, &id("chest"), &id("m1"));
+        assert!(restore_step(&mut w, &step));
+        assert_eq!(w.steps[0].exercise, planned);
+        assert_eq!(w.steps[0].machine, None);
+        assert_eq!(w.steps[0].replaces, None);
+    }
+
+    fn plan_of(w: &Workout) -> Plan {
+        Plan {
+            meta: RecordMeta::new(id("plan"), Timestamp(1)),
+            name: "Push".into(),
+            steps: w
+                .steps
+                .iter()
+                .map(|s| PlanStep {
+                    exercise: s.exercise.clone(),
+                    machine: None,
+                    target_sets: 3,
+                    target_reps: 10,
+                })
+                .collect(),
+            workout_type: None,
+        }
+    }
+
+    #[test]
+    fn the_plan_changes_only_when_asked_and_only_the_replaced_step() {
+        let mut w = workout(&["a"], 3);
+        let plan = plan_of(&w);
+        let step = w.steps[1].id.clone();
+        // Nothing replaced: nothing to change in the plan.
+        assert!(plan_with_replacement(&plan, &w, &step, Timestamp(5)).is_none());
+        replace_step(&mut w, &step, &id("chest"), &id("m1"));
+        // Replacing in the workout leaves the plan as it was.
+        assert_eq!(plan.steps[1].exercise, id("ex1"));
+        let changed = plan_with_replacement(&plan, &w, &step, Timestamp(5)).unwrap();
+        assert_eq!(changed.steps[1].exercise, id("chest"));
+        assert_eq!(changed.steps[1].machine, Some(id("m1")));
+        assert_eq!(changed.steps[0], plan.steps[0]);
+        assert_eq!(changed.steps[2], plan.steps[2]);
+        assert_eq!(changed.meta.updated_at, Timestamp(5));
+        // Once the plan has it, there is nothing left to change.
+        assert!(plan_with_replacement(&changed, &w, &step, Timestamp(6)).is_none());
+    }
+
+    #[test]
+    fn the_reason_reads_as_what_the_proposal_trains() {
+        let own = [MuscleGroup {
+            meta: RecordMeta::new(id("g1"), Timestamp(1)),
+            name: "Neck".into(),
+        }];
+        assert_eq!(
+            reason_text(&Reason::SamePrimaryMuscle("chest".into()), &own, &[]),
+            "also trains Chest"
+        );
+        assert_eq!(
+            reason_text(&Reason::SharedMuscle("g1".into()), &own, &[]),
+            "also trains Neck"
+        );
+        assert_eq!(
+            reason_text(&Reason::SameType("push".into()), &own, &[]),
+            "same workout type: Push"
+        );
     }
 }

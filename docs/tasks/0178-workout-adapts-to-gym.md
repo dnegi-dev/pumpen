@@ -33,4 +33,10 @@ Start workout (`screens/start.rs`) picks gym and plan and calls `Workout::start`
 
 ## Deviations
 
-none
+- Criterion 2 was already done by 0172 (`Start` calls `adapt::resolve` and `Workout::start` takes the resolved machines); this PR adds no code for it.
+- A replaced step that has no logged sets shows a plain "Other options" button under "Instead of ...", so "Back to ..." and "Replace in the plan too" can be reached after a replacement.
+- "Replace in the plan too" keeps `replaces` on the workout step, so "Instead of ..." stays; the row disappears once the plan has the exercise. It also stores the replacement's machine as the plan step's preferred machine.
+- "Skip this exercise" and "It is here: scan it" are only offered on a step that has no machine yet.
+- The hint "Tell pumpen what ... trains" is shown with the "No replacement found." state only, as the design says.
+- The start caption reads "The exercise is not here." when the plan has one step and it is missing.
+- "Pick another exercise" lists every live exercise with a machine in the gym, also those that are not proposals.

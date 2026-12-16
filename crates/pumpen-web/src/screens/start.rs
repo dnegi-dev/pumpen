@@ -115,6 +115,21 @@ async fn load(state: &AppState) -> Loaded {
     }
 }
 
+/// The caption under the plan when some exercises of it are not at the gym: "2 of 8 exercises
+/// are not here. The workout proposes replacements." `None` when nothing is missing.
+pub(crate) fn missing_caption(missing: usize, total: usize) -> Option<String> {
+    match (missing, total) {
+        (0, _) => None,
+        (1, 1) => Some("The exercise is not here. The workout proposes a replacement.".to_string()),
+        (1, _) => Some(format!(
+            "1 of {total} exercises is not here. The workout proposes a replacement."
+        )),
+        (n, _) => Some(format!(
+            "{n} of {total} exercises are not here. The workout proposes replacements."
+        )),
+    }
+}
+
 /// The Start workout screen.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
@@ -448,6 +463,18 @@ pub fn View() -> impl IntoView {
                     />
                     <Heading>"Plan"</Heading>
                     {plan_section}
+                    {move || {
+                        let data = loaded.get()?;
+                        let gym = chosen_gym.get()?;
+                        let chosen = plan.get()?;
+                        let chosen = data.plans.iter().find(|p| p.meta.id == chosen)?;
+                        let fits = adapt::fit_plan(chosen, &gym, &data.exercises, &data.machines);
+                        let caption = missing_caption(
+                            super::gym::missing_count(&fits),
+                            chosen.steps.len(),
+                        )?;
+                        Some(view! { <Text variant=TextVariant::Caption>{caption}</Text> })
+                    }}
                 </Stack>
         </Page>
     }
@@ -471,6 +498,23 @@ mod tests {
             photo: None,
             hold_time: HoldTime::default(),
         }
+    }
+
+    #[test]
+    fn the_caption_counts_the_exercises_that_are_not_here() {
+        assert_eq!(missing_caption(0, 8), None);
+        assert_eq!(
+            missing_caption(1, 1).as_deref(),
+            Some("The exercise is not here. The workout proposes a replacement.")
+        );
+        assert_eq!(
+            missing_caption(2, 8).as_deref(),
+            Some("2 of 8 exercises are not here. The workout proposes replacements.")
+        );
+        assert_eq!(
+            missing_caption(1, 3).as_deref(),
+            Some("1 of 3 exercises is not here. The workout proposes a replacement.")
+        );
     }
 
     #[test]
