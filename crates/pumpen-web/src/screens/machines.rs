@@ -7,15 +7,19 @@
 use leptos::prelude::*;
 use pumpen_core::gym::Gym;
 use pumpen_core::machine::Machine;
+use pumpen_core::machine::copy_to_gym;
 use pumpen_core::ports::Repository;
 use pumpen_core::record::RecordId;
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::feedback::Banner;
-use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::card::EmptyState;
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::icon::IconName;
+use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
-use pumpen_ui::text::{Button, Heading, Text, TextVariant};
+use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
-use crate::nav::{Screen, history_back, navigate, use_bar};
+use super::identify::set_next_gym;
+use crate::nav::{Nav, Screen, history_back, navigate, show_toast, use_bar};
 use crate::state::AppState;
 
 /// One row of the list.
@@ -77,67 +81,198 @@ pub(crate) fn group_by_gym(rows: Vec<MachineRow>) -> Vec<GymGroup> {
     groups
 }
 
-/// The Machines screen.
+/// The machines of live gyms other than `gym`, as rows by gym and name: what can be copied
+/// into `gym`.
+pub(crate) fn copy_candidates(
+    machines: &[Machine],
+    gyms: &[Gym],
+    gym: &RecordId,
+) -> Vec<MachineRow> {
+    let live_gyms: Vec<Gym> = gyms
+        .iter()
+        .filter(|g| !g.meta.is_deleted() && &g.meta.id != gym)
+        .cloned()
+        .collect();
+    let others: Vec<Machine> = machines
+        .iter()
+        .filter(|m| live_gyms.iter().any(|g| g.meta.id == m.gym))
+        .cloned()
+        .collect();
+    sorted_machines(&others, &live_gyms)
+}
+
+/// `name`, or `name 2`, `name 3`, ... when a live machine of the gym has the name already
+/// (ignoring case).
+pub(crate) fn unique_name(name: &str, taken: &[String]) -> String {
+    let used = |candidate: &str| {
+        taken
+            .iter()
+            .any(|t| t.to_lowercase() == candidate.to_lowercase())
+    };
+    if !used(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|n| format!("{name} {n}"))
+        .find(|candidate| !used(candidate))
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// The Machines screen: all machines, or those of one gym when the screen carries a gym.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let rows: RwSignal<Option<Vec<MachineRow>>> = RwSignal::new(None);
+    let filter: Option<RecordId> =
+        use_context::<Nav>().and_then(|nav| match nav.screen().get_untracked() {
+            Screen::Machines(gym) => gym,
+            _ => None,
+        });
+    set_next_gym(None);
+    let all: RwSignal<Option<Vec<Machine>>> = RwSignal::new(None);
+    let gyms: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
-    leptos::task::spawn_local(async move {
-        let machines = state.repository::<Machine>().list().await;
-        let gyms = state.gyms().list().await;
-        match (machines, gyms) {
-            (Ok(m), Ok(g)) => rows.set(Some(sorted_machines(&m, &g))),
-            (Err(e), _) => {
-                error.set(Some(format!("Could not read machines: {e}")));
-                rows.set(Some(Vec::new()));
+    let copying = RwSignal::new(false);
+    {
+        let state = state.clone();
+        leptos::task::spawn_local(async move {
+            let machines = state.repository::<Machine>().list().await;
+            let loaded = state.gyms().list().await;
+            match (machines, loaded) {
+                (Ok(m), Ok(g)) => {
+                    gyms.try_set(g);
+                    all.try_set(Some(m));
+                }
+                (Err(e), _) => {
+                    error.try_set(Some(format!("Could not read machines: {e}")));
+                    all.try_set(Some(Vec::new()));
+                }
+                (_, Err(e)) => {
+                    error.try_set(Some(format!("Could not read gyms: {e}")));
+                    all.try_set(Some(Vec::new()));
+                }
             }
-            (_, Err(e)) => {
-                error.set(Some(format!("Could not read gyms: {e}")));
-                rows.set(Some(Vec::new()));
-            }
-        }
+        });
+    }
+    let scan_gym = filter.clone();
+    let scan = Callback::new(move |()| {
+        set_next_gym(scan_gym.clone());
+        navigate(Screen::ScanSetup)
     });
-    let scan = Callback::new(|()| navigate(Screen::ScanSetup));
     use_bar(
         Signal::derive(|| Some(history_back())),
         Signal::derive(move || Some(BarAction::new("Scan", scan))),
     );
+    let gym_name = {
+        let filter = filter.clone();
+        Signal::derive(move || {
+            filter
+                .as_ref()
+                .and_then(|id| {
+                    gyms.with(|g| g.iter().find(|g| &g.meta.id == id).map(|g| g.name.clone()))
+                })
+                .unwrap_or_default()
+        })
+    };
+    let copy_into = {
+        let filter = filter.clone();
+        let state = state.clone();
+        Callback::new(move |source: RecordId| {
+            copying.set(false);
+            let (Some(target), Some(list)) = (filter.clone(), all.get_untracked()) else {
+                return;
+            };
+            let Some(src) = list.iter().find(|m| m.meta.id == source).cloned() else {
+                return;
+            };
+            let mut copy = copy_to_gym(&src, &target, &state.ids, &state.clock);
+            let taken: Vec<String> = list
+                .iter()
+                .filter(|m| m.gym == target && !m.meta.is_deleted())
+                .map(|m| m.name.clone())
+                .collect();
+            copy.name = unique_name(&copy.name, &taken);
+            let state = state.clone();
+            leptos::task::spawn_local(async move {
+                match state.repository::<Machine>().put(&copy).await {
+                    Ok(()) => {
+                        all.update(|l| {
+                            if let Some(l) = l {
+                                l.push(copy);
+                            }
+                        });
+                        show_toast("Copied");
+                    }
+                    Err(e) => {
+                        error.try_set(Some(format!("Could not save: {e}")));
+                    }
+                }
+            });
+        })
+    };
+    let heading_filter = filter.clone();
+    let dialog_filter = StoredValue::new(filter.clone());
+    let body_filter = filter.clone();
     view! {
         <Page scroll=true>
-            <Stack>
-                <Heading level=1>"Machines"</Heading>
+            <Stack gap=Gap::Large>
+                {move || match heading_filter.is_some() {
+                    true => view! { <PageTitle title="Machines" overline=gym_name.get() /> }.into_any(),
+                    false => view! { <PageTitle title="Machines" /> }.into_any(),
+                }}
                 {move || error.get().map(|message| view! { <Banner message=message /> })}
-                {move || match rows.get() {
-                    None => view! { <Text>"Loading"</Text> }.into_any(),
-                    Some(list) if list.is_empty() => view! {
+                {move || match (all.get(), body_filter.clone()) {
+                    (None, _) => view! { <Text>"Loading"</Text> }.into_any(),
+                    (Some(list), Some(gym)) => {
+                        let rows = sorted_machines(
+                            &list.iter().filter(|m| m.gym == gym).cloned().collect::<Vec<_>>(),
+                            &gyms.get(),
+                        );
+                        let can_copy = !copy_candidates(&list, &gyms.get(), &gym).is_empty();
+                        view! {
+                            <Stack gap=Gap::Large>
+                                {if rows.is_empty() {
+                                    view! {
+                                        <EmptyState
+                                            title="No machines here yet"
+                                            text="Scan one while you train here."
+                                            action_label="Scan"
+                                            on_action=scan
+                                        />
+                                    }
+                                    .into_any()
+                                } else {
+                                    view! { <MenuGroup>{machine_rows(rows)}</MenuGroup> }.into_any()
+                                }}
+                                {can_copy
+                                    .then(|| {
+                                        view! {
+                                            <MenuGroup>
+                                                <MenuRow
+                                                    title="Copy from another gym"
+                                                    icon=IconName::Copy
+                                                    chevron=false
+                                                    on_press=Callback::new(move |()| copying.set(true))
+                                                />
+                                            </MenuGroup>
+                                        }
+                                    })}
+                            </Stack>
+                        }
+                        .into_any()
+                    }
+                    (Some(list), None) if list.is_empty() => view! {
                         <Text variant=TextVariant::Caption>
                             "No machines yet. Scan one to add it."
                         </Text>
                         <Button label="Scan a machine" on_press=scan />
                     }
                     .into_any(),
-                    Some(list) => {
-                        let groups: Vec<_> = group_by_gym(list)
+                    (Some(list), None) => {
+                        let groups: Vec<_> = group_by_gym(sorted_machines(&list, &gyms.get()))
                             .into_iter()
                             .map(|group| {
                                 let gym = group.gym;
-                                let rows = group
-                                    .rows
-                                    .into_iter()
-                                    .map(|row| {
-                                        let id = row.id;
-                                        view! {
-                                            <MenuRow
-                                                title=row.name
-                                                value=row.summary
-                                                on_press=Callback::new(move |()| {
-                                                    navigate(Screen::Machine(id.clone()))
-                                                })
-                                            />
-                                        }
-                                    })
-                                    .collect_view();
+                                let rows = machine_rows(group.rows);
                                 if gym.is_empty() {
                                     view! { <MenuGroup>{rows}</MenuGroup> }.into_any()
                                 } else {
@@ -150,7 +285,65 @@ pub fn View() -> impl IntoView {
                 }}
             </Stack>
         </Page>
+        <Show when=move || copying.get()>
+            <Dialog
+                title="Copy from another gym"
+                actions=vec![
+                    DialogAction::new(
+                        "Cancel",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| copying.set(false)),
+                    ),
+                ]
+            >
+                <Text variant=TextVariant::Caption>
+                    "A copy keeps the name, exercises and weights. Scan it here to add its code."
+                </Text>
+                {move || {
+                    let (Some(gym), Some(list)) = (dialog_filter.get_value(), all.get()) else {
+                        return ().into_any();
+                    };
+                    group_by_gym(copy_candidates(&list, &gyms.get(), &gym))
+                        .into_iter()
+                        .map(|group| {
+                            let rows = group
+                                .rows
+                                .into_iter()
+                                .map(|row| {
+                                    let id = row.id;
+                                    view! {
+                                        <MenuRow
+                                            title=row.name
+                                            chevron=false
+                                            on_press=Callback::new(move |()| copy_into.run(id.clone()))
+                                        />
+                                    }
+                                })
+                                .collect_view();
+                            view! { <MenuGroup header=group.gym>{rows}</MenuGroup> }
+                        })
+                        .collect_view()
+                        .into_any()
+                }}
+            </Dialog>
+        </Show>
     }
+}
+
+/// The rows of machines: a row opens the machine.
+fn machine_rows(rows: Vec<MachineRow>) -> impl IntoView {
+    rows.into_iter()
+        .map(|row| {
+            let id = row.id;
+            view! {
+                <MenuRow
+                    title=row.name
+                    value=row.summary
+                    on_press=Callback::new(move |()| navigate(Screen::Machine(id.clone())))
+                />
+            }
+        })
+        .collect_view()
 }
 
 #[cfg(test)]
@@ -185,6 +378,32 @@ mod tests {
             per_exercise_only: false,
             aliases: Vec::new(),
         }
+    }
+
+    #[test]
+    fn copy_candidates_are_the_live_machines_of_other_live_gyms() {
+        let mut closed = gym("g3", "Closed");
+        closed.meta.soft_delete(Timestamp(2));
+        let gyms = vec![gym("g1", "Alpha"), gym("g2", "Beta"), closed];
+        let mut gone = machine("m4", "g2", "Gone");
+        gone.meta.soft_delete(Timestamp(2));
+        let machines = vec![
+            machine("m1", "g1", "Here"),
+            machine("m2", "g2", "There"),
+            machine("m3", "g3", "Closed gym machine"),
+            gone,
+        ];
+        let rows = copy_candidates(&machines, &gyms, &RecordId::new("g1"));
+        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["There"]);
+        assert!(copy_candidates(&machines, &gyms, &RecordId::new("g2")).len() == 1);
+    }
+
+    #[test]
+    fn a_copy_gets_a_free_name() {
+        let taken = vec!["Row".to_string(), "row 2".to_string()];
+        assert_eq!(unique_name("Press", &taken), "Press");
+        assert_eq!(unique_name("ROW", &taken), "ROW 3");
     }
 
     #[test]

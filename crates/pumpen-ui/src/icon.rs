@@ -134,6 +134,8 @@ pub enum IconName {
     Info,
     /// A stack of discs.
     Plates,
+    /// A map pin.
+    Pin,
 }
 
 impl IconName {
@@ -166,6 +168,9 @@ impl IconName {
                 "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2-.6-1.2.2-2.5 1.5-2.5H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01"
             }
             IconName::Info => "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
+            IconName::Pin => {
+                "M12 21s-6-5.3-6-10.5a6 6 0 0 1 12 0C18 15.7 12 21 12 21zM12 12.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"
+            }
             IconName::Plates => {
                 "M4 7c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 7v5c0 1.1 3.6 2 8 2s8-.9 8-2V7M4 12v5c0 1.1 3.6 2 8 2s8-.9 8-2v-5"
             }
@@ -262,7 +267,7 @@ pub fn Tile(
 mod tests {
     use super::{CSS, IconName};
 
-    const ALL: [IconName; 19] = [
+    const ALL: [IconName; 20] = [
         IconName::Dumbbell,
         IconName::Scan,
         IconName::List,
@@ -282,6 +287,7 @@ mod tests {
         IconName::Palette,
         IconName::Info,
         IconName::Plates,
+        IconName::Pin,
     ];
 
     #[test]

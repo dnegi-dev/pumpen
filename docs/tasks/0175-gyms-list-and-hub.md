@@ -31,4 +31,9 @@ Gyms are created in the first start, in Start workout and in Identify; no screen
 
 ## Deviations
 
-none
+- `gym::remove` did not exist yet, so this PR adds it with `gym::can_remove` and core tests.
+- One new generic icon `IconName::Pin` in `pumpen-ui` for the Gyms tile and the Location row.
+- Scanning into a gym needs the identify screen to take a wanted gym: `identify::set_next_gym`, read once. Home and the gym screens clear it, so a scan started elsewhere never picks up a stale one.
+- A copy gets a free name ("Row 2") when the gym has a machine of that name; a move is refused with a message when the target gym has the name.
+- The empty gym list has no Next "New gym" confirmation beyond the dialog; "Use my position" is a switch, and a failed fix adds the gym without a position and says so.
+- Location has "Use my position" and "Clear" as buttons of its own `Dialog`; that dialog is the confirmation.

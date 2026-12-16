@@ -1,11 +1,16 @@
 //! Sub-page Details: name, maker and model. Next "Save" saves, Back asks while edits are open.
 
 use leptos::prelude::*;
+use pumpen_core::gym::Gym;
 use pumpen_core::machine::Machine;
 use pumpen_core::person::validate_name;
 use pumpen_core::ports::{Clock, Repository};
+use pumpen_core::record::RecordId;
+use pumpen_ui::feedback::{Dialog, DialogAction};
 use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Gap, Stack};
+use pumpen_ui::menu::{MenuGroup, MenuRow};
+use pumpen_ui::text::{ButtonVariant, Text, TextVariant};
 
 use super::{Ctx, DiscardDialog, use_save_bar};
 use crate::nav::{back, show_toast};
@@ -24,6 +29,25 @@ pub(super) fn rename_machine(
     machine.name = validate_name(typed, &same_gym, Some(&machine.meta.id))
         .map_err(|e| format!("The name is not valid: {e}."))?;
     Ok(())
+}
+
+/// The reason `machine` cannot move to `target`: a live machine of that gym has its name already
+/// (ignoring case). `None` when it can move.
+fn move_conflict(machine: &Machine, target: &RecordId, all: &[Machine]) -> Option<String> {
+    let name = machine.name.trim().to_lowercase();
+    all.iter()
+        .any(|m| {
+            !m.meta.is_deleted()
+                && &m.gym == target
+                && m.meta.id != machine.meta.id
+                && m.name.trim().to_lowercase() == name
+        })
+        .then(|| {
+            format!(
+                "A machine called {} is in that gym already. Rename it first.",
+                machine.name
+            )
+        })
 }
 
 /// A typed maker or model: trimmed, `None` when empty.
@@ -86,13 +110,116 @@ pub(super) fn Details(ctx: Ctx) -> impl IntoView {
         });
     });
     let asking = use_save_bar(dirty, save);
+    let gyms: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
+    let machines: RwSignal<Vec<Machine>> = RwSignal::new(Vec::new());
+    let moving = RwSignal::new(false);
+    {
+        let state = ctx.state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            gyms.try_set(state.gyms().list().await.unwrap_or_default());
+            machines.try_set(
+                state
+                    .repository::<Machine>()
+                    .list()
+                    .await
+                    .unwrap_or_default(),
+            );
+        });
+    }
+    let gym_name = Signal::derive(move || {
+        let Some(machine) = ctx.machine.get() else {
+            return String::new();
+        };
+        gyms.with(|list| {
+            list.iter()
+                .find(|g| g.meta.id == machine.gym)
+                .map(|g| g.name.clone())
+                .unwrap_or_default()
+        })
+    });
+    let move_to = Callback::new(move |target: RecordId| {
+        moving.set(false);
+        let Some(machine) = ctx.machine.get_untracked() else {
+            return;
+        };
+        if machine.gym == target {
+            return;
+        }
+        if let Some(message) = machines.with_untracked(|all| move_conflict(&machine, &target, all))
+        {
+            return ctx.fail(message);
+        }
+        let notice = format!(
+            "Moved to {}",
+            gyms.with_untracked(|list| {
+                list.iter()
+                    .find(|g| g.meta.id == target)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_default()
+            })
+        );
+        ctx.apply(
+            &notice,
+            move |m, _| {
+                m.gym = target;
+                Ok(())
+            },
+            || {},
+        );
+    });
     view! {
         <Stack gap=Gap::Medium>
             <TextField label="Name" value=name on_input=Callback::new(move |v| name.set(v)) />
             <TextField label="Maker" value=maker on_input=Callback::new(move |v| maker.set(v)) />
             <TextField label="Model" value=model on_input=Callback::new(move |v| model.set(v)) />
+            <MenuGroup>
+                <MenuRow
+                    title="Gym"
+                    value=gym_name
+                    on_press=Callback::new(move |()| moving.set(true))
+                />
+            </MenuGroup>
         </Stack>
         <DiscardDialog asking=asking />
+        <Show when=move || moving.get()>
+            <Dialog
+                title="Move to another gym"
+                actions=vec![
+                    DialogAction::new(
+                        "Cancel",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| moving.set(false)),
+                    ),
+                ]
+            >
+                <Text variant=TextVariant::Caption>
+                    "Use this when the machine was filed under the wrong gym. Its weights and exercises go with it."
+                </Text>
+                <MenuGroup>
+                    {move || {
+                        let current = ctx.machine.get().map(|m| m.gym);
+                        let mut list = gyms.get();
+                        list.sort_by_key(|g| g.name.to_lowercase());
+                        list.into_iter()
+                            .map(|g| {
+                                let id = g.meta.id.clone();
+                                let here = Some(&g.meta.id) == current.as_ref();
+                                view! {
+                                    <MenuRow
+                                        title=g.name
+                                        chevron=false
+                                        value=Signal::stored(
+                                            if here { "Here".to_string() } else { String::new() },
+                                        )
+                                        on_press=Callback::new(move |()| move_to.run(id.clone()))
+                                    />
+                                }
+                            })
+                            .collect_view()
+                    }}
+                </MenuGroup>
+            </Dialog>
+        </Show>
     }
 }
 
@@ -129,6 +256,19 @@ mod tests {
         assert!(rename_machine(&mut m, "Press", &all).is_ok());
         assert_eq!(m.name, "Press");
         assert!(rename_machine(&mut m, "Press", &all).is_ok());
+    }
+
+    #[test]
+    fn a_machine_cannot_move_to_a_gym_that_has_its_name() {
+        let m = machine("a", "g1", "Row");
+        let all = vec![
+            m.clone(),
+            machine("b", "g2", "row"),
+            machine("c", "g3", "Press"),
+        ];
+        assert!(move_conflict(&m, &RecordId::new("g2"), &all).is_some());
+        assert!(move_conflict(&m, &RecordId::new("g3"), &all).is_none());
+        assert!(move_conflict(&m, &RecordId::new("g1"), &all).is_none());
     }
 
     #[test]
