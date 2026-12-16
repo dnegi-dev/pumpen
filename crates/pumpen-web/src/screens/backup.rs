@@ -20,6 +20,7 @@ use pumpen_core::record::{Record, RecordId, Timestamp, stores};
 use pumpen_core::settings::MachineSetting;
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::{Skip, Workout};
+use pumpen_core::workout_type::WorkoutType;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::FileInput;
 use pumpen_ui::layout::{Page, Stack};
@@ -237,7 +238,12 @@ async fn clean_up(state: &AppState) -> Result<usize, String> {
         .purge_deleted()
         .await
         .map_err(fail)?;
-    debug_assert_eq!(stores::ALL.len(), 10);
+    removed += state
+        .repository::<WorkoutType>()
+        .purge_deleted()
+        .await
+        .map_err(fail)?;
+    debug_assert_eq!(stores::ALL.len(), 11);
     Ok(removed)
 }
 

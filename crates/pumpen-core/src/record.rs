@@ -124,6 +124,7 @@ pub mod stores {
     pub const SETS: &str = "sets";
     pub const SKIPS: &str = "skips";
     pub const APP_SETTINGS: &str = "app_settings";
+    pub const WORKOUT_TYPES: &str = "workout_types";
     pub const ALL: &[&str] = &[
         PEOPLE,
         GYMS,
@@ -135,6 +136,7 @@ pub mod stores {
         SETS,
         SKIPS,
         APP_SETTINGS,
+        WORKOUT_TYPES,
     ];
 }
 
@@ -222,6 +224,6 @@ mod tests {
         let mut v = stores::ALL.to_vec();
         v.sort_unstable();
         v.dedup();
-        assert_eq!(v.len(), 10);
+        assert_eq!(v.len(), 11);
     }
 }

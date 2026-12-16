@@ -15,6 +15,7 @@ use pumpen_core::machine::Machine;
 use pumpen_core::plan::{Plan, PlanStep, add_step, move_step, remove_step, validate};
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
+use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
@@ -26,6 +27,7 @@ use pumpen_ui::wizard::StepView;
 
 use crate::nav::{IdentifyIntent, Screen, back, navigate, show_toast, use_bar};
 use crate::screens::identify::take_picked_machine;
+use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
 
 const STEP_TITLES: [&str; 4] = [
@@ -84,6 +86,7 @@ fn new_draft(state: &AppState) -> Draft {
             meta: RecordMeta::new(state.ids.new_id(), state.clock.now()),
             name: String::new(),
             steps: Vec::new(),
+            workout_type: None,
         },
         step: 0,
         exercise_names: HashMap::new(),
@@ -212,6 +215,15 @@ pub fn View() -> impl IntoView {
     let message = RwSignal::new(None::<String>);
     let deleting = RwSignal::new(None::<Plan>);
     let saving = RwSignal::new(false);
+    let own_types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
+    let adding = RwSignal::new(false);
+
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            own_types.set(workout_types::load(&state).await);
+        });
+    }
 
     {
         let state = state.clone();
@@ -251,6 +263,12 @@ pub fn View() -> impl IntoView {
             }
             let mut plan = draft.with_untracked(|d| d.plan.clone());
             plan.name = plan.name.trim().to_string();
+            // A type that was removed meanwhile is not kept.
+            if let Some(key) = plan.workout_type.as_deref()
+                && own_types.with_untracked(|own| type_name(key, own).is_none())
+            {
+                plan.workout_type = None;
+            }
             if let Err(e) = validate(&plan) {
                 message.set(Some(format!("Cannot save: {e}.")));
                 return;
@@ -322,7 +340,7 @@ pub fn View() -> impl IntoView {
     let body = {
         let state = state.clone();
         move || match step.get() {
-            0 => name_step(draft, deleting),
+            0 => name_step(draft, deleting, own_types, adding),
             1 => add_step_view(&state, draft, message),
             2 => order_step(&state, draft),
             _ => review_step(draft),
@@ -377,12 +395,38 @@ pub fn View() -> impl IntoView {
                     {body}
                 </StepView>
                 {delete_dialog}
+                <AddTypeDialog
+                    open=adding
+                    types=own_types
+                    on_added=Callback::new(move |added: WorkoutType| {
+                        draft.update(|d| d.plan.workout_type = Some(added.key().to_string()));
+                    })
+                />
             </Stack>
         </Page>
     }
 }
 
-fn name_step(draft: RwSignal<Draft>, deleting: RwSignal<Option<Plan>>) -> AnyView {
+fn name_step(
+    draft: RwSignal<Draft>,
+    deleting: RwSignal<Option<Plan>>,
+    own_types: RwSignal<Vec<WorkoutType>>,
+    adding: RwSignal<bool>,
+) -> AnyView {
+    let choices = Memo::new(move |_| own_types.with(|own| workout_types::choices(own)));
+    let labels = Signal::derive(move || {
+        choices.with(|c| c.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>())
+    });
+    let selected = Signal::derive(move || {
+        let key = draft.with(|d| d.plan.workout_type.clone());
+        // A key that no longer names a type counts as no type.
+        let key = own_types.with(|own| key.filter(|k| type_name(k, own).is_some()));
+        Some(choices.with(|c| workout_types::choice_index(c, key.as_deref())))
+    });
+    let pick = Callback::new(move |i: usize| {
+        let key = choices.with(|c| c.get(i).and_then(|(key, _)| key.clone()));
+        draft.update(|d| d.plan.workout_type = key);
+    });
     let name = Signal::derive(move || draft.with(|d| d.plan.name.clone()));
     let delete_row = move || {
         draft.with(|d| d.saved).then(|| {
@@ -412,6 +456,17 @@ fn name_step(draft: RwSignal<Draft>, deleting: RwSignal<Option<Plan>>) -> AnyVie
                     placeholder="Push day"
                 />
                 <Text variant=TextVariant::Caption>"Tap Next to add exercises."</Text>
+            </Stack>
+            <Stack>
+                <Text variant=TextVariant::Caption>"Workout type"</Text>
+                <Choice options=labels selected=selected on_select=pick />
+                <MenuGroup>
+                    <MenuRow
+                        title="Add a type"
+                        icon=IconName::Plus
+                        on_press=Callback::new(move |()| adding.set(true))
+                    />
+                </MenuGroup>
             </Stack>
             {delete_row}
         </Stack>
@@ -707,6 +762,7 @@ mod tests {
                 meta: RecordMeta::new(RecordId::new("p"), Timestamp(1)),
                 name: name.to_string(),
                 steps: (0..steps).map(step).collect(),
+                workout_type: None,
             },
             step: 0,
             exercise_names: HashMap::new(),

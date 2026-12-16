@@ -33,4 +33,9 @@ Each plan can have a workout type (for example Push, Pull, Legs). The types come
 
 ## Deviations
 
-none
+- The data format version goes from 1 to 2 with an empty conversion step. An existing database only gets the new store `workout_types` through an upgrade, and the upgrade runs only on a version change. Old v1 backups restore (the new store ends up empty). A v2 backup fixture is added to the backup tests.
+- A plan stores its type as a key: the built-in key (`push`, `pull`, `legs`, `upper`, `lower`, `full_body`) or the id of an own type. The key of a removed or unknown type counts as no type.
+- Removing an own type is a soft delete. The plans that used it are saved without a type at once.
+- The plans list row shows the type in front of the exercise count (`Push · 5 exercises`) so the count is not lost.
+- Settings has the sub-page "Workout types" (`SettingsPart::WorkoutTypes`); the row's summary is the number of own types (`Built-in` when there are none).
+- The add dialog is a shared component of `pumpen-web` (`screens/workout_types.rs`), used by the wizard and by Settings. No new `pumpen-ui` component was needed.
