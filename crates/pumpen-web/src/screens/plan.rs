@@ -2,8 +2,9 @@
 //!
 //! The plan wizard: name, then add exercises (each step identifies a machine with the identify
 //! screen and picks one of its exercises), then order and remove, then review and save. The
-//! first step also lists the saved plans, to open or delete one. The tap bar moves between
-//! steps: Back and Next and, on the last step, Save (ADR 0012).
+//! Plans screen opens it for a new plan or for a saved one (at step 1); the first step of a saved
+//! plan has a red row that deletes it. The tap bar moves between steps: Back and Next and, on
+//! the last step, Save, which goes back to the Plans screen (ADR 0012).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,12 +17,14 @@ use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
+use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
-use crate::nav::{IdentifyIntent, Screen, back, navigate, use_bar};
+use crate::nav::{IdentifyIntent, Screen, back, navigate, show_toast, use_bar};
 use crate::screens::identify::take_picked_machine;
 use crate::state::AppState;
 
@@ -55,11 +58,24 @@ struct Draft {
     exercise_names: HashMap<String, String>,
     machine_names: HashMap<String, String>,
     pending: Option<Pending>,
+    /// True when the plan was opened from the list, so it can be deleted.
+    saved: bool,
 }
 
 thread_local! {
     static SAVED: RefCell<Option<Draft>> = const { RefCell::new(None) };
     static AWAITING_PICK: Cell<bool> = const { Cell::new(false) };
+    static OPEN: RefCell<Option<Plan>> = const { RefCell::new(None) };
+}
+
+/// Makes the next wizard start empty, at the name step. Call before navigating to the wizard.
+pub(crate) fn start_new() {
+    OPEN.with(|o| *o.borrow_mut() = None);
+}
+
+/// Makes the next wizard open `plan` at step 1. Call before navigating to the wizard.
+pub(crate) fn start_with(plan: Plan) {
+    OPEN.with(|o| *o.borrow_mut() = Some(plan));
 }
 
 fn new_draft(state: &AppState) -> Draft {
@@ -73,6 +89,7 @@ fn new_draft(state: &AppState) -> Draft {
         exercise_names: HashMap::new(),
         machine_names: HashMap::new(),
         pending: None,
+        saved: false,
     }
 }
 
@@ -179,28 +196,22 @@ pub fn View() -> impl IntoView {
     // Coming back from the identify screen: continue the draft and take the picked machine.
     let awaiting = AWAITING_PICK.with(|a| a.replace(false));
     let saved = SAVED.with(|s| s.borrow_mut().take());
-    let first = match saved {
-        Some(d) if awaiting => d,
+    let opened = OPEN.with(|o| o.borrow_mut().take());
+    let first = match (saved, opened) {
+        (Some(d), _) if awaiting => d,
+        (_, Some(plan)) => {
+            let mut d = new_draft(&state);
+            d.plan = plan;
+            d.saved = true;
+            d.step = 1;
+            d
+        }
         _ => new_draft(&state),
     };
     let draft = RwSignal::new(first);
-    let plans = RwSignal::new(Vec::<Plan>::new());
     let message = RwSignal::new(None::<String>);
     let deleting = RwSignal::new(None::<Plan>);
     let saving = RwSignal::new(false);
-
-    let reload_plans = {
-        let state = state.clone();
-        move || {
-            let state = state.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let mut list = state.repository::<Plan>().list().await.unwrap_or_default();
-                list.sort_by_key(|p| p.name.to_lowercase());
-                plans.set(list);
-            });
-        }
-    };
-    reload_plans();
 
     {
         let state = state.clone();
@@ -234,7 +245,6 @@ pub fn View() -> impl IntoView {
     // Moves between steps. The right move saves on the last step.
     let save = {
         let state = state.clone();
-        let reload_plans = reload_plans.clone();
         move || {
             if saving.get_untracked() {
                 return;
@@ -247,16 +257,12 @@ pub fn View() -> impl IntoView {
             }
             plan.meta.touch(state.clock.now());
             saving.set(true);
-            let (state, reload_plans) = (state.clone(), reload_plans.clone());
+            let state = state.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 match state.repository::<Plan>().put(&plan).await {
                     Ok(()) => {
-                        let mut fresh = new_draft(&state);
-                        fresh.exercise_names = draft.with_untracked(|d| d.exercise_names.clone());
-                        fresh.machine_names = draft.with_untracked(|d| d.machine_names.clone());
-                        draft.set(fresh);
-                        reload_plans();
-                        message.set(Some(format!("Saved plan {}.", plan.name)));
+                        show_toast("Saved");
+                        back();
                     }
                     Err(e) => message.set(Some(format!("The plan could not be saved: {e}"))),
                 }
@@ -315,16 +321,8 @@ pub fn View() -> impl IntoView {
 
     let body = {
         let state = state.clone();
-        let reload_plans = reload_plans.clone();
         move || match step.get() {
-            0 => name_step(
-                &state,
-                draft,
-                plans,
-                message,
-                deleting,
-                reload_plans.clone(),
-            ),
+            0 => name_step(draft, deleting),
             1 => add_step_view(&state, draft, message),
             2 => order_step(&state, draft),
             _ => review_step(draft),
@@ -333,21 +331,21 @@ pub fn View() -> impl IntoView {
 
     let delete_dialog = {
         let state = state.clone();
-        let reload_plans = reload_plans.clone();
         move || {
             let plan = deleting.get()?;
             let confirm = {
                 let state = state.clone();
-                let reload_plans = reload_plans.clone();
                 let plan = plan.clone();
                 Callback::new(move |()| {
                     deleting.set(None);
-                    let (state, reload_plans, id) =
-                        (state.clone(), reload_plans.clone(), plan.meta.id.clone());
+                    let (state, id) = (state.clone(), plan.meta.id.clone());
                     wasm_bindgen_futures::spawn_local(async move {
                         let now = state.clock.now();
                         match state.repository::<Plan>().soft_delete(&id, now).await {
-                            Ok(()) => reload_plans(),
+                            Ok(()) => {
+                                show_toast("Plan deleted");
+                                back();
+                            }
                             Err(e) => message.set(Some(format!("Could not delete: {e}"))),
                         }
                     });
@@ -384,75 +382,38 @@ pub fn View() -> impl IntoView {
     }
 }
 
-fn name_step(
-    state: &AppState,
-    draft: RwSignal<Draft>,
-    plans: RwSignal<Vec<Plan>>,
-    message: RwSignal<Option<String>>,
-    deleting: RwSignal<Option<Plan>>,
-    reload_plans: impl Fn() + Clone + 'static,
-) -> AnyView {
-    let _ = reload_plans;
+fn name_step(draft: RwSignal<Draft>, deleting: RwSignal<Option<Plan>>) -> AnyView {
     let name = Signal::derive(move || draft.with(|d| d.plan.name.clone()));
-    let rows = {
-        let state = state.clone();
-        move || {
-            let list = plans.get();
-            if list.is_empty() {
-                return view! { <Text variant=TextVariant::Caption>"No saved plans yet."</Text> }
-                    .into_any();
-            }
-            let rows = list
-                .into_iter()
-                .map(|plan| {
-                    let open = {
-                        let (state, plan) = (state.clone(), plan.clone());
-                        Callback::new(move |()| {
-                            let (state, plan) = (state.clone(), plan.clone());
-                            wasm_bindgen_futures::spawn_local(async move {
-                                let mut opened = draft.get_untracked();
-                                opened.plan = plan;
-                                opened.pending = None;
-                                load_names(&state, &mut opened).await;
-                                opened.step = 1;
-                                draft.set(opened);
-                                message.set(None);
-                            });
+    let delete_row = move || {
+        draft.with(|d| d.saved).then(|| {
+            view! {
+                <MenuGroup>
+                    <MenuRow
+                        title="Delete plan"
+                        icon=IconName::Trash
+                        tone=RowTone::Danger
+                        on_press=Callback::new(move |()| {
+                            deleting.set(Some(draft.with_untracked(|d| d.plan.clone())))
                         })
-                    };
-                    let doomed = plan.clone();
-                    let count = plan.steps.len();
-                    view! {
-                        <ListItem
-                            title=plan.name.clone()
-                            subtitle=format!("{count} exercises, tap to open")
-                            on_press=open
-                        >
-                            <Button
-                                label="Delete"
-                                variant=ButtonVariant::Plain
-                                on_press=Callback::new(move |()| deleting.set(Some(doomed.clone())))
-                            />
-                        </ListItem>
-                    }
-                })
-                .collect_view();
-            view! { <List>{rows}</List> }.into_any()
-        }
+                    />
+                </MenuGroup>
+            }
+        })
     };
     view! {
-        <Stack>
-            <TextField
-                label="Plan name"
-                value=name
-                on_input=Callback::new(move |v: String| {
-                    draft.update(|d| d.plan.name = v);
-                })
-                placeholder="Push day"
-            />
-            <Text variant=TextVariant::Caption>"Tap Next to add exercises."</Text>
-            <Heading level=3>"Saved plans"</Heading>
-            {rows}
+        <Stack gap=Gap::Large>
+            <Stack>
+                <TextField
+                    label="Plan name"
+                    value=name
+                    on_input=Callback::new(move |v: String| {
+                        draft.update(|d| d.plan.name = v);
+                    })
+                    placeholder="Push day"
+                />
+                <Text variant=TextVariant::Caption>"Tap Next to add exercises."</Text>
+            </Stack>
+            {delete_row}
         </Stack>
     }
     .into_any()
@@ -751,6 +712,7 @@ mod tests {
             exercise_names: HashMap::new(),
             machine_names: HashMap::new(),
             pending: None,
+            saved: false,
         }
     }
 

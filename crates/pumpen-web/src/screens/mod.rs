@@ -8,6 +8,7 @@ pub mod legal;
 pub mod machine;
 pub mod machines;
 pub mod plan;
+pub mod plans;
 pub mod reminder;
 pub mod scan_setup;
 pub mod settings;

@@ -41,7 +41,7 @@ pub fn View() -> impl IntoView {
                     <Tile
                         icon=IconName::List
                         label="Plans"
-                        on_press=Callback::new(|()| navigate(Screen::PlanWizard))
+                        on_press=Callback::new(|()| navigate(Screen::Plans))
                     />
                     <Tile
                         icon=IconName::Archive

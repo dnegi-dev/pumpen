@@ -70,6 +70,8 @@ pub enum Screen {
     MachinePart(RecordId, MachinePart),
     StartWorkout,
     Workout(RecordId),
+    /// The saved plans: open one or start a new one.
+    Plans,
     PlanWizard,
     Backup,
     Settings,
@@ -491,6 +493,15 @@ mod tests {
         h.push(Screen::Backup);
         assert!(h.go_to(1));
         assert_eq!(h.current(), &Screen::Settings);
+    }
+
+    #[test]
+    fn system_back_from_the_wizard_returns_to_the_plans_list() {
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Plans);
+        h.push(Screen::PlanWizard);
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Plans);
     }
 
     #[test]
