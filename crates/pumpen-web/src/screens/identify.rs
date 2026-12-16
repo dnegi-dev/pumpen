@@ -779,10 +779,8 @@ fn LinkStep(
             return;
         }
         let (maker_text, model_text) = (maker.get_untracked(), model.get_untracked());
-        if maker_text.trim().is_empty() || model_text.trim().is_empty() {
-            error.set(Some(
-                "Type the maker and the model from the name plate.".to_string(),
-            ));
+        if maker_text.trim().is_empty() {
+            error.set(Some("Type the maker from the name plate.".to_string()));
             return;
         }
         let typed = new_exercise.get_untracked();
@@ -974,7 +972,7 @@ fn LinkStep(
                 on_input=Callback::new(move |v| maker.set(v))
             />
             <TextField
-                label="Model"
+                label="Model (optional)"
                 value=model
                 on_input=Callback::new(move |v| model.set(v))
             />
