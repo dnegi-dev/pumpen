@@ -25,4 +25,6 @@ Design: 0140, section "Machines". Needs 0142. Files: `screens/machines.rs`, `scr
 
 ## Deviations
 
-none
+- A machine whose gym is unknown is grouped under no header, not under an empty one.
+- The summary joins maker and model with " · " and leaves out a missing part.
+- The `Scan a machine` button stays on the empty state only, so a list with machines has one scan action (the bar's Scan), as the spec's empty-state rule says.
