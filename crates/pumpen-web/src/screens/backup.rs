@@ -13,6 +13,7 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::logging::{AppSettings, Set as LoggedSet};
 use pumpen_core::machine::Machine;
+use pumpen_core::muscle::MuscleGroup;
 use pumpen_core::person::Person;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
@@ -243,7 +244,12 @@ async fn clean_up(state: &AppState) -> Result<usize, String> {
         .purge_deleted()
         .await
         .map_err(fail)?;
-    debug_assert_eq!(stores::ALL.len(), 11);
+    removed += state
+        .repository::<MuscleGroup>()
+        .purge_deleted()
+        .await
+        .map_err(fail)?;
+    debug_assert_eq!(stores::ALL.len(), 12);
     Ok(removed)
 }
 

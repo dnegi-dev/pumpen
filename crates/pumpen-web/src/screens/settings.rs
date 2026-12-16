@@ -5,6 +5,7 @@
 //! workout button and the shell follow.
 
 use leptos::prelude::*;
+use pumpen_core::exercise::Exercise;
 use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
 use pumpen_core::person::HoldTime;
 use pumpen_core::plan::Plan;
@@ -614,7 +615,17 @@ fn WorkoutTypesPart(error: RwSignal<String>) -> impl IntoView {
                         .list()
                         .await
                         .map_err(|e| e.to_string())?;
-                    let changed = workout_type::remove(&mut ty, &mut plans, state.clock.now());
+                    let mut exercises = state
+                        .repository::<Exercise>()
+                        .list()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let (changed, changed_exercises) = workout_type::remove(
+                        &mut ty,
+                        &mut plans,
+                        &mut exercises,
+                        state.clock.now(),
+                    );
                     state
                         .repository::<WorkoutType>()
                         .put(&ty)
@@ -624,6 +635,13 @@ fn WorkoutTypesPart(error: RwSignal<String>) -> impl IntoView {
                         state
                             .repository::<Plan>()
                             .put(&plans[i])
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    for i in changed_exercises {
+                        state
+                            .repository::<Exercise>()
+                            .put(&exercises[i])
                             .await
                             .map_err(|e| e.to_string())?;
                     }

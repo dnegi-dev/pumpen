@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::exercise::Exercise;
 use crate::plan::Plan;
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordMeta, Timestamp, stores};
@@ -144,9 +145,14 @@ pub fn type_name<'a>(key: &str, own: &'a [WorkoutType]) -> Option<&'a str> {
         .map(|t| t.name.as_str())
 }
 
-/// Removes an own type (soft delete) and clears it from every plan that used it. Returns the
-/// indices of the plans that changed; the caller saves those.
-pub fn remove(ty: &mut WorkoutType, plans: &mut [Plan], now: Timestamp) -> Vec<usize> {
+/// Removes an own type (soft delete) and clears it from every plan and exercise that used it.
+/// Returns the indices of the plans and of the exercises that changed; the caller saves those.
+pub fn remove(
+    ty: &mut WorkoutType,
+    plans: &mut [Plan],
+    exercises: &mut [Exercise],
+    now: Timestamp,
+) -> (Vec<usize>, Vec<usize>) {
     ty.meta.soft_delete(now);
     let mut changed = Vec::new();
     for (i, plan) in plans.iter_mut().enumerate() {
@@ -156,7 +162,15 @@ pub fn remove(ty: &mut WorkoutType, plans: &mut [Plan], now: Timestamp) -> Vec<u
             changed.push(i);
         }
     }
-    changed
+    let mut changed_exercises = Vec::new();
+    for (i, exercise) in exercises.iter_mut().enumerate() {
+        if exercise.workout_types.iter().any(|k| k == ty.key()) {
+            exercise.workout_types.retain(|k| k != ty.key());
+            exercise.meta.touch(now);
+            changed_exercises.push(i);
+        }
+    }
+    (changed, changed_exercises)
 }
 
 #[cfg(test)]
@@ -171,6 +185,18 @@ mod tests {
 
     fn own(clock: &FixedClock, ids: &SeqIdSource, name: &str) -> WorkoutType {
         create(name, &[], ids, clock).unwrap()
+    }
+
+    fn exercise(id: &str, types: &[&str]) -> Exercise {
+        Exercise {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            name: id.into(),
+            kind: crate::kinds::ExerciseKind::Machine,
+            measure: crate::kinds::Measure::Weight,
+            aliases: Vec::new(),
+            muscles: Vec::new(),
+            workout_types: types.iter().map(|t| t.to_string()).collect(),
+        }
     }
 
     fn plan(id: &str, workout_type: Option<&str>) -> Plan {
@@ -239,8 +265,13 @@ mod tests {
             plan("b", Some("push")),
             plan("c", None),
         ];
-        let changed = remove(&mut arms, &mut plans, Timestamp(9));
+        let mut exercises = vec![exercise("e1", &[arms.key(), "push"]), exercise("e2", &[])];
+        let (changed, changed_exercises) =
+            remove(&mut arms, &mut plans, &mut exercises, Timestamp(9));
         assert_eq!(changed, [0]);
+        assert_eq!(changed_exercises, [0]);
+        assert_eq!(exercises[0].workout_types, ["push"]);
+        assert_eq!(exercises[0].meta.updated_at, Timestamp(9));
         assert!(arms.meta.is_deleted());
         assert_eq!(plans[0].workout_type, None);
         assert_eq!(plans[0].meta.updated_at, Timestamp(9));

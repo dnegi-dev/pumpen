@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 /// Current data format version.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Records per store name, as raw JSON.
 pub type StoreData = BTreeMap<String, Vec<serde_json::Value>>;
@@ -13,11 +13,16 @@ pub type StoreData = BTreeMap<String, Vec<serde_json::Value>>;
 pub type Step = fn(&mut StoreData);
 
 /// Registered steps; entry `i` upgrades version `i + 1` to `i + 2`.
-const STEPS: &[Step] = &[v1_to_v2];
+const STEPS: &[Step] = &[v1_to_v2, v2_to_v3];
 
 /// Version 2 adds the store `workout_types` and the optional `workout_type` of a plan. Both are
 /// optional, so no record changes; the new store is created empty when the database is written.
 fn v1_to_v2(_data: &mut StoreData) {}
+
+/// Version 3 adds the store `muscle_groups` and the optional `muscles` and `workout_types` of an
+/// exercise. All are optional, so no record changes; the new store is created empty when the
+/// database is written.
+fn v2_to_v3(_data: &mut StoreData) {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationError {

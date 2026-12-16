@@ -31,4 +31,5 @@ An exercise can say what it trains (one to three muscle groups, the first primar
 
 ## Deviations
 
-none
+- `workout_type::remove` now also takes the exercises and returns the changed plan and exercise indices as a pair (criterion 7); the Settings screen passes the exercises in and saves the changed ones.
+- The two places that build an `Exercise` in `pumpen-web` and the Backup clean-up (which purges `muscle_groups` too) got one-line changes so the workspace compiles; no screen was added.

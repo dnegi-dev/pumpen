@@ -215,6 +215,8 @@ async fn ensure_exercise(
         kind,
         measure,
         aliases: Vec::new(),
+        muscles: Vec::new(),
+        workout_types: Vec::new(),
     };
     repo.put(&exercise).await.map_err(store_error)?;
     Ok(exercise.meta.id)
