@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::text::{Button, Heading, Text, TextVariant};
+use pumpen_ui::text::{Heading, Text, TextVariant};
 
 use super::identify::set_next_machine_name;
 use crate::nav::{IdentifyIntent, Screen, history_back, navigate, use_bar};
@@ -34,7 +34,6 @@ pub fn View() -> impl IntoView {
                     on_input=Callback::new(move |v| name.set(v))
                 />
                 <Text variant=TextVariant::Caption>"Used when the code is new."</Text>
-                <Button label="Start" on_press=start />
             </Stack>
         </Page>
     }
