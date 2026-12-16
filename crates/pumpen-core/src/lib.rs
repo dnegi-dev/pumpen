@@ -7,6 +7,7 @@ pub mod backup;
 pub mod catalog;
 pub mod csv;
 pub mod exercise;
+pub mod exercise_catalog;
 pub mod geocode;
 pub mod gym;
 pub mod kinds;
