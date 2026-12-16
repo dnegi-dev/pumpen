@@ -34,4 +34,7 @@ Today an exercise can only be created on a machine's Exercises sub-page (`screen
 
 ## Deviations
 
-none
+- No new `pumpen-ui` component: the starter suggestions are `MenuRow`s in a `MenuGroup` under the name field.
+- One extra file, `screens/multi_pick.rs`: a dialog that picks several rows (what an exercise trains, its types). It only combines `pumpen-ui` components, like `AddTypeDialog` in `workout_types.rs`.
+- At three muscles, tapping a fourth does nothing; the hint in the dialog says "Up to three".
+- The Types dialog has an "Automatic" row that clears the owner's types and saves.

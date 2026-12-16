@@ -75,6 +75,12 @@ pub enum Screen {
     /// The saved plans: open one or start a new one.
     Plans,
     PlanWizard,
+    /// The exercise library, grouped by what each trains.
+    Exercises,
+    /// The form for a new exercise.
+    ExerciseNew,
+    /// The hub of one exercise.
+    Exercise(RecordId),
     /// The week plan templates: pick one to preview.
     WeekTemplates,
     /// One week plan template, by key: its days and Create plans.
