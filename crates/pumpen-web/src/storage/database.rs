@@ -375,11 +375,40 @@ async fn upgrade(
             *slot.borrow_mut() = Some(e);
         }
     });
-    let outcome = request.await;
+    // Another open page (an old tab or window) can keep the old version open and so hold the
+    // upgrade back. Report that at once instead of loading forever; the queued upgrade still
+    // runs when the other page closes.
+    let blocked = Rc::new(std::cell::Cell::new(false));
+    let flag = blocked.clone();
+    let blocked_promise = js_sys::Promise::new(&mut |resolve, _| {
+        let flag = flag.clone();
+        request.on_blocked(move |_| {
+            flag.set(true);
+            let _ = resolve.call0(&JsValue::NULL);
+        });
+    });
+    let opened = Rc::new(RefCell::new(None));
+    let slot_db = opened.clone();
+    let done = wasm_bindgen_futures::future_to_promise(async move {
+        match request.await {
+            Ok(db) => {
+                *slot_db.borrow_mut() = Some(db);
+                Ok(JsValue::NULL)
+            }
+            Err(e) => Err(JsValue::from_str(&e.to_string())),
+        }
+    });
+    let race = js_sys::Promise::race(&js_sys::Array::of2(&done, &blocked_promise));
+    let result = JsFuture::from(race).await;
+    if blocked.get() {
+        return Err(StorageError::Blocked);
+    }
     if let Some(e) = failure.borrow_mut().take() {
         return Err(e);
     }
-    Ok(outcome?)
+    result
+        .map_err(|e| StorageError::Idb(e.as_string().unwrap_or_else(|| "upgrade failed".into())))?;
+    opened.borrow_mut().take().ok_or(StorageError::Aborted)
 }
 
 /// Asks the browser to keep the data (`navigator.storage.persist()`), silently: the answer is

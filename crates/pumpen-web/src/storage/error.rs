@@ -33,7 +33,7 @@ impl std::fmt::Display for StorageError {
             StorageError::UnknownStore(s) => write!(f, "unknown store: {s}"),
             StorageError::Blocked => write!(
                 f,
-                "another open page of pumpen blocks the delete; close it, reload this page and try again"
+                "another open page of pumpen is still using the data; close every other pumpen tab or window, then reload this page"
             ),
             #[cfg(debug_assertions)]
             StorageError::Forced => write!(f, "forced failure"),
