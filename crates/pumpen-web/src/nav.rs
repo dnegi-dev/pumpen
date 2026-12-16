@@ -75,6 +75,10 @@ pub enum Screen {
     /// The saved plans: open one or start a new one.
     Plans,
     PlanWizard,
+    /// The week plan templates: pick one to preview.
+    WeekTemplates,
+    /// One week plan template, by key: its days and Create plans.
+    WeekTemplate(&'static str),
     Backup,
     Settings,
     /// One sub-page of the settings.
@@ -256,6 +260,18 @@ impl Nav {
         self.show(Slide::Forward);
     }
 
+    /// Goes back `steps` screens at once; one browser move, so no screen in between flashes.
+    fn back_by(&self, steps: usize) {
+        if steps > 0
+            && self.index.get_untracked() >= steps
+            && let Some(h) = browser_history()
+        {
+            let _ = h.go_with_delta(-(steps as i32));
+            return;
+        }
+        self.back();
+    }
+
     fn replace(&self, screen: Screen) {
         self.history.update_value(|h| h.replace(screen));
         self.show(Slide::None);
@@ -381,6 +397,11 @@ pub fn show_toast(text: impl Into<String>) {
 /// Goes back one screen, like the system back.
 pub fn back() {
     nav().back();
+}
+
+/// Goes back `steps` screens at once, like pressing the system back `steps` times.
+pub fn back_by(steps: usize) {
+    nav().back_by(steps);
 }
 
 /// Registers what the magic button's directions do on the calling screen, and clears them when

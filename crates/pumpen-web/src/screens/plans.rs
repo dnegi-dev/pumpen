@@ -6,10 +6,12 @@
 use leptos::prelude::*;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
+use pumpen_core::week_template::TEMPLATES;
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::EmptyState;
 use pumpen_ui::feedback::Banner;
+use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{PageTitle, Text};
@@ -76,6 +78,14 @@ pub fn View() -> impl IntoView {
             <Stack gap=Gap::Large>
                 <PageTitle title="Plans" />
                 {move || error.get().map(|message| view! { <Banner message=message /> })}
+                <MenuGroup>
+                    <MenuRow
+                        title="Week plan templates"
+                        icon=IconName::List
+                        value=Signal::stored(format!("{} templates", TEMPLATES.len()))
+                        on_press=Callback::new(|()| navigate(Screen::WeekTemplates))
+                    />
+                </MenuGroup>
                 {move || match plans.get() {
                     None => view! { <Text>"Loading"</Text> }.into_any(),
                     Some(list) if list.is_empty() => view! {
