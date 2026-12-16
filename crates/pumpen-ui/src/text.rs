@@ -17,6 +17,21 @@ h1.pu-heading {
   font-weight: 800;
   letter-spacing: -0.02em;
 }
+.pu-page-title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pu-space-1);
+  min-width: 0;
+}
+.pu-overline {
+  margin: 0;
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pu-muted);
+}
 .pu-text {
   margin: 0;
   font-size: var(--pu-text-body);
@@ -166,6 +181,20 @@ pub fn Heading(#[prop(default = 2)] level: u8, children: Children) -> impl IntoV
         1 => view! { <h1 class="pu-heading">{children()}</h1> }.into_any(),
         3 => view! { <h3 class="pu-heading">{children()}</h3> }.into_any(),
         _ => view! { <h2 class="pu-heading">{children()}</h2> }.into_any(),
+    }
+}
+
+/// The level-1 heading of a page with an optional small `overline` caption above it.
+#[component]
+pub fn PageTitle(
+    #[prop(into)] title: String,
+    #[prop(into, optional)] overline: Option<String>,
+) -> impl IntoView {
+    let overline_view = overline.map(|text| view! { <p class="pu-overline">{text}</p> });
+    view! {
+        <div class="pu-page-title">
+            {overline_view} <Heading level=1>{title}</Heading>
+        </div>
     }
 }
 
