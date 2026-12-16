@@ -28,6 +28,21 @@ pub enum IdentifyIntent {
     Pick,
 }
 
+/// The sub-pages of a machine, each with one job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachinePart {
+    /// Name, maker and model.
+    Details,
+    /// The linked exercises and how each is measured.
+    Exercises,
+    /// The weight list.
+    Weights,
+    /// The setting fields and the per-exercise flag.
+    Fields,
+    /// The QR texts and machine numbers.
+    Codes,
+}
+
 /// A screen of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
@@ -38,7 +53,10 @@ pub enum Screen {
     Machines,
     /// The submenu before a scan: the name for a new machine.
     ScanSetup,
+    /// The hub of one machine: a row per sub-page.
     Machine(RecordId),
+    /// One sub-page of a machine.
+    MachinePart(RecordId, MachinePart),
     StartWorkout,
     Workout(RecordId),
     PlanWizard,
@@ -106,6 +124,7 @@ pub struct Nav {
     token: StoredValue<u32>,
     bar: RwSignal<Option<Bar>>,
     bar_token: StoredValue<u32>,
+    toast: RwSignal<Option<String>>,
 }
 
 /// What a screen put on the tap bar.
@@ -155,6 +174,7 @@ impl Nav {
             token: StoredValue::new(0),
             bar: RwSignal::new(None),
             bar_token: StoredValue::new(0),
+            toast: RwSignal::new(None),
         };
         replace_entry(0);
         NAV.with(|n| n.set(Some(nav)));
@@ -173,6 +193,11 @@ impl Nav {
     /// The latest screen change, for the `Transition` that wraps the screens.
     pub fn change(&self) -> Signal<Change> {
         self.change.read_only().into()
+    }
+
+    /// The latest toast message, for the `Toast` the shell shows above the bar.
+    pub fn toast_message(&self) -> Signal<Option<String>> {
+        self.toast.read_only().into()
     }
 
     /// True when the system back or the back move has a pumpen screen to go to.
@@ -330,6 +355,12 @@ pub fn replace(screen: Screen) {
     nav().replace(screen);
 }
 
+/// Shows `text` in the toast above the bar. It outlives a screen change, so a page can say
+/// "Saved" and go back at once.
+pub fn show_toast(text: impl Into<String>) {
+    nav().toast.set(Some(text.into()));
+}
+
 /// Goes back one screen, like the system back.
 pub fn back() {
     nav().back();
@@ -422,6 +453,19 @@ mod tests {
             h.entries,
             vec![Screen::Home, Screen::Backup, Screen::StartWorkout]
         );
+    }
+
+    #[test]
+    fn system_back_from_a_machine_part_returns_to_the_hub() {
+        let id = RecordId::new("m");
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::Machines);
+        h.push(Screen::Machine(id.clone()));
+        h.push(Screen::MachinePart(id.clone(), MachinePart::Weights));
+        assert!(h.go_to(2));
+        assert_eq!(h.current(), &Screen::Machine(id));
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::Machines);
     }
 
     #[test]

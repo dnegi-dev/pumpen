@@ -1,0 +1,146 @@
+//! Sub-page Codes: the QR texts and machine numbers. Read-only; a row copies its text and
+//! says so in the toast.
+
+use leptos::prelude::*;
+use pumpen_core::machine::Identifier;
+use pumpen_ui::card::EmptyState;
+use pumpen_ui::icon::IconName;
+use pumpen_ui::menu::{MenuGroup, MenuRow};
+
+use super::Ctx;
+use crate::nav::show_toast;
+
+/// The identifiers to show: trimmed, each once (the first of equal ones), in stored order.
+pub(super) fn displayed_identifiers(identifiers: &[Identifier]) -> Vec<Identifier> {
+    let mut shown: Vec<Identifier> = Vec::new();
+    for identifier in identifiers {
+        let identifier = identifier.clone().normalized();
+        if !shown.contains(&identifier) {
+            shown.push(identifier);
+        }
+    }
+    shown
+}
+
+/// The notice after copying `text`: names its first 30 characters.
+fn copied_notice(text: &str) -> String {
+    let mut head: String = text.chars().take(30).collect();
+    if text.chars().count() > 30 {
+        head.push('\u{2026}');
+    }
+    format!("Copied: {head}")
+}
+
+/// Puts `text` on the clipboard and says so, or shows why not.
+fn copy_to_clipboard(ctx: Ctx, text: String) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let promise = web_sys::window().map(|w| w.navigator().clipboard().write_text(&text));
+        let result = match promise {
+            Some(p) => wasm_bindgen_futures::JsFuture::from(p).await.is_ok(),
+            None => false,
+        };
+        if result {
+            ctx.error.set(None);
+            show_toast(copied_notice(&text));
+        } else {
+            ctx.fail("The text could not be copied. Select it and copy it by hand.".to_string());
+        }
+    });
+}
+
+/// The list of codes, or a hint when there is none.
+#[component]
+pub(super) fn Codes(ctx: Ctx) -> impl IntoView {
+    let items = move || {
+        ctx.machine
+            .get()
+            .map(|m| displayed_identifiers(&m.identifiers))
+            .unwrap_or_default()
+    };
+    view! {
+        {move || {
+            let list = items();
+            if list.is_empty() {
+                view! {
+                    <EmptyState
+                        title="No codes yet"
+                        text="No QR text or machine number is linked yet."
+                    />
+                }
+                .into_any()
+            } else {
+                let rows = list
+                    .into_iter()
+                    .map(|identifier| {
+                        let (title, text) = match identifier {
+                            Identifier::QrText(text) => ("QR text", text),
+                            Identifier::Number(number) => ("Machine number", number),
+                        };
+                        let copy = text.clone();
+                        view! {
+                            <MenuRow
+                                title=title
+                                icon=IconName::Copy
+                                value=Signal::stored(text)
+                                chevron=false
+                                on_press=Callback::new(move |()| {
+                                    copy_to_clipboard(ctx, copy.clone())
+                                })
+                            />
+                        }
+                    })
+                    .collect_view();
+                view! {
+                    <MenuGroup footer="Tap a row to copy it.">{rows}</MenuGroup>
+                }
+                .into_any()
+            }
+        }}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_qr_text_stored_twice_shows_once() {
+        let shown = displayed_identifiers(&[
+            Identifier::QrText("ABC".into()),
+            Identifier::Number("7".into()),
+            Identifier::QrText("ABC  ".into()),
+        ]);
+        assert_eq!(
+            shown,
+            vec![
+                Identifier::QrText("ABC".into()),
+                Identifier::Number("7".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn different_qr_texts_each_show_once_in_order() {
+        let shown = displayed_identifiers(&[
+            Identifier::QrText("B".into()),
+            Identifier::QrText("A".into()),
+        ]);
+        assert_eq!(
+            shown,
+            vec![
+                Identifier::QrText("B".into()),
+                Identifier::QrText("A".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_copy_notice_names_the_first_30_characters() {
+        assert_eq!(copied_notice("short"), "Copied: short");
+        let long = "x".repeat(40);
+        assert_eq!(
+            copied_notice(&long),
+            format!("Copied: {}\u{2026}", "x".repeat(30))
+        );
+    }
+}
