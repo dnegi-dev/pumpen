@@ -44,6 +44,40 @@ pub const CSS: &str = r##"
 .pu-menu-rows > .pu-menu-row + .pu-menu-row {
   box-shadow: inset 0 1px 0 var(--pu-border);
 }
+.pu-menu-rows > .pu-menu-split + .pu-menu-split {
+  box-shadow: inset 0 1px 0 var(--pu-border);
+}
+.pu-menu-split {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.pu-menu-split > .pu-menu-row {
+  flex: 1 1 auto;
+  width: auto;
+}
+.pu-menu-side {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 3.5rem;
+  border: 0;
+  border-left: 1px solid var(--pu-border);
+  background: transparent;
+  color: var(--pu-danger);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pu-menu-side:active {
+  background: var(--pu-accent-tint);
+}
+.pu-menu-side:focus-visible {
+  outline: 3px solid var(--pu-outline);
+  outline-offset: -3px;
+}
 .pu-menu-row {
   box-sizing: border-box;
   display: flex;
@@ -242,6 +276,40 @@ pub fn MenuRow(
         <button type="button" class=tone.class() on:click=move |_| on_press.run(())>
             {icon_view} <span class="pu-menu-title">{title}</span> {value_view} {chevron_view}
         </button>
+    }
+}
+
+/// A `MenuRow` with a second, separate icon button at its right edge (for example to remove the
+/// row). Tapping the row runs `on_press`; only the icon button runs `on_side`. `side_label` is
+/// the accessible name of the icon button.
+#[component]
+pub fn SplitMenuRow(
+    #[prop(into)] title: String,
+    on_press: Callback<()>,
+    on_side: Callback<()>,
+    side_icon: IconName,
+    #[prop(into)] side_label: String,
+    value: Signal<String>,
+    icon: IconName,
+) -> impl IntoView {
+    view! {
+        <div class="pu-menu-split">
+            <MenuRow
+                title=title
+                on_press=on_press
+                value=value
+                icon=icon
+                chevron=false
+            />
+            <button
+                type="button"
+                class="pu-menu-side"
+                aria-label=side_label
+                on:click=move |_| on_side.run(())
+            >
+                <Icon name=side_icon size=IconSize::Small />
+            </button>
+        </div>
     }
 }
 
