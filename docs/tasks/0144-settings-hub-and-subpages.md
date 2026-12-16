@@ -28,4 +28,6 @@ Design: 0140, section "Settings (hub)". Needs 0142 and runs after 0143 in chain 
 
 ## Deviations
 
-none
+- "Delete all data" is a red row inside the Data group (as in the design's tree), not in a group of its own.
+- The hub reads the appearance and size from storage when it opens, so the summary shows them after a quick Back only once the save has finished (a few milliseconds).
+- Not verified: the hidden For the person group without a person (the first start always creates one before Settings can be opened); the code only renders the group when a person is active.

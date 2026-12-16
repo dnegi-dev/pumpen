@@ -1,19 +1,22 @@
-//! Screen `settings`. Owned by task #93.
+//! Screen `settings`. Owned by task #93, a hub with sub-pages since task #144.
 //!
-//! The settings of the active person: for now the hold time of the magic button. A change is
-//! saved at once (ADR 0003) and also set on `state.hold_time`, so the workout button follows.
+//! The hub lists the groups For the person, App, Data and About, each row with a summary. A
+//! change on a sub-page is saved at once (ADR 0003) and also set on the shared state, so the
+//! workout button and the shell follow.
 
 use leptos::prelude::*;
 use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
-use pumpen_core::person::{HoldTime, Person};
+use pumpen_core::person::HoldTime;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField, ValueField};
-use pumpen_ui::layout::{ColorScheme, Page, Stack, set_color_scheme, set_ui_scale};
-use pumpen_ui::text::{Button, ButtonVariant, Heading, Text, TextVariant};
+use pumpen_ui::layout::{ColorScheme, Gap, Page, Stack, set_color_scheme, set_ui_scale};
+use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
-use crate::nav::{Screen, navigate, use_next};
+use crate::nav::{Nav, Screen, SettingsPart, navigate};
 use crate::state::AppState;
 
 /// Saves `hold` on the active person and on the shared state. Returns an error text on failure.
@@ -139,33 +142,276 @@ async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(),
     repo.put(&settings).await.map_err(|e| e.to_string())
 }
 
-/// Settings: the active person's hold time and the build.
+/// The label of a color mode.
+fn color_mode_label(mode: ColorMode) -> &'static str {
+    match mode {
+        ColorMode::Auto => "Auto",
+        ColorMode::Dark => "Dark",
+        ColorMode::Light => "Light",
+    }
+}
+
+/// The label of a navigation style.
+fn nav_style_label(style: NavStyle) -> &'static str {
+    match style {
+        NavStyle::Bar => "Bar",
+        NavStyle::FloatingHeld => "Round button, held",
+        NavStyle::FloatingInstant => "Round button, instant",
+    }
+}
+
+/// The summary of the Display row, for example `Auto · 100 %`.
+fn display_summary(mode: ColorMode, scale: UiScale) -> String {
+    format!("{} \u{b7} {} %", color_mode_label(mode), scale.percent())
+}
+
+/// The caption that explains one navigation style.
+fn nav_caption(style: NavStyle) -> &'static str {
+    match style {
+        NavStyle::Bar => "Back and Next at the bottom, one tap.",
+        NavStyle::FloatingHeld => "Drag to Back (left) or Next (right) and hold for the hold time.",
+        NavStyle::FloatingInstant => "Drag to Back or Next and let go, no hold.",
+    }
+}
+
+/// The phone-wide appearance values, loaded in the background.
+fn load_look(state: &AppState) -> (RwSignal<ColorMode>, RwSignal<UiScale>) {
+    let color_mode = RwSignal::new(ColorMode::Auto);
+    let ui_scale = RwSignal::new(UiScale::default());
+    let state = state.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(settings) = load_app_settings(&state).await {
+            color_mode.set(settings.color_mode);
+            ui_scale.set(settings.ui_scale);
+        }
+    });
+    (color_mode, ui_scale)
+}
+
+/// The settings hub: groups of rows with a summary each. A row opens a sub-page, or an action.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
-    use_next(Signal::stored(None));
     let state = expect_context::<AppState>();
-    let error = RwSignal::new(String::new());
     let person = state.active_person;
     let hold = state.hold_time;
-    let transition = state.screen_transition;
-    let motion_state = state.clone();
-    let nav_state = state.clone();
     let nav_style = state.nav_style;
+    let (color_mode, ui_scale) = load_look(&state);
+    let delete_state = StoredValue::new_local(state);
+    let asking = RwSignal::new(false);
+    let typed = RwSignal::new(String::new());
+    let reset_error = RwSignal::new(String::new());
+    let not_confirmed = Signal::derive(move || !confirms_delete(&typed.get()));
+    let close = Callback::new(move |()| {
+        asking.set(false);
+        typed.set(String::new());
+        reset_error.set(String::new());
+    });
+    let run_delete = Callback::new(move |()| {
+        reset_error.set(String::new());
+        let state = delete_state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = delete_all_data(&state).await {
+                reset_error.set(format!("Nothing was deleted: {e}"));
+            }
+        });
+    });
+    let open = |part: SettingsPart| Callback::new(move |()| navigate(Screen::SettingsPart(part)));
+    view! {
+        <Page scroll=true>
+            <Stack gap=Gap::Large>
+                <PageTitle title="Settings" />
+                {move || {
+                    person
+                        .get()
+                        .map(|p| {
+                            view! {
+                                <MenuGroup header=format!("For {}", p.name)>
+                                    <MenuRow
+                                        title="Hold time"
+                                        icon=IconName::Timer
+                                        value=Signal::derive(move || format!("{} ms", hold.get()))
+                                        on_press=open(SettingsPart::HoldTime)
+                                    />
+                                </MenuGroup>
+                            }
+                        })
+                }}
+                <MenuGroup header="App">
+                    <MenuRow
+                        title="Display"
+                        icon=IconName::Palette
+                        value=Signal::derive(move || {
+                            display_summary(color_mode.get(), ui_scale.get())
+                        })
+                        on_press=open(SettingsPart::Display)
+                    />
+                    <MenuRow
+                        title="Navigation"
+                        icon=IconName::List
+                        value=Signal::derive(move || nav_style_label(nav_style.get()).to_string())
+                        on_press=open(SettingsPart::Navigation)
+                    />
+                </MenuGroup>
+                <MenuGroup header="Data">
+                    <MenuRow
+                        title="Backup and restore"
+                        icon=IconName::Archive
+                        on_press=Callback::new(|()| navigate(Screen::Backup))
+                    />
+                    <MenuRow
+                        title="Delete all data"
+                        icon=IconName::Trash
+                        tone=RowTone::Danger
+                        on_press=Callback::new(move |()| asking.set(true))
+                    />
+                </MenuGroup>
+                <MenuGroup
+                    header="About"
+                    footer=format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))
+                >
+                    <MenuRow
+                        title="Privacy notice"
+                        icon=IconName::Info
+                        on_press=Callback::new(|()| navigate(Screen::Privacy))
+                    />
+                    <MenuRow
+                        title="Imprint"
+                        icon=IconName::Info
+                        on_press=Callback::new(|()| navigate(Screen::Imprint))
+                    />
+                </MenuGroup>
+            </Stack>
+            <Show when=move || asking.get()>
+                <Dialog
+                    title="Delete all data?"
+                    actions=vec![
+                        DialogAction::new("Cancel", ButtonVariant::Plain, close),
+                        DialogAction::new("Delete everything", ButtonVariant::Danger, run_delete)
+                            .disabled(not_confirmed),
+                    ]
+                >
+                    <Text>
+                        "All people, gyms, machines, plans, workouts and settings on this phone are deleted. This cannot be undone."
+                    </Text>
+                    <Button
+                        label="Export a backup first"
+                        variant=ButtonVariant::Tonal
+                        on_press=Callback::new(move |()| {
+                            close.run(());
+                            navigate(Screen::Backup);
+                        })
+                    />
+                    <TextField
+                        label="Type DELETE to confirm"
+                        value=typed
+                        on_input=Callback::new(move |v| typed.set(v))
+                    />
+                    <Show when=move || !reset_error.with(String::is_empty)>
+                        <Banner message=reset_error.get() />
+                    </Show>
+                </Dialog>
+            </Show>
+        </Page>
+    }
+}
 
-    let delete_state = StoredValue::new_local(state.clone());
-    let hold_state = state.clone();
+/// One sub-page of the settings, chosen by the current screen.
+#[allow(non_snake_case)]
+pub fn Part() -> impl IntoView {
+    let part = use_context::<Nav>()
+        .and_then(|nav| match nav.screen().get_untracked() {
+            Screen::SettingsPart(part) => Some(part),
+            _ => None,
+        })
+        .unwrap_or(SettingsPart::Display);
+    let title = match part {
+        SettingsPart::HoldTime => "Hold time",
+        SettingsPart::Display => "Display",
+        SettingsPart::Navigation => "Navigation",
+    };
+    let error = RwSignal::new(String::new());
+    view! {
+        <Page scroll=true>
+            <Stack gap=Gap::Large>
+                <PageTitle title=title overline="Settings" />
+                {match part {
+                    SettingsPart::HoldTime => view! { <HoldTimePart error=error /> }.into_any(),
+                    SettingsPart::Display => view! { <DisplayPart error=error /> }.into_any(),
+                    SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
+                }}
+                <Show when=move || !error.with(String::is_empty)>
+                    <Banner message=error.get() />
+                </Show>
+            </Stack>
+        </Page>
+    }
+}
+
+/// How long the round button is held, for the active person.
+#[component]
+fn HoldTimePart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let person = state.active_person;
+    let hold = state.hold_time;
     let apply = Callback::new(move |value: HoldTime| {
         error.set(String::new());
-        let state = hold_state.clone();
+        let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save(state, value).await {
                 error.set(format!("The hold time could not be saved: {e}"));
             }
         });
     });
+    let labels = Signal::stored(
+        HoldTime::steps()
+            .into_iter()
+            .map(|h| format!("{} ms", h.millis()))
+            .collect::<Vec<_>>(),
+    );
+    let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
+    let custom = Signal::derive(move || format!("{} ms", hold.get()));
+    view! {
+        <Show
+            when=move || person.with(Option::is_some)
+            fallback=|| view! {
+                <Text>"Add a person first. The settings belong to a person."</Text>
+            }
+        >
+            <Stack>
+                <Text variant=TextVariant::Caption>
+                    "How long the round button in the workout is held to confirm a move."
+                </Text>
+                <ValueField
+                    labels=labels
+                    selected=selected
+                    custom_label=custom
+                    inputmode="numeric"
+                    decrease_label="Shorter"
+                    increase_label="Longer"
+                    on_change=Callback::new(move |i| apply.run(HoldTime::from_step(i)))
+                    on_edit=Callback::new(move |text: String| {
+                        if let Some(value) = HoldTime::parse_clamped(&text) {
+                            apply.run(value);
+                        }
+                    })
+                />
+                <Button
+                    label="Reset"
+                    variant=ButtonVariant::Tonal
+                    disabled=Signal::derive(move || hold.get() == HoldTime::DEFAULT_MS)
+                    on_press=Callback::new(move |()| apply.run(HoldTime::default()))
+                />
+            </Stack>
+        </Show>
+    }
+}
 
-    let color_mode = RwSignal::new(ColorMode::Auto);
-    let ui_scale = RwSignal::new(UiScale::default());
+/// Appearance, size and motion. Each choice applies at once.
+#[component]
+fn DisplayPart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let transition = state.screen_transition;
+    let (color_mode, ui_scale) = load_look(&state);
     let pick_scale = {
         let state = state.clone();
         Callback::new(move |i: usize| {
@@ -188,15 +434,6 @@ pub fn View() -> impl IntoView {
             .collect::<Vec<_>>(),
     );
     let scale_selected = Signal::derive(move || Some(ui_scale.get().step_index()));
-    {
-        let state = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Ok(settings) = load_app_settings(&state).await {
-                color_mode.set(settings.color_mode);
-                ui_scale.set(settings.ui_scale);
-            }
-        });
-    }
     let pick_mode = {
         let state = state.clone();
         Callback::new(move |i: usize| {
@@ -219,32 +456,6 @@ pub fn View() -> impl IntoView {
     ]);
     let mode_selected =
         Signal::derive(move || COLOR_MODES.iter().position(|m| *m == color_mode.get()));
-
-    let labels: Vec<String> = HoldTime::steps()
-        .into_iter()
-        .map(|h| format!("{} ms", h.millis()))
-        .collect();
-    let labels = Signal::stored(labels);
-    let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
-    let custom = Signal::derive(move || format!("{} ms", hold.get()));
-    let asking = RwSignal::new(false);
-    let typed = RwSignal::new(String::new());
-    let reset_error = RwSignal::new(String::new());
-    let not_confirmed = Signal::derive(move || !confirms_delete(&typed.get()));
-    let close = Callback::new(move |()| {
-        asking.set(false);
-        typed.set(String::new());
-        reset_error.set(String::new());
-    });
-    let run_delete = Callback::new(move |()| {
-        reset_error.set(String::new());
-        let state = delete_state.get_value();
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = delete_all_data(&state).await {
-                reset_error.set(format!("Nothing was deleted: {e}"));
-            }
-        });
-    });
     let motion_options = Signal::stored(vec!["Slide".to_string(), "Off".to_string()]);
     let motion_selected = Signal::derive(move || {
         Some(match transition.get() {
@@ -252,28 +463,59 @@ pub fn View() -> impl IntoView {
             ScreenTransition::Off => 1,
         })
     });
-    let apply_motion = Callback::new({
-        move |i: usize| {
-            let value = if i == 0 {
-                ScreenTransition::Slide
-            } else {
-                ScreenTransition::Off
-            };
-            // Applied at once; the save follows.
-            transition.set(value);
-            error.set(String::new());
-            let state = motion_state.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let Err(e) = save_transition(state, value).await {
-                    error.set(format!("The motion setting could not be saved: {e}"));
-                }
-            });
-        }
+    let apply_motion = Callback::new(move |i: usize| {
+        let value = if i == 0 {
+            ScreenTransition::Slide
+        } else {
+            ScreenTransition::Off
+        };
+        // Applied at once; the save follows.
+        transition.set(value);
+        error.set(String::new());
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_transition(state, value).await {
+                error.set(format!("The motion setting could not be saved: {e}"));
+            }
+        });
     });
+    view! {
+        <Section title="Appearance">
+            <Stack>
+                <Text variant=TextVariant::Caption>
+                    "Auto follows the phone. Dark and Light stay as chosen."
+                </Text>
+                <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
+            </Stack>
+        </Section>
+        <Section title="Size">
+            <Stack>
+                <Text variant=TextVariant::Caption>
+                    "Makes text, buttons and spacing larger or smaller. The change shows at once."
+                </Text>
+                <Choice options=scale_labels selected=scale_selected on_select=pick_scale />
+            </Stack>
+        </Section>
+        <Section title="Motion">
+            <Stack>
+                <Text variant=TextVariant::Caption>
+                    "How screens change. With the system setting for less motion, they always change at once."
+                </Text>
+                <Choice options=motion_options selected=motion_selected on_select=apply_motion />
+            </Stack>
+        </Section>
+    }
+}
+
+/// How Back and Next work outside the workout, with one caption for the selected option.
+#[component]
+fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let nav_style = state.nav_style;
     let nav_options = Signal::stored(vec![
-        "Bar".to_string(),
-        "Round button, held".to_string(),
-        "Round button, instant".to_string(),
+        nav_style_label(NavStyle::Bar).to_string(),
+        nav_style_label(NavStyle::FloatingHeld).to_string(),
+        nav_style_label(NavStyle::FloatingInstant).to_string(),
     ]);
     let nav_selected = Signal::derive(move || {
         Some(match nav_style.get() {
@@ -291,175 +533,50 @@ pub fn View() -> impl IntoView {
         // Applied at once; the save follows.
         nav_style.set(value);
         error.set(String::new());
-        let state = nav_state.clone();
+        let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save_nav_style(state, value).await {
                 error.set(format!("The navigation style could not be saved: {e}"));
             }
         });
     });
-    let name = move |p: Option<Person>| p.map(|p| p.name).unwrap_or_default();
-
     view! {
-        <Page scroll=true>
-            <Stack>
-                <Heading level=1>"Settings"</Heading>
-                <Show
-                    when=move || person.with(Option::is_some)
-                    fallback=|| view! {
-                        <Text>"Add a person first. The settings belong to a person."</Text>
-                    }
-                >
-                    <Text variant=TextVariant::Caption>
-                        {move || format!("For {}", name(person.get()))}
-                    </Text>
-                    <Section title="Hold time">
-                        <Stack>
-                            <Text variant=TextVariant::Caption>
-                                "How long the round button in the workout is held to confirm a move."
-                            </Text>
-                            <ValueField
-                                labels=labels
-                                selected=selected
-                                custom_label=custom
-                                inputmode="numeric"
-                                decrease_label="Shorter"
-                                increase_label="Longer"
-                                on_change=Callback::new(move |i| apply.run(HoldTime::from_step(i)))
-                                on_edit=Callback::new(move |text: String| {
-                                    if let Some(value) = HoldTime::parse_clamped(&text) {
-                                        apply.run(value);
-                                    }
-                                })
-                            />
-                            <Button
-                                label="Reset"
-                                variant=ButtonVariant::Tonal
-                                disabled=Signal::derive(move || hold.get() == HoldTime::DEFAULT_MS)
-                                on_press=Callback::new(move |()| apply.run(HoldTime::default()))
-                            />
-                        </Stack>
-                    </Section>
-                </Show>
-                <Section title="Appearance">
-                    <Stack>
-                        <Text variant=TextVariant::Caption>
-                            "Auto follows the phone. Dark and Light stay as chosen."
-                        </Text>
-                        <Choice options=mode_labels selected=mode_selected on_select=pick_mode />
-                    </Stack>
-                </Section>
-                <Section title="Size">
-                    <Stack>
-                        <Text variant=TextVariant::Caption>
-                            "Makes text, buttons and spacing larger or smaller. The change shows at once."
-                        </Text>
-                        <Choice options=scale_labels selected=scale_selected on_select=pick_scale />
-                    </Stack>
-                </Section>
-                <Section title="Navigation">
-                    <Stack>
-                        <Text variant=TextVariant::Caption>
-                            "Outside the workout. The workout always uses the round button."
-                        </Text>
-                        <Choice
-                            options=nav_options
-                            selected=nav_selected
-                            on_select=apply_nav
-                        />
-                        <Text variant=TextVariant::Caption>
-                            "Bar: Back and Next at the bottom, one tap."
-                        </Text>
-                        <Text variant=TextVariant::Caption>
-                            "Round button, held: drag to Back (left) or Next (right) and hold for the hold time."
-                        </Text>
-                        <Text variant=TextVariant::Caption>
-                            "Round button, instant: drag to Back or Next and let go, no hold."
-                        </Text>
-                    </Stack>
-                </Section>
-                <Section title="Motion">
-                    <Stack>
-                        <Text variant=TextVariant::Caption>
-                            "How screens change. With the system setting for less motion, they always change at once."
-                        </Text>
-                        <Choice
-                            options=motion_options
-                            selected=motion_selected
-                            on_select=apply_motion
-                        />
-                    </Stack>
-                </Section>
-                <Show when=move || !error.with(String::is_empty)>
-                    <Banner message=error.get() />
-                </Show>
-                <Section title="About">
-                    <Stack>
-                        <Button
-                            label="Privacy notice"
-                            variant=ButtonVariant::Tonal
-                            on_press=Callback::new(|()| navigate(Screen::Privacy))
-                        />
-                        <Button
-                            label="Imprint"
-                            variant=ButtonVariant::Tonal
-                            on_press=Callback::new(|()| navigate(Screen::Imprint))
-                        />
-                    </Stack>
-                </Section>
-                <Section title="Danger zone">
-                    <Stack>
-                        <Text variant=TextVariant::Caption>
-                            "Removes every person, gym, machine, plan and workout from this phone."
-                        </Text>
-                        <Button
-                            label="Delete all data"
-                            variant=ButtonVariant::Danger
-                            on_press=Callback::new(move |()| asking.set(true))
-                        />
-                    </Stack>
-                </Section>
-                <Show when=move || asking.get()>
-                    <Dialog
-                        title="Delete all data?"
-                        actions=vec![
-                            DialogAction::new("Cancel", ButtonVariant::Plain, close),
-                            DialogAction::new("Delete everything", ButtonVariant::Danger, run_delete)
-                                .disabled(not_confirmed),
-                        ]
-                    >
-                        <Text>
-                            "All people, gyms, machines, plans, workouts and settings on this phone are deleted. This cannot be undone."
-                        </Text>
-                        <Button
-                            label="Export a backup first"
-                            variant=ButtonVariant::Tonal
-                            on_press=Callback::new(move |()| {
-                                close.run(());
-                                navigate(Screen::Backup);
-                            })
-                        />
-                        <TextField
-                            label="Type DELETE to confirm"
-                            value=typed
-                            on_input=Callback::new(move |v| typed.set(v))
-                        />
-                        <Show when=move || !reset_error.with(String::is_empty)>
-                            <Banner message=reset_error.get() />
-                        </Show>
-                    </Dialog>
-                </Show>
-                <Text variant=TextVariant::Caption>
-                    {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
-                </Text>
-            </Stack>
-        </Page>
+        <Stack>
+            <Text variant=TextVariant::Caption>
+                "Outside the workout. The workout always uses the round button."
+            </Text>
+            <Choice options=nav_options selected=nav_selected on_select=apply_nav />
+            <Text variant=TextVariant::Caption>{move || nav_caption(nav_style.get())}</Text>
+        </Stack>
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::confirms_delete;
+    use super::*;
+
+    #[test]
+    fn display_summary_reads_mode_and_size() {
+        assert_eq!(
+            display_summary(ColorMode::Auto, UiScale::default()),
+            format!("Auto \u{b7} {} %", UiScale::default().percent())
+        );
+    }
+
+    #[test]
+    fn every_nav_style_has_its_own_label_and_caption() {
+        let styles = [
+            NavStyle::Bar,
+            NavStyle::FloatingHeld,
+            NavStyle::FloatingInstant,
+        ];
+        for a in styles {
+            for b in styles {
+                assert_eq!(a == b, nav_style_label(a) == nav_style_label(b));
+                assert_eq!(a == b, nav_caption(a) == nav_caption(b));
+            }
+        }
+    }
 
     #[test]
     fn only_the_exact_word_confirms() {
