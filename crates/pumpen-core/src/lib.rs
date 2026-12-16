@@ -2,6 +2,7 @@
 //!
 //! Every module below is owned by one task and starts empty; see `docs/tasks/v0.1-plan.md`.
 
+pub mod adapt;
 pub mod backup;
 pub mod catalog;
 pub mod csv;

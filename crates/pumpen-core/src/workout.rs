@@ -55,6 +55,9 @@ pub struct Step {
     pub machine: Option<RecordId>,
     pub target_sets: u32,
     pub target_reps: u32,
+    /// The exercise this step replaced at this gym. `None` for a step as planned.
+    #[serde(default)]
+    pub replaces: Option<RecordId>,
 }
 
 /// A person's stay in a workout. A person who leaves and joins again gets a new entry.
@@ -98,10 +101,13 @@ impl Record for Workout {
 impl Workout {
     /// A new running workout. Its steps are copies of the plan's steps with new ids, so later
     /// edits to the plan do not change it. The group joins at the start, in the given order;
-    /// a person listed twice joins once.
+    /// a person listed twice joins once. `machines` holds the machine per plan step, as
+    /// [`crate::adapt::resolve`] gives it: a plan step's own machine is never copied, so a machine
+    /// of another gym cannot end up in the workout. A missing entry means no machine.
     pub fn start(
         gym: RecordId,
         plan: Option<&Plan>,
+        machines: &[Option<RecordId>],
         group: &[RecordId],
         ids: &dyn IdSource,
         clock: &dyn Clock,
@@ -110,12 +116,14 @@ impl Workout {
         let steps = plan.map_or_else(Vec::new, |plan| {
             plan.steps
                 .iter()
-                .map(|s| Step {
+                .enumerate()
+                .map(|(i, s)| Step {
                     id: ids.new_id(),
                     exercise: s.exercise.clone(),
-                    machine: s.machine.clone(),
+                    machine: machines.get(i).cloned().flatten(),
                     target_sets: s.target_sets,
                     target_reps: s.target_reps,
+                    replaces: None,
                 })
                 .collect()
         });
@@ -167,6 +175,7 @@ impl Workout {
             machine: step.machine,
             target_sets: step.target_sets,
             target_reps: step.target_reps,
+            replaces: None,
         });
         self.meta.touch(clock.now());
         Ok(())
@@ -340,7 +349,11 @@ mod tests {
     fn start_with_group(plan: Option<&Plan>, group: &[RecordId]) -> (Workout, SeqIdSource) {
         let ids = SeqIdSource::new();
         let clock = FixedClock::new(Timestamp(100));
-        (Workout::start(id("gym-1"), plan, group, &ids, &clock), ids)
+        let machines = vec![None; plan.map_or(0, |p| p.steps.len())];
+        (
+            Workout::start(id("gym-1"), plan, &machines, group, &ids, &clock),
+            ids,
+        )
     }
 
     #[test]
@@ -356,6 +369,30 @@ mod tests {
         assert_eq!(workout.steps.len(), 3);
         assert_eq!(workout.steps[0].exercise, id("a"));
         assert_eq!(workout.steps[2].exercise, id("c"));
+    }
+
+    #[test]
+    fn start_takes_the_resolved_machines_never_the_plan_steps_own() {
+        let mut step = plan_step("a");
+        step.machine = Some(id("machine-elsewhere"));
+        let plan = plan_with(vec![step, plan_step("b"), plan_step("c")]);
+        let (ids, clock) = (SeqIdSource::new(), FixedClock::new(Timestamp(100)));
+        let resolved = [None, Some(id("here"))];
+        let w = Workout::start(id("gym-1"), Some(&plan), &resolved, &[], &ids, &clock);
+        assert_eq!(w.steps[0].machine, None);
+        assert_eq!(w.steps[1].machine, Some(id("here")));
+        assert_eq!(w.steps[2].machine, None);
+        assert!(w.steps.iter().all(|s| s.replaces.is_none()));
+    }
+
+    #[test]
+    fn a_workout_saved_without_replaces_still_loads() {
+        let json = serde_json::json!({
+            "id": "w1", "updated_at": 1, "gym": "g", "started_at": 1,
+            "steps": [{"id": "s1", "exercise": "e1", "target_sets": 3, "target_reps": 10}]
+        });
+        let w: Workout = serde_json::from_value(json).unwrap();
+        assert_eq!(w.steps[0].replaces, None);
     }
 
     #[test]

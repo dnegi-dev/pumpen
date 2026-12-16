@@ -4,8 +4,11 @@
 //! bar's Next starts the workout (ADR 0012).
 
 use leptos::prelude::*;
+use pumpen_core::adapt;
+use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
 use pumpen_core::logging::AppSettings;
+use pumpen_core::machine::Machine;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
@@ -78,6 +81,8 @@ struct Loaded {
     people: Vec<Person>,
     gyms: Vec<Gym>,
     plans: Vec<Plan>,
+    exercises: Vec<Exercise>,
+    machines: Vec<Machine>,
     last_gym: Option<RecordId>,
 }
 
@@ -85,6 +90,16 @@ async fn load(state: &AppState) -> Loaded {
     let people = state.people().list().await.unwrap_or_default();
     let gyms = state.gyms().list().await.unwrap_or_default();
     let plans = state.repository::<Plan>().list().await.unwrap_or_default();
+    let exercises = state
+        .repository::<Exercise>()
+        .list()
+        .await
+        .unwrap_or_default();
+    let machines = state
+        .repository::<Machine>()
+        .list()
+        .await
+        .unwrap_or_default();
     let settings = state
         .repository::<AppSettings>()
         .list()
@@ -94,6 +109,8 @@ async fn load(state: &AppState) -> Loaded {
         people,
         gyms,
         plans,
+        exercises,
+        machines,
         last_gym: settings.into_iter().next().and_then(|s| s.last_gym),
     }
 }
@@ -261,7 +278,19 @@ pub fn View() -> impl IntoView {
             let chosen_plan = plan
                 .get_untracked()
                 .and_then(|id| data.plans.iter().find(|p| p.meta.id == id));
-            let workout = Workout::start(gym.clone(), chosen_plan, &ids, &state.ids, &state.clock);
+            // Each step gets the machine of this gym that has its exercise, never one of another gym.
+            let resolved = chosen_plan.map_or_else(Vec::new, |plan| {
+                let fits = adapt::fit_plan(plan, &gym, &data.exercises, &data.machines);
+                adapt::resolve(plan, &fits)
+            });
+            let workout = Workout::start(
+                gym.clone(),
+                chosen_plan,
+                &resolved,
+                &ids,
+                &state.ids,
+                &state.clock,
+            );
             // The person in the middle leads the workout if they are in the group.
             let lead = data
                 .people
