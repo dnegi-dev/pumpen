@@ -32,4 +32,8 @@ There is no week concept today: plans are standalone ([0145](0145-plans-list-scr
 
 ## Deviations
 
-none
+- The summary of a template ("4 days, Upper and Lower") is the footer under its row, with one group per template. As the row value it was cut off at 390 px width.
+- The row "Week plan templates" is the first group of the plans list, so it is visible without scrolling. Its summary is the number of templates.
+- Plans from a template have no steps, so they do not pass the plan rules (at least one step). They are saved directly, not through `plan::create`. The wizard asks for an exercise before it saves such a plan again. Starting a workout with an empty plan gives a workout without steps, as with "No plan".
+- After "Create plans" the app goes back two screens at once (`nav::back_by`) to the Plans list, which reloads and shows the new plans and the "Saved" toast.
+- The template names are "Full body", "Upper / Lower", "Push / Pull / Legs" and "Push / Pull / Legs, twice"; the labels of the six-day template are Push A, Pull A, Legs A, Push B, Pull B, Legs B.

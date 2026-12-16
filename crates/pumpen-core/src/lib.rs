@@ -21,6 +21,7 @@ pub mod record;
 pub mod settings;
 pub mod testing;
 pub mod units;
+pub mod week_template;
 pub mod weights;
 pub mod workout;
 pub mod workout_type;
