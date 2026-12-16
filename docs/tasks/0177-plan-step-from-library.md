@@ -26,4 +26,5 @@ The wizard's step "Add exercises" (`screens/plan.rs`) adds a step only by identi
 
 ## Deviations
 
-none
+- The "Scan or type a machine" button is now the plain (secondary) one, and a caption explains both paths.
+- The dialog reuses the grouping of the Exercises list (`exercises::group_by_muscle`), so its group headers and order are the same.
