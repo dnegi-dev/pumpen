@@ -1,19 +1,46 @@
-//! Screen `home`. Owned by task #37.
+//! Screen `home`. Owned by task #37, reworked by task #146.
+//!
+//! The hero tile Start workout, tiles Machines and Plans with a count each, and one Settings row.
 
 use leptos::prelude::*;
+use pumpen_core::machine::Machine;
+use pumpen_core::plan::Plan;
+use pumpen_core::ports::Repository;
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::icon::{IconName, Tile, TileGrid};
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::text::{Heading, Text, TextVariant};
+use pumpen_ui::menu::{MenuGroup, MenuRow};
+use pumpen_ui::text::Heading;
 
 use super::reminder::ReminderBanner;
 use crate::nav::{Screen, navigate};
 use crate::pwa;
+use crate::state::AppState;
+
+/// "No machines yet", "1 machine" or "12 machines".
+fn count_text(count: usize, singular: &str, plural: &str) -> String {
+    match count {
+        0 => format!("No {plural} yet"),
+        1 => format!("1 {singular}"),
+        n => format!("{n} {plural}"),
+    }
+}
 
 /// Home: the way to every other screen.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
     let update = pwa::update_available();
+    let state = expect_context::<AppState>();
+    let machines = RwSignal::new(String::new());
+    let plans = RwSignal::new(String::new());
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(list) = state.repository::<Machine>().list().await {
+            machines.try_set(count_text(list.len(), "machine", "machines"));
+        }
+        if let Ok(list) = state.repository::<Plan>().list().await {
+            plans.try_set(count_text(list.len(), "plan", "plans"));
+        }
+    });
     view! {
         <Page scroll=true>
             <Stack>
@@ -36,28 +63,37 @@ pub fn View() -> impl IntoView {
                     <Tile
                         icon=IconName::Scan
                         label="Machines"
+                        detail=machines
                         on_press=Callback::new(|()| navigate(Screen::Machines))
                     />
                     <Tile
                         icon=IconName::List
                         label="Plans"
+                        detail=plans
                         on_press=Callback::new(|()| navigate(Screen::Plans))
                     />
-                    <Tile
-                        icon=IconName::Archive
-                        label="Backup"
-                        on_press=Callback::new(|()| navigate(Screen::Backup))
-                    />
-                    <Tile
+                </TileGrid>
+                <MenuGroup>
+                    <MenuRow
+                        title="Settings"
                         icon=IconName::Gear
-                        label="Settings"
                         on_press=Callback::new(|()| navigate(Screen::Settings))
                     />
-                </TileGrid>
-                <Text variant=TextVariant::Caption>
-                    {format!("Build {}", option_env!("PUMPEN_BUILD").unwrap_or("dev"))}
-                </Text>
+                </MenuGroup>
             </Stack>
         </Page>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_text;
+
+    #[test]
+    fn counts_read_as_none_one_or_many() {
+        assert_eq!(count_text(0, "machine", "machines"), "No machines yet");
+        assert_eq!(count_text(1, "machine", "machines"), "1 machine");
+        assert_eq!(count_text(12, "machine", "machines"), "12 machines");
+        assert_eq!(count_text(0, "plan", "plans"), "No plans yet");
     }
 }

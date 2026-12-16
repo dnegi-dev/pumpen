@@ -25,4 +25,5 @@ Design: 0140, section "Home". Needs 0144 (Backup reachable from Settings) and 01
 
 ## Deviations
 
-none
+- The Plans tile already opened the list from task #145 (one line there); this task adds the counts.
+- Counts stay empty until the lists are read (a few milliseconds), then read like "2 machines" or "No plans yet".
