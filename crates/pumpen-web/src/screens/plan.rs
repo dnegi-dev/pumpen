@@ -1,7 +1,8 @@
 //! Screen `plan`. Owned by task #44.
 //!
-//! The plan wizard: name, then add exercises (each step identifies a machine with the identify
-//! screen and picks one of its exercises), then order and remove, then review and save. The
+//! The plan wizard: name, then add exercises (each step picks an exercise from the library, or
+//! identifies a machine with the identify screen and picks one of its exercises), then order and
+//! remove, then review and save. The
 //! Plans screen opens it for a new plan or for a saved one (at step 1); the first step of a saved
 //! plan has a red row that deletes it. The tap bar moves between steps: Back and Next and, on
 //! the last step, Save, which goes back to the Plans screen (ADR 0012).
@@ -26,7 +27,9 @@ use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, Text
 use pumpen_ui::wizard::StepView;
 
 use crate::nav::{IdentifyIntent, Screen, back, navigate, show_toast, use_bar};
+use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
+use crate::screens::muscle_groups;
 use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
 
@@ -41,10 +44,13 @@ const DEFAULT_SETS: u32 = 3;
 const DEFAULT_REPS: u32 = 10;
 const MAX_TARGET: u32 = 99;
 
-/// A machine that was just identified and the targets of the step it will become.
+/// An exercise that was just chosen, with the machine it was identified on if it came from a
+/// scan, and the targets of the step it will become.
 #[derive(Clone)]
 struct Pending {
-    machine: RecordId,
+    /// The machine of the step; `None` for an exercise chosen from the library.
+    machine: Option<RecordId>,
+    /// The heading: the machine's name, or the exercise's name without a machine.
     machine_name: String,
     options: Vec<(RecordId, String)>,
     chosen: Option<usize>,
@@ -58,6 +64,8 @@ struct Draft {
     plan: Plan,
     step: usize,
     exercise_names: HashMap<String, String>,
+    /// The primary muscle's name per exercise id, for steps without a machine.
+    exercise_muscles: HashMap<String, String>,
     machine_names: HashMap<String, String>,
     pending: Option<Pending>,
     /// True when the plan was opened from the list, so it can be deleted.
@@ -90,6 +98,7 @@ fn new_draft(state: &AppState) -> Draft {
         },
         step: 0,
         exercise_names: HashMap::new(),
+        exercise_muscles: HashMap::new(),
         machine_names: HashMap::new(),
         pending: None,
         saved: false,
@@ -119,13 +128,16 @@ fn exercise_name(draft: &Draft, step: &PlanStep) -> String {
 
 fn step_subtitle(draft: &Draft, step: &PlanStep) -> String {
     let targets = format!("{} x {}", step.target_sets, step.target_reps);
-    match step
-        .machine
-        .as_ref()
-        .and_then(|m| draft.machine_names.get(m.as_str()))
-    {
-        Some(machine) => format!("{targets}, {machine}"),
-        None => targets,
+    match &step.machine {
+        Some(machine) => match draft.machine_names.get(machine.as_str()) {
+            Some(name) => format!("{targets}, {name}"),
+            None => targets,
+        },
+        // No machine: the machine is chosen per gym, so say what the step trains.
+        None => match draft.exercise_muscles.get(step.exercise.as_str()) {
+            Some(muscle) => format!("{targets}, {muscle}"),
+            None => targets,
+        },
     }
 }
 
@@ -151,7 +163,17 @@ async fn load_names(state: &AppState, draft: &mut Draft) {
         .list()
         .await
         .unwrap_or_default();
+    let own = muscle_groups::load(state).await;
     for e in exercises {
+        if let Some(muscle) = e
+            .muscles
+            .first()
+            .and_then(|key| pumpen_core::muscle::muscle_name(key, &own))
+        {
+            draft
+                .exercise_muscles
+                .insert(e.meta.id.as_str().to_string(), muscle.to_string());
+        }
         draft
             .exercise_names
             .insert(e.meta.id.as_str().to_string(), e.name);
@@ -182,7 +204,7 @@ async fn pending_for(state: &AppState, id: &RecordId) -> Result<Pending, String>
         return Err(format!("{} has no exercise yet.", machine.name));
     }
     Ok(Pending {
-        machine: machine.meta.id,
+        machine: Some(machine.meta.id),
         machine_name: machine.name,
         chosen: (options.len() == 1).then_some(0),
         options,
@@ -232,13 +254,16 @@ pub fn View() -> impl IntoView {
             load_names(&state, &mut names).await;
             draft.update(|d| {
                 d.exercise_names = names.exercise_names;
+                d.exercise_muscles = names.exercise_muscles;
                 d.machine_names = names.machine_names;
             });
             if awaiting && let Some(id) = take_picked_machine() {
                 match pending_for(&state, &id).await {
                     Ok(p) => draft.update(|d| {
-                        d.machine_names
-                            .insert(p.machine.as_str().to_string(), p.machine_name.clone());
+                        if let Some(machine) = &p.machine {
+                            d.machine_names
+                                .insert(machine.as_str().to_string(), p.machine_name.clone());
+                        }
                         for (ex, name) in &p.options {
                             d.exercise_names
                                 .insert(ex.as_str().to_string(), name.clone());
@@ -481,6 +506,45 @@ fn add_step_view(
 ) -> AnyView {
     let state = state.clone();
     let has_pending = Memo::new(move |_| draft.with(|d| d.pending.is_some()));
+    let choosing = RwSignal::new(false);
+    let library: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
+    let machines: RwSignal<Vec<Machine>> = RwSignal::new(Vec::new());
+    let own: RwSignal<Vec<pumpen_core::muscle::MuscleGroup>> = RwSignal::new(Vec::new());
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            library.try_set(state.exercises().list().await.unwrap_or_default());
+            machines.try_set(
+                state
+                    .repository::<Machine>()
+                    .list()
+                    .await
+                    .unwrap_or_default(),
+            );
+            own.try_set(muscle_groups::load(&state).await);
+        });
+    }
+    let choose = Callback::new(move |()| choosing.set(true));
+    let pick = Callback::new(move |id: RecordId| {
+        choosing.set(false);
+        let Some(name) = library
+            .with_untracked(|all| all.iter().find(|e| e.meta.id == id).map(|e| e.name.clone()))
+        else {
+            return;
+        };
+        draft.update(|d| {
+            d.exercise_names
+                .insert(id.as_str().to_string(), name.clone());
+            d.pending = Some(Pending {
+                machine: None,
+                machine_name: name.clone(),
+                options: vec![(id, name)],
+                chosen: Some(0),
+                sets: DEFAULT_SETS,
+                reps: DEFAULT_REPS,
+            });
+        });
+    });
     let content = move || {
         {
             if has_pending.get() {
@@ -511,9 +575,14 @@ fn add_step_view(
                 };
                 view! {
                     <Stack>
-                        <Button label="Scan or type a machine" on_press=scan />
+                        <Button label="Choose an exercise" on_press=choose />
+                        <Button
+                            label="Scan or type a machine"
+                            variant=ButtonVariant::Plain
+                            on_press=scan
+                        />
                         <Text variant=TextVariant::Caption>
-                            "Each machine you identify becomes one exercise of the plan."
+                            "A chosen exercise gets its machine in the gym where you train. A scanned machine is the one preferred there."
                         </Text>
                         {rows}
                     </Stack>
@@ -523,7 +592,56 @@ fn add_step_view(
         }
         .into_any()
     };
-    view! { {content} }.into_any()
+    view! {
+        {content}
+        <Show when=move || choosing.get()>
+            <Dialog
+                title="Choose an exercise"
+                actions=vec![
+                    DialogAction::new(
+                        "Cancel",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| choosing.set(false)),
+                    ),
+                ]
+            >
+                {move || {
+                    let all = library.get();
+                    let live: Vec<&Exercise> = all.iter().filter(|e| !e.meta.is_deleted()).collect();
+                    if live.is_empty() {
+                        return view! {
+                            <Text>
+                                "No exercises yet. Add some under Exercises on Home, or on a machine."
+                            </Text>
+                        }
+                        .into_any();
+                    }
+                    group_by_muscle(&live, &machines.get(), &own.get())
+                        .into_iter()
+                        .map(|group| {
+                            let rows = group
+                                .rows
+                                .into_iter()
+                                .map(|row| {
+                                    let id = row.id;
+                                    view! {
+                                        <MenuRow
+                                            title=row.name
+                                            chevron=false
+                                            on_press=Callback::new(move |()| pick.run(id.clone()))
+                                        />
+                                    }
+                                })
+                                .collect_view();
+                            view! { <MenuGroup header=group.title>{rows}</MenuGroup> }
+                        })
+                        .collect_view()
+                        .into_any()
+                }}
+            </Dialog>
+        </Show>
+    }
+    .into_any()
 }
 
 fn pending_view(
@@ -579,7 +697,7 @@ fn pending_view(
             };
             let step = PlanStep {
                 exercise,
-                machine: Some(p.machine),
+                machine: p.machine,
                 target_sets: p.sets,
                 target_reps: p.reps,
             };
@@ -766,6 +884,7 @@ mod tests {
             },
             step: 0,
             exercise_names: HashMap::new(),
+            exercise_muscles: HashMap::new(),
             machine_names: HashMap::new(),
             pending: None,
             saved: false,
@@ -793,7 +912,7 @@ mod tests {
     fn a_pending_exercise_blocks_leaving_the_add_step() {
         let mut d = draft("Push", 1);
         d.pending = Some(Pending {
-            machine: RecordId::new("m"),
+            machine: Some(RecordId::new("m")),
             machine_name: "Press".into(),
             options: vec![],
             chosen: None,
@@ -812,5 +931,21 @@ mod tests {
         let s = &d.plan.steps[0];
         assert_eq!(exercise_name(&d, s), "Chest press");
         assert_eq!(step_subtitle(&d, s), "3 x 10, Press 3");
+    }
+
+    #[test]
+    fn a_step_without_a_machine_shows_the_primary_muscle() {
+        let mut d = draft("Push", 1);
+        let s = d.plan.steps[0].clone();
+        assert_eq!(step_subtitle(&d, &s), "3 x 10");
+        d.exercise_muscles.insert("e0".into(), "Chest".into());
+        assert_eq!(step_subtitle(&d, &s), "3 x 10, Chest");
+        // A machine, when there is one, wins.
+        d.plan.steps[0].machine = Some(RecordId::new("m"));
+        d.machine_names.insert("m".into(), "Press 3".into());
+        assert_eq!(
+            step_subtitle(&d, &d.plan.steps[0].clone()),
+            "3 x 10, Press 3"
+        );
     }
 }
