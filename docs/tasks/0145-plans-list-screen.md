@@ -27,4 +27,7 @@ Design: 0140, section "Plans". Needs 0142 and runs after 0144 in chain A (shared
 
 ## Deviations
 
-none
+- `screens/home.rs` changes one line: the Plans tile opens `Screen::Plans` instead of the wizard, so the new screen is reachable before task #146 reworks Home.
+- The wizard learns which plan to open through `plan::start_new` / `plan::start_with` (a thread-local read once on mount), not through a `Screen` payload, so `Screen::PlanWizard` stays as it is.
+- Save and Delete plan show a toast ("Saved", "Plan deleted") and go back to the Plans list instead of a banner on the wizard.
+- Not verified: the flow through the Identify screen (camera) to add an exercise; the draft handling for it is unchanged.
