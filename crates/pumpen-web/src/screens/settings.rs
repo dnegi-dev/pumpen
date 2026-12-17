@@ -6,7 +6,9 @@
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
-use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
+use pumpen_core::logging::{
+    AppSettings, ColorMode, NavStyle, RestReminder, ScreenTransition, UiScale,
+};
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
@@ -118,6 +120,38 @@ async fn save_nav_style(state: AppState, value: NavStyle) -> Result<(), String> 
         .map_err(|e| e.to_string())
 }
 
+/// Saves the rest reminder in the phone-wide record.
+async fn save_rest_reminder(state: AppState, value: RestReminder) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.rest_reminder = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The reminders the owner can choose, in the order of the chips.
+const REST_REMINDERS: [RestReminder; 5] = [
+    RestReminder::Off,
+    RestReminder::S60,
+    RestReminder::S90,
+    RestReminder::S120,
+    RestReminder::S180,
+];
+
+/// The label of a rest reminder, for example `90 s`.
+fn rest_reminder_label(reminder: RestReminder) -> &'static str {
+    match reminder {
+        RestReminder::Off => "Off",
+        RestReminder::S60 => "60 s",
+        RestReminder::S90 => "90 s",
+        RestReminder::S120 => "2 min",
+        RestReminder::S180 => "3 min",
+    }
+}
+
 /// Stores the screen transition in the phone-wide settings, which are created when missing.
 async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
@@ -194,14 +228,44 @@ pub fn View() -> impl IntoView {
     let own_count = RwSignal::new(0_usize);
     let own_muscles = RwSignal::new(0_usize);
     let people_count = RwSignal::new(0_usize);
+    let rest_reminder = RwSignal::new(RestReminder::default());
+    let reminder_open = RwSignal::new(false);
+    let reminder_error = RwSignal::new(String::new());
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
+            if let Ok(settings) = load_app_settings(&state).await {
+                rest_reminder.set(settings.rest_reminder);
+            }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
             own_count.set(workout_types::load(&state).await.len());
             own_muscles.set(muscle_groups::load(&state).await.len());
         });
     }
+    let reminder_state = state.clone();
+    let reminder_labels = Signal::stored(
+        REST_REMINDERS
+            .iter()
+            .map(|r| rest_reminder_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let reminder_selected = Signal::derive(move || {
+        REST_REMINDERS
+            .iter()
+            .position(|r| *r == rest_reminder.get())
+    });
+    // The choice applies and is saved at once.
+    let pick_reminder = Callback::new(move |i: usize| {
+        let value = REST_REMINDERS[i];
+        rest_reminder.set(value);
+        reminder_error.set(String::new());
+        let state = reminder_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_rest_reminder(state, value).await {
+                reminder_error.set(format!("The rest reminder could not be saved: {e}"));
+            }
+        });
+    });
     let delete_state = StoredValue::new_local(state);
     let asking = RwSignal::new(false);
     let typed = RwSignal::new(String::new());
@@ -250,6 +314,14 @@ pub fn View() -> impl IntoView {
                         on_press=open(SettingsPart::Navigation)
                     />
                     <MenuRow
+                        title="Rest reminder"
+                        icon=IconName::Timer
+                        value=Signal::derive(move || {
+                            rest_reminder_label(rest_reminder.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| reminder_open.set(true))
+                    />
+                    <MenuRow
                         title="Workout types"
                         icon=IconName::Tag
                         value=Signal::derive(move || types_summary(own_count.get()))
@@ -291,6 +363,33 @@ pub fn View() -> impl IntoView {
                     />
                 </MenuGroup>
             </Stack>
+            <Show when=move || reminder_open.get()>
+                <Dialog
+                    title="Rest reminder"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| reminder_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "During the workout the line under the people says Ready once this much rest has passed. Android also vibrates."
+                        </Text>
+                        <Choice
+                            options=reminder_labels
+                            selected=reminder_selected
+                            on_select=pick_reminder
+                        />
+                        {move || {
+                            let e = reminder_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
             <Show when=move || asking.get()>
                 <Dialog
                     title="Delete all data?"
