@@ -38,7 +38,7 @@ use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Toggle, ValueField};
-use pumpen_ui::layout::{Page, Stack, Tint};
+use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
@@ -50,8 +50,6 @@ use crate::screens::muscle_groups;
 use crate::screens::workout_types;
 use crate::state::AppState;
 
-/// The tint while nobody is selected.
-const NEUTRAL_TINT: &str = "#f2f2f2";
 /// The reps the value field steps through; more can be typed.
 const REPS_MAX: u32 = 50;
 /// The levels the value field steps through; more can be typed.
@@ -1788,17 +1786,6 @@ impl Ctx {
 
     // ---- views ----
 
-    fn tint(&self) -> String {
-        let index = self.selected.get();
-        self.data
-            .with(|d| {
-                d.as_ref()
-                    .and_then(|d| d.people.get(index))
-                    .map(|p| p.color.clone())
-            })
-            .unwrap_or_else(|| NEUTRAL_TINT.to_string())
-    }
-
     fn carousel_items(&self) -> Vec<CarouselItem> {
         self.data.with(|d| {
             let Some(d) = d else {
@@ -2326,10 +2313,6 @@ pub fn View() -> impl IntoView {
         });
     }
 
-    let tint = {
-        let c = c.clone();
-        Signal::derive(move || c.tint())
-    };
     // A memo, so the carousel is told only when an avatar really changes; otherwise it would
     // re-select the old avatar while the carousel is being turned to the next person.
     let items = {
@@ -2376,8 +2359,7 @@ pub fn View() -> impl IntoView {
 
     view! {
         <Page scroll=true>
-            <Tint color=tint>
-                <Stack>
+                            <Stack>
                     {move || load_error.get().map(|m| view! { <Banner message=m /> })}
                     {move || message.get().map(|m| view! { <Banner message=m /> })}
                     <Carousel
@@ -2394,7 +2376,6 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(move |()| finish.ask_finish())
                     />
                 </Stack>
-            </Tint>
             {ask_view}
             {exercise_view}
             {options_view}

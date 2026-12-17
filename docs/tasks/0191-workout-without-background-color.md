@@ -27,4 +27,4 @@ The workout screen has the normal app background, like every other screen, inste
 
 ## Deviations
 
-None yet.
+None.
