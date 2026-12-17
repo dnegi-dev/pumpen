@@ -80,6 +80,16 @@ struct Data {
     own_types: Vec<WorkoutType>,
 }
 
+/// The people the workout screen shows: the live ones, plus removed people who are in this
+/// workout, so a running workout keeps its participants.
+fn visible_people(all: Vec<Person>, workout: &Workout) -> Vec<Person> {
+    all.into_iter()
+        .filter(|p| {
+            !p.meta.is_deleted() || workout.participants.iter().any(|q| q.person == p.meta.id)
+        })
+        .collect()
+}
+
 async fn load(state: &AppState, id: &RecordId) -> Result<Data, String> {
     let workout = state
         .repository::<Workout>()
@@ -88,7 +98,10 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Data, String> {
         .map_err(|e| e.to_string())?
         .filter(|w| !w.meta.is_deleted())
         .ok_or_else(|| "This workout does not exist any more.".to_string())?;
-    let people = state.people().list().await.unwrap_or_default();
+    let people = visible_people(
+        state.people().list_all().await.unwrap_or_default(),
+        &workout,
+    );
     let machines = state
         .repository::<Machine>()
         .list()
@@ -2625,5 +2638,31 @@ mod tests {
             reason_text(&Reason::SameType("push".into()), &own, &[]),
             "same workout type: Push"
         );
+    }
+
+    #[test]
+    fn a_removed_person_stays_in_the_workout_they_joined() {
+        let person = |name: &str, deleted: bool| {
+            let mut meta = RecordMeta::new(id(name), Timestamp(1));
+            if deleted {
+                meta.soft_delete(Timestamp(2));
+            }
+            Person {
+                meta,
+                name: name.to_string(),
+                aliases: vec![],
+                color: "#336699".to_string(),
+                photo: None,
+                hold_time: Default::default(),
+            }
+        };
+        let all = vec![
+            person("a", false),
+            person("gone", true),
+            person("gone-before", true),
+        ];
+        let kept = visible_people(all, &workout(&["a", "gone"], 0));
+        let names: Vec<&str> = kept.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["a", "gone"]);
     }
 }

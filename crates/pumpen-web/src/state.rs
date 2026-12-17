@@ -35,6 +35,9 @@ pub struct AppState {
     pub nav_style: RwSignal<NavStyle>,
     /// The workout without `ended_at`, if any.
     pub active_workout: RwSignal<Option<RecordId>>,
+    /// Today's group on the Start screen, kept while the owner looks at the people list and
+    /// comes back. Cleared when a workout starts.
+    pub today_group: RwSignal<Vec<RecordId>>,
 }
 
 impl AppState {
@@ -68,6 +71,7 @@ impl AppState {
             screen_transition: RwSignal::new(transition),
             nav_style: RwSignal::new(nav_style),
             active_workout: RwSignal::new(running),
+            today_group: RwSignal::new(Vec::new()),
         };
         state.set_active_person(first);
         Ok((state, screen))

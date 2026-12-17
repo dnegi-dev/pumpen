@@ -10,25 +10,22 @@ use pumpen_core::geocode::{GeocodeError, may_request};
 use pumpen_core::gym::{GeoPoint, Gym};
 use pumpen_core::logging::AppSettings;
 use pumpen_core::person::PERSON_PALETTE;
-use pumpen_core::person::{HoldTime, Person, initials, next_free_color, validate_name};
+use pumpen_core::person::{HoldTime, Person, next_free_color, validate_name};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
-use pumpen_ui::avatar::{Avatar, AvatarSize};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::feedback::Banner;
-use pumpen_ui::input::{Choice, ColorChoice, FileInput, TextField, Toggle};
-use pumpen_ui::layout::{Align, Page, Stack};
+use pumpen_ui::input::{Choice, TextField, Toggle};
+use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::text::{Button, ButtonVariant, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
 use crate::nav::{Screen, navigate, replace, use_bar};
-use crate::platform::image::scale_to_square_jpeg;
 use crate::platform::{geo, geocode};
+use crate::screens::person_form::PersonForm;
 use crate::screens::start::with_last_gym;
 use crate::state::AppState;
 
-/// Edge length of a stored avatar photo.
-const PHOTO_SIZE: u32 = 256;
 /// How long to wait for a position fix at the gym step.
 const POSITION_TIMEOUT_MS: u32 = 10_000;
 
@@ -452,57 +449,17 @@ fn welcome() -> impl IntoView {
 }
 
 fn person_step(wizard: Wizard) -> impl IntoView {
-    let name = wizard.name;
-    let color = wizard.color;
-    let photo = wizard.photo;
-    let colors = PERSON_PALETTE.map(String::from).to_vec();
-    let on_file = Callback::new(move |file: web_sys::File| {
+    let on_error = {
         let wizard = wizard.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            match scale_to_square_jpeg(&file, PHOTO_SIZE).await {
-                Ok(url) => photo.set(Some(url)),
-                Err(e) => wizard.fail(e.to_string()),
-            }
-        });
-    });
+        Callback::new(move |text: String| wizard.fail(text))
+    };
     view! {
-        <Stack align=Align::Center>
-            {move || {
-                view! {
-                    <Avatar
-                        image=photo.get()
-                        initials=initials(&name.get())
-                        color=color.get()
-                        size=AvatarSize::Large
-                    />
-                }
-            }}
-        </Stack>
-        <TextField
-            label="Name"
-            value=name
-            on_input=Callback::new(move |text| name.set(text))
-            enterkeyhint="done"
+        <PersonForm
+            name=wizard.name
+            color=wizard.color
+            photo=wizard.photo
+            on_error=on_error
         />
-        <Text variant=TextVariant::Caption>"Color"</Text>
-        <ColorChoice
-            colors=colors
-            selected=color
-            on_select=Callback::new(move |c| color.set(c))
-        />
-        <FileInput
-            label="Take or choose a photo (optional)"
-            accept="image/*"
-            capture="user"
-            on_file=on_file
-        />
-        <Show when=move || photo.get().is_some()>
-            <Button
-                label="Remove photo"
-                variant=ButtonVariant::Plain
-                on_press=Callback::new(move |()| photo.set(None))
-            />
-        </Show>
     }
 }
 

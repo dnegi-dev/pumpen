@@ -1,6 +1,6 @@
 //! Screen `settings`. Owned by task #93, a hub with sub-pages since task #144.
 //!
-//! The hub lists the groups For the person, App, Data and About, each row with a summary. A
+//! The hub lists the groups People, App, Data and About, each row with a summary. A
 //! change on a sub-page is saved at once (ADR 0003) and also set on the shared state, so the
 //! workout button and the shell follow.
 
@@ -8,14 +8,13 @@ use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::logging::{AppSettings, ColorMode, NavStyle, ScreenTransition, UiScale};
 use pumpen_core::muscle::{self, MuscleGroup};
-use pumpen_core::person::HoldTime;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::workout_type::{self, WorkoutType};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
-use pumpen_ui::input::{Choice, TextField, ValueField};
+use pumpen_ui::input::{Choice, TextField};
 use pumpen_ui::layout::{ColorScheme, Gap, Page, Stack, set_color_scheme, set_ui_scale};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone, SplitMenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
@@ -24,22 +23,6 @@ use crate::nav::{Nav, Screen, SettingsPart, navigate, show_toast};
 use crate::screens::muscle_groups::{self, AddMuscleDialog};
 use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
-
-/// Saves `hold` on the active person and on the shared state. Returns an error text on failure.
-async fn save(state: AppState, hold: HoldTime) -> Result<(), String> {
-    let Some(mut person) = state.active_person.get_untracked() else {
-        return Ok(());
-    };
-    person.hold_time = hold;
-    person.meta.touch(state.clock.now());
-    state
-        .people()
-        .put(&person)
-        .await
-        .map_err(|e| e.to_string())?;
-    state.set_active_person(Some(person));
-    Ok(())
-}
 
 /// The word the user types to confirm the reset.
 const CONFIRM_WORD: &str = "DELETE";
@@ -206,15 +189,15 @@ fn types_summary(own: usize) -> String {
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let person = state.active_person;
-    let hold = state.hold_time;
     let nav_style = state.nav_style;
     let (color_mode, ui_scale) = load_look(&state);
     let own_count = RwSignal::new(0_usize);
     let own_muscles = RwSignal::new(0_usize);
+    let people_count = RwSignal::new(0_usize);
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
+            people_count.set(state.people().list().await.map_or(0, |l| l.len()));
             own_count.set(workout_types::load(&state).await.len());
             own_muscles.set(muscle_groups::load(&state).await.len());
         });
@@ -243,22 +226,14 @@ pub fn View() -> impl IntoView {
         <Page scroll=true>
             <Stack gap=Gap::Large>
                 <PageTitle title="Settings" />
-                {move || {
-                    person
-                        .get()
-                        .map(|p| {
-                            view! {
-                                <MenuGroup header=format!("For {}", p.name)>
-                                    <MenuRow
-                                        title="Hold time"
-                                        icon=IconName::Timer
-                                        value=Signal::derive(move || format!("{} ms", hold.get()))
-                                        on_press=open(SettingsPart::HoldTime)
-                                    />
-                                </MenuGroup>
-                            }
-                        })
-                }}
+                <MenuGroup header="People">
+                    <MenuRow
+                        title="People"
+                        icon=IconName::Pencil
+                        value=Signal::derive(move || people_count.get().to_string())
+                        on_press=Callback::new(|()| navigate(Screen::People))
+                    />
+                </MenuGroup>
                 <MenuGroup header="App">
                     <MenuRow
                         title="Display"
@@ -360,7 +335,6 @@ pub fn Part() -> impl IntoView {
         })
         .unwrap_or(SettingsPart::Display);
     let title = match part {
-        SettingsPart::HoldTime => "Hold time",
         SettingsPart::Display => "Display",
         SettingsPart::Navigation => "Navigation",
         SettingsPart::WorkoutTypes => "Workout types",
@@ -372,7 +346,6 @@ pub fn Part() -> impl IntoView {
             <Stack gap=Gap::Large>
                 <PageTitle title=title overline="Settings" />
                 {match part {
-                    SettingsPart::HoldTime => view! { <HoldTimePart error=error /> }.into_any(),
                     SettingsPart::Display => view! { <DisplayPart error=error /> }.into_any(),
                     SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
                     SettingsPart::WorkoutTypes => {
@@ -387,65 +360,6 @@ pub fn Part() -> impl IntoView {
                 </Show>
             </Stack>
         </Page>
-    }
-}
-
-/// How long the round button is held, for the active person.
-#[component]
-fn HoldTimePart(error: RwSignal<String>) -> impl IntoView {
-    let state = expect_context::<AppState>();
-    let person = state.active_person;
-    let hold = state.hold_time;
-    let apply = Callback::new(move |value: HoldTime| {
-        error.set(String::new());
-        let state = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = save(state, value).await {
-                error.set(format!("The hold time could not be saved: {e}"));
-            }
-        });
-    });
-    let labels = Signal::stored(
-        HoldTime::steps()
-            .into_iter()
-            .map(|h| format!("{} ms", h.millis()))
-            .collect::<Vec<_>>(),
-    );
-    let selected = Signal::derive(move || HoldTime::clamped(hold.get()).step_index());
-    let custom = Signal::derive(move || format!("{} ms", hold.get()));
-    view! {
-        <Show
-            when=move || person.with(Option::is_some)
-            fallback=|| view! {
-                <Text>"Add a person first. The settings belong to a person."</Text>
-            }
-        >
-            <Stack>
-                <Text variant=TextVariant::Caption>
-                    "How long the round button in the workout is held to confirm a move."
-                </Text>
-                <ValueField
-                    labels=labels
-                    selected=selected
-                    custom_label=custom
-                    inputmode="numeric"
-                    decrease_label="Shorter"
-                    increase_label="Longer"
-                    on_change=Callback::new(move |i| apply.run(HoldTime::from_step(i)))
-                    on_edit=Callback::new(move |text: String| {
-                        if let Some(value) = HoldTime::parse_clamped(&text) {
-                            apply.run(value);
-                        }
-                    })
-                />
-                <Button
-                    label="Reset"
-                    variant=ButtonVariant::Tonal
-                    disabled=Signal::derive(move || hold.get() == HoldTime::DEFAULT_MS)
-                    on_press=Callback::new(move |()| apply.run(HoldTime::default()))
-                />
-            </Stack>
-        </Show>
     }
 }
 

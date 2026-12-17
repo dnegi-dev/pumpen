@@ -250,7 +250,8 @@ impl RowTone {
 }
 
 /// One tappable row of a `MenuGroup`: the whole row is a single button at least 56 px high with
-/// an optional icon, the `title`, a muted `value` that is cut off with an ellipsis and a chevron.
+/// an optional icon (or a `leading` view such as a round picture), the `title`, a muted `value`
+/// that is cut off with an ellipsis and a chevron.
 /// With tone `Danger` the row is red and has no chevron; `chevron=false` also hides it.
 #[component]
 pub fn MenuRow(
@@ -258,9 +259,11 @@ pub fn MenuRow(
     on_press: Callback<()>,
     #[prop(optional, into)] value: Option<Signal<String>>,
     #[prop(optional)] icon: Option<IconName>,
+    #[prop(optional)] leading: Option<ViewFn>,
     #[prop(optional)] tone: RowTone,
     #[prop(default = true)] chevron: bool,
 ) -> impl IntoView {
+    let leading_view = leading.map(|view| view.run());
     let icon_view = icon.map(|name| view! { <Icon name=name size=IconSize::Small /> });
     let value_view = value.map(|value| {
         view! { <span class="pu-menu-value">{move || value.get()}</span> }
@@ -274,7 +277,8 @@ pub fn MenuRow(
     });
     view! {
         <button type="button" class=tone.class() on:click=move |_| on_press.run(())>
-            {icon_view} <span class="pu-menu-title">{title}</span> {value_view} {chevron_view}
+            {icon_view} {leading_view} <span class="pu-menu-title">{title}</span> {value_view}
+            {chevron_view}
         </button>
     }
 }
