@@ -26,6 +26,8 @@ pub enum LogError {
     WrongMeasure(Measure),
     /// A set needs at least 1 rep to stop.
     RepsMissing,
+    /// The set is still running, so it cannot be edited as a logged set.
+    NotStopped,
 }
 
 impl std::fmt::Display for LogError {
@@ -42,6 +44,7 @@ impl std::fmt::Display for LogError {
             LogError::AlreadyStopped => f.write_str("the set has already been stopped"),
             LogError::WrongMeasure(m) => write!(f, "this exercise is measured by {m:?}"),
             LogError::RepsMissing => f.write_str("reps must be at least 1"),
+            LogError::NotStopped => f.write_str("the set is still running"),
         }
     }
 }
@@ -362,6 +365,174 @@ fn last_stopped(sets: &[Set], workout: &RecordId, person: &RecordId) -> Option<T
         .max()
 }
 
+/// When the rest between two sets counts as over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestReminder {
+    Off,
+    S60,
+    #[default]
+    S90,
+    S120,
+    S180,
+}
+
+impl RestReminder {
+    /// The rest target in ms, `None` when off.
+    pub fn millis(self) -> Option<i64> {
+        match self {
+            RestReminder::Off => None,
+            RestReminder::S60 => Some(60_000),
+            RestReminder::S90 => Some(90_000),
+            RestReminder::S120 => Some(120_000),
+            RestReminder::S180 => Some(180_000),
+        }
+    }
+}
+
+/// Whether a rest of `rest_ms` has reached the reminder; never for `Off`.
+pub fn rest_ready(rest_ms: i64, reminder: RestReminder) -> bool {
+    reminder.millis().is_some_and(|target| rest_ms >= target)
+}
+
+/// The live stopped sets of the person and exercise in the most recent other workout (by its
+/// newest `stopped_at`), in `stopped_at` order.
+pub fn last_time<'a>(
+    person: &RecordId,
+    exercise: &RecordId,
+    workout: &RecordId,
+    sets: &'a [Set],
+) -> Vec<&'a Set> {
+    let candidates = || {
+        sets.iter().filter(|s| {
+            !s.meta.is_deleted()
+                && &s.person == person
+                && &s.exercise == exercise
+                && &s.workout != workout
+                && s.stopped_at.is_some()
+        })
+    };
+    let Some(newest) = candidates().max_by_key(|s| s.stopped_at) else {
+        return Vec::new();
+    };
+    let mut out: Vec<&Set> = candidates()
+        .filter(|s| s.workout == newest.workout)
+        .collect();
+    out.sort_by_key(|s| s.stopped_at);
+    out
+}
+
+/// What the prefill of a new or running set looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct PrefillInput<'a> {
+    /// The person's running set, if any.
+    pub running: Option<&'a Set>,
+    /// Sets of this person and exercise already stopped in this workout, oldest first.
+    pub done_now: &'a [&'a Set],
+    /// Last time's sets, see [`last_time`].
+    pub last_time: &'a [&'a Set],
+    pub target_reps: u32,
+    pub measure: Measure,
+    /// The first weight of the machine's list, for a first Weight set.
+    pub first_on_list: Option<Grams>,
+}
+
+/// The reps and load a set starts with: the running set's values; else last time's next set
+/// (or the last set done now); else last time's set with the same number (or its last); else
+/// the target reps and the first weight of the list (level 1 for Level). Reps are at least 1.
+pub fn prefill(input: PrefillInput) -> (u32, Option<Load>) {
+    let load_of = |s: &Set| match input.measure {
+        Measure::Weight => s.weight.map(Load::Weight),
+        Measure::Level => s.level.map(Load::Level),
+        Measure::Duration => None,
+    };
+    let from = |s: &Set| (s.reps.unwrap_or(input.target_reps).max(1), load_of(s));
+    if let Some(running) = input.running {
+        return from(running);
+    }
+    let done = input.done_now.len();
+    if done > 0 {
+        let pick = input.last_time.get(done).or(input.done_now.last());
+        if let Some(set) = pick {
+            return from(set);
+        }
+    }
+    if let Some(set) = input.last_time.get(done).or_else(|| input.last_time.last()) {
+        return from(set);
+    }
+    let load = match input.measure {
+        Measure::Weight => input.first_on_list.map(Load::Weight),
+        Measure::Level => Some(Load::Level(Level::new(1))),
+        Measure::Duration => None,
+    };
+    (input.target_reps.max(1), load)
+}
+
+/// How long a set has run (`now − started_at`) or ran (`stopped_at − started_at`); never negative.
+pub fn elapsed_ms(set: &Set, now: Timestamp) -> i64 {
+    (set.stopped_at.unwrap_or(now).0 - set.started_at.0).max(0)
+}
+
+/// Time since the person's newest stopped set in the workout; `None` while a set runs or
+/// before the first one.
+pub fn rest_ms(sets: &[Set], workout: &RecordId, person: &RecordId, now: Timestamp) -> Option<i64> {
+    if running_set(sets, workout, person).is_some() {
+        return None;
+    }
+    last_stopped(sets, workout, person).map(|t| (now.0 - t.0).max(0))
+}
+
+/// Fixes the reps and the weight or level of a stopped set. Same rules as [`update_values`];
+/// reps must be at least 1 unless the exercise is measured by `Duration`. The caller saves it.
+pub fn edit_stopped(
+    set: &mut Set,
+    measure: Measure,
+    reps: Option<u32>,
+    load: Option<Load>,
+    clock: &dyn Clock,
+) -> Result<(), LogError> {
+    if set.is_running() {
+        return Err(LogError::NotStopped);
+    }
+    if measure != Measure::Duration && reps.unwrap_or(0) < 1 {
+        return Err(LogError::RepsMissing);
+    }
+    update_values(set, measure, reps, load, clock)
+}
+
+/// Removes a logged set (soft delete). The caller saves it.
+pub fn remove_set(set: &mut Set, clock: &dyn Clock) {
+    set.meta.soft_delete(clock.now());
+}
+
+/// Ends the running sets of a workout at `at`. Returns the sets stopped at `at` and the sets
+/// that cannot stop (no reps on a non-Duration exercise), soft-deleted; the caller saves both.
+pub fn finish_running(
+    sets: &[Set],
+    workout: &RecordId,
+    measure_of: impl Fn(&RecordId) -> Measure,
+    at: Timestamp,
+    clock: &dyn Clock,
+) -> (Vec<Set>, Vec<Set>) {
+    let mut stopped = Vec::new();
+    let mut deleted = Vec::new();
+    for set in sets
+        .iter()
+        .filter(|s| !s.meta.is_deleted() && &s.workout == workout && s.is_running())
+    {
+        let mut set = set.clone();
+        if measure_of(&set.exercise) != Measure::Duration && set.reps.unwrap_or(0) < 1 {
+            set.meta.soft_delete(clock.now());
+            deleted.push(set);
+        } else {
+            set.stopped_at = Some(at.max(set.started_at));
+            set.meta.touch(clock.now());
+            stopped.push(set);
+        }
+    }
+    (stopped, deleted)
+}
+
 /// How the app looks: follow the phone, or always dark or light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -392,6 +563,8 @@ pub struct AppSettings {
     pub ui_scale: UiScale,
     #[serde(default)]
     pub nav_style: NavStyle,
+    #[serde(default)]
+    pub rest_reminder: RestReminder,
 }
 
 impl Record for AppSettings {
@@ -418,6 +591,7 @@ impl AppSettings {
             screen_transition: ScreenTransition::default(),
             ui_scale: UiScale::default(),
             nav_style: NavStyle::default(),
+            rest_reminder: RestReminder::default(),
         }
     }
 }
@@ -771,5 +945,234 @@ mod tests {
         let s: AppSettings =
             serde_json::from_str(r#"{"id":"x","updated_at":1,"color_mode":"dark"}"#).unwrap();
         assert_eq!(s.color_mode, ColorMode::Dark);
+    }
+
+    fn mk(
+        sid: &str,
+        wid: &str,
+        ex: &str,
+        started: i64,
+        stopped: Option<i64>,
+        reps: Option<u32>,
+        grams: Option<u32>,
+    ) -> Set {
+        Set {
+            meta: RecordMeta::new(id(sid), Timestamp(0)),
+            workout: id(wid),
+            person: id("a"),
+            step: id("st"),
+            exercise: id(ex),
+            machine: None,
+            reps,
+            weight: grams.map(Grams::new),
+            level: None,
+            settings: SettingSnapshot::new(),
+            started_at: Timestamp(started),
+            stopped_at: stopped.map(Timestamp),
+        }
+    }
+
+    fn refs(v: &[Set]) -> Vec<&Set> {
+        v.iter().collect()
+    }
+
+    #[test]
+    fn last_time_is_the_newest_other_workout() {
+        let sets = vec![
+            mk("1", "w1", "press", 0, Some(10), Some(10), Some(50_000)),
+            mk("2", "w2", "press", 100, Some(120), Some(10), Some(60_000)),
+            mk("3", "w2", "press", 130, Some(150), Some(8), Some(55_000)),
+            mk("4", "cur", "press", 200, Some(210), Some(5), Some(70_000)),
+            mk("5", "w3", "squat", 300, Some(310), Some(5), Some(70_000)),
+            {
+                let mut d = mk("6", "w4", "press", 400, Some(410), Some(5), Some(1));
+                d.meta.soft_delete(Timestamp(1));
+                d
+            },
+        ];
+        let got = last_time(&id("a"), &id("press"), &id("cur"), &sets);
+        let ids: Vec<&str> = got.iter().map(|s| s.meta.id.as_str()).collect();
+        assert_eq!(ids, ["2", "3"]);
+        assert!(last_time(&id("zed"), &id("press"), &id("cur"), &sets).is_empty());
+    }
+
+    fn input<'a>(done: &'a [&'a Set], last: &'a [&'a Set]) -> PrefillInput<'a> {
+        PrefillInput {
+            running: None,
+            done_now: done,
+            last_time: last,
+            target_reps: 12,
+            measure: Measure::Weight,
+            first_on_list: Some(Grams::new(5_000)),
+        }
+    }
+
+    #[test]
+    fn prefill_follows_last_time_by_set_number() {
+        let last = vec![
+            mk("1", "w", "press", 0, Some(1), Some(10), Some(60_000)),
+            mk("2", "w", "press", 0, Some(2), Some(10), Some(60_000)),
+            mk("3", "w", "press", 0, Some(3), Some(8), Some(55_000)),
+        ];
+        let now = vec![
+            mk("4", "c", "press", 0, Some(1), Some(9), Some(62_000)),
+            mk("5", "c", "press", 0, Some(2), Some(9), Some(62_000)),
+        ];
+        let last_refs = refs(&last);
+        assert_eq!(
+            prefill(input(&[], &last_refs)),
+            (10, Some(Load::Weight(Grams::new(60_000))))
+        );
+        assert_eq!(
+            prefill(input(&refs(&now), &last_refs)),
+            (8, Some(Load::Weight(Grams::new(55_000))))
+        );
+        // Last time had fewer sets: repeat the one just done; with a third done set too.
+        let short = refs(&last[..1]);
+        assert_eq!(
+            prefill(input(&refs(&now), &short)),
+            (9, Some(Load::Weight(Grams::new(62_000))))
+        );
+        // No last time: the last set of this workout.
+        assert_eq!(
+            prefill(input(&refs(&now), &[])),
+            (9, Some(Load::Weight(Grams::new(62_000))))
+        );
+        // Beyond last time's sets with nothing done now: its last set.
+        let mut inp = input(&[], &last_refs);
+        inp.running = Some(&now[0]);
+        assert_eq!(prefill(inp), (9, Some(Load::Weight(Grams::new(62_000)))));
+    }
+
+    #[test]
+    fn prefill_without_history_uses_target_and_list() {
+        assert_eq!(
+            prefill(input(&[], &[])),
+            (12, Some(Load::Weight(Grams::new(5_000))))
+        );
+        let mut level = input(&[], &[]);
+        level.measure = Measure::Level;
+        assert_eq!(prefill(level), (12, Some(Load::Level(Level::new(1)))));
+        let mut dur = input(&[], &[]);
+        dur.measure = Measure::Duration;
+        dur.target_reps = 0;
+        assert_eq!(prefill(dur), (1, None));
+    }
+
+    #[test]
+    fn elapsed_and_rest() {
+        let running = mk("1", "w", "press", 1_000, None, None, None);
+        assert_eq!(elapsed_ms(&running, Timestamp(43_000)), 42_000);
+        assert_eq!(elapsed_ms(&running, Timestamp(500)), 0);
+        let stopped = mk("2", "w", "press", 1_000, Some(5_000), Some(5), Some(1));
+        assert_eq!(elapsed_ms(&stopped, Timestamp(99_000)), 4_000);
+
+        let sets = vec![stopped];
+        assert_eq!(
+            rest_ms(&sets, &id("w"), &id("a"), Timestamp(89_000)),
+            Some(84_000)
+        );
+        assert_eq!(rest_ms(&sets, &id("w"), &id("b"), Timestamp(89_000)), None);
+        let with_running = vec![sets[0].clone(), running];
+        assert_eq!(
+            rest_ms(&with_running, &id("w"), &id("a"), Timestamp(89_000)),
+            None
+        );
+    }
+
+    #[test]
+    fn edit_stopped_rules() {
+        let clock = FixedClock::new(Timestamp(77));
+        let mut set = mk("1", "w", "press", 0, Some(5), Some(8), Some(60_000));
+        assert_eq!(
+            edit_stopped(&mut set, Measure::Weight, Some(0), None, &clock),
+            Err(LogError::RepsMissing)
+        );
+        edit_stopped(
+            &mut set,
+            Measure::Weight,
+            Some(8),
+            Some(Load::Weight(Grams::new(62_500))),
+            &clock,
+        )
+        .unwrap();
+        assert_eq!(set.weight, Some(Grams::new(62_500)));
+        assert_eq!(set.meta.updated_at, Timestamp(77));
+        assert_eq!(
+            edit_stopped(
+                &mut set,
+                Measure::Level,
+                Some(8),
+                Some(Load::Weight(Grams::new(1))),
+                &clock
+            ),
+            Err(LogError::WrongMeasure(Measure::Level))
+        );
+        edit_stopped(&mut set, Measure::Duration, None, None, &clock).unwrap();
+        let mut running = mk("2", "w", "press", 0, None, Some(8), None);
+        assert_eq!(
+            edit_stopped(&mut running, Measure::Weight, Some(8), None, &clock),
+            Err(LogError::NotStopped)
+        );
+    }
+
+    #[test]
+    fn remove_set_soft_deletes() {
+        let mut set = mk("1", "w", "press", 0, Some(5), Some(8), Some(1));
+        remove_set(&mut set, &FixedClock::new(Timestamp(9)));
+        assert!(set.meta.is_deleted());
+        assert_eq!(set.meta.deleted_at, Some(Timestamp(9)));
+    }
+
+    #[test]
+    fn finish_running_stops_or_deletes() {
+        let sets = vec![
+            mk("1", "w", "press", 100, None, Some(8), Some(1)),
+            mk("2", "w", "press", 100, None, None, None),
+            mk("3", "w", "plank", 100, None, None, None),
+            mk("4", "other", "press", 100, None, Some(8), Some(1)),
+            mk("5", "w", "press", 100, Some(150), Some(8), Some(1)),
+        ];
+        let measure = |e: &RecordId| {
+            if e.as_str() == "plank" {
+                Measure::Duration
+            } else {
+                Measure::Weight
+            }
+        };
+        let clock = FixedClock::new(Timestamp(999));
+        let (stopped, deleted) = finish_running(&sets, &id("w"), measure, Timestamp(500), &clock);
+        let ids = |v: &[Set]| {
+            v.iter()
+                .map(|s| s.meta.id.as_str().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&stopped), ["1", "3"]);
+        assert_eq!(ids(&deleted), ["2"]);
+        assert_eq!(stopped[0].stopped_at, Some(Timestamp(500)));
+        assert_eq!(stopped[0].meta.updated_at, Timestamp(999));
+        assert!(deleted[0].meta.is_deleted());
+        // Never before the start.
+        let (stopped, _) = finish_running(&sets, &id("w"), measure, Timestamp(50), &clock);
+        assert_eq!(stopped[0].stopped_at, Some(Timestamp(100)));
+    }
+
+    #[test]
+    fn rest_reminder_default_serde_and_ready() {
+        let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
+        assert_eq!(old.rest_reminder, RestReminder::S90);
+        assert_eq!(old.rest_reminder.millis(), Some(90_000));
+        let off: AppSettings =
+            serde_json::from_str(r#"{"id":"x","updated_at":1,"rest_reminder":"off"}"#).unwrap();
+        assert_eq!(off.rest_reminder, RestReminder::Off);
+        assert_eq!(
+            serde_json::to_string(&RestReminder::S180).unwrap(),
+            r#""s180""#
+        );
+        assert!(!rest_ready(89_000, RestReminder::S90));
+        assert!(rest_ready(90_000, RestReminder::S90));
+        assert!(!rest_ready(10_000_000, RestReminder::Off));
+        assert_eq!(RestReminder::S60.millis(), Some(60_000));
+        assert_eq!(RestReminder::S120.millis(), Some(120_000));
     }
 }

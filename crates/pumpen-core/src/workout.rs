@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::logging::Set;
 use crate::plan::{Plan, PlanStep};
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordId, RecordMeta, Timestamp, stores};
@@ -208,14 +209,37 @@ impl Workout {
 
     /// Ends the workout now. Active participants leave at the same time.
     pub fn end(&mut self, clock: &dyn Clock) -> Result<(), WorkoutError> {
+        self.end_at(clock.now(), clock)
+    }
+
+    /// Ends the workout at `at` (never before it started): `ended_at` and every open `left_at`
+    /// are set to it, `updated_at` to the clock's now.
+    pub fn end_at(&mut self, at: Timestamp, clock: &dyn Clock) -> Result<(), WorkoutError> {
         self.ensure_running()?;
-        let now = clock.now();
+        let at = at.max(self.started_at);
         for entry in self.participants.iter_mut().filter(|p| p.left_at.is_none()) {
-            entry.left_at = Some(now);
+            entry.left_at = Some(at);
         }
-        self.ended_at = Some(now);
-        self.meta.touch(now);
+        self.ended_at = Some(at);
+        self.meta.touch(clock.now());
         Ok(())
+    }
+
+    /// The newest time anything happened in the workout: its start, joins and leaves, and the
+    /// start and stop of its live sets.
+    pub fn last_activity(&self, sets: &[Set]) -> Timestamp {
+        let participants = self
+            .participants
+            .iter()
+            .flat_map(|p| [Some(p.joined_at), p.left_at]);
+        let own_sets = sets
+            .iter()
+            .filter(|s| s.workout == self.meta.id && !s.meta.is_deleted())
+            .flat_map(|s| [Some(s.started_at), s.stopped_at]);
+        participants
+            .chain(own_sets)
+            .flatten()
+            .fold(self.started_at, Timestamp::max)
     }
 
     fn ensure_running(&self) -> Result<(), WorkoutError> {
@@ -550,5 +574,78 @@ mod tests {
         let back: Skip = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert_eq!(back, s);
         assert_eq!(Skip::STORE, stores::SKIPS);
+    }
+
+    #[test]
+    fn last_activity_is_the_newest_time() {
+        let ids = SeqIdSource::new();
+        let mut w = Workout::start(
+            id("gym"),
+            None,
+            &[],
+            &[id("a")],
+            &ids,
+            &FixedClock::new(Timestamp(10)),
+        );
+        assert_eq!(w.last_activity(&[]), Timestamp(10));
+        w.join(id("b"), &FixedClock::new(Timestamp(20))).unwrap();
+        w.leave(&id("b"), &FixedClock::new(Timestamp(30))).unwrap();
+        assert_eq!(w.last_activity(&[]), Timestamp(30));
+        let mk = |wid: &str, started: i64, stopped: Option<i64>, deleted: bool| {
+            let mut s = Set {
+                meta: RecordMeta::new(id("s"), Timestamp(0)),
+                workout: id(wid),
+                person: id("a"),
+                step: id("st"),
+                exercise: id("e"),
+                machine: None,
+                reps: None,
+                weight: None,
+                level: None,
+                settings: Default::default(),
+                started_at: Timestamp(started),
+                stopped_at: stopped.map(Timestamp),
+            };
+            if deleted {
+                s.meta.soft_delete(Timestamp(1));
+            }
+            s
+        };
+        let sets = vec![
+            mk(w.meta.id.as_str(), 40, Some(55), false),
+            mk(w.meta.id.as_str(), 60, None, false),
+            mk("other", 900, Some(990), false),
+            mk(w.meta.id.as_str(), 800, Some(850), true),
+        ];
+        assert_eq!(w.last_activity(&sets), Timestamp(60));
+    }
+
+    #[test]
+    fn end_at_sets_times_and_clamps() {
+        let ids = SeqIdSource::new();
+        let mut w = Workout::start(
+            id("gym"),
+            None,
+            &[],
+            &[id("a"), id("b")],
+            &ids,
+            &FixedClock::new(Timestamp(100)),
+        );
+        w.leave(&id("b"), &FixedClock::new(Timestamp(150))).unwrap();
+        let mut early = w.clone();
+        w.end_at(Timestamp(400), &FixedClock::new(Timestamp(999)))
+            .unwrap();
+        assert_eq!(w.ended_at, Some(Timestamp(400)));
+        assert_eq!(w.participants[0].left_at, Some(Timestamp(400)));
+        assert_eq!(w.participants[1].left_at, Some(Timestamp(150)));
+        assert_eq!(w.meta.updated_at, Timestamp(999));
+        assert_eq!(
+            w.end_at(Timestamp(500), &FixedClock::new(Timestamp(1))),
+            Err(WorkoutError::Ended)
+        );
+        early
+            .end_at(Timestamp(5), &FixedClock::new(Timestamp(7)))
+            .unwrap();
+        assert_eq!(early.ended_at, Some(Timestamp(100)));
     }
 }
