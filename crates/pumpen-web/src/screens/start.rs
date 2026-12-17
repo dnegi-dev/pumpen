@@ -17,8 +17,10 @@ use pumpen_core::workout::Workout;
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
+use pumpen_ui::icon::IconName;
 use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{Screen, navigate, use_next};
@@ -74,6 +76,11 @@ fn group_in_order(people: &[Person], group: &[RecordId]) -> Vec<RecordId> {
         .filter(|p| group.contains(&p.meta.id))
         .map(|p| p.meta.id.clone())
         .collect()
+}
+
+/// Whether nobody is in the group yet.
+fn kept_is_empty(group: &RwSignal<Vec<RecordId>>) -> bool {
+    group.with_untracked(Vec::is_empty)
 }
 
 /// Everything the screen reads from the database, loaded once.
@@ -152,9 +159,15 @@ pub fn View() -> impl IntoView {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let data = load(&state).await;
-            // Today's group starts with the person whose turn it is.
+            // Today's group is kept from before a visit to the people list, minus people who
+            // are gone; otherwise it starts with the person whose turn it is.
+            let kept = group_in_order(&data.people, &state.today_group.get_untracked());
+            if !kept.is_empty() {
+                group.set(kept);
+            }
             if let Some(active) = state.active_person.get_untracked() {
-                if data.people.iter().any(|p| p.meta.id == active.meta.id) {
+                if kept_is_empty(&group) && data.people.iter().any(|p| p.meta.id == active.meta.id)
+                {
                     group.set(vec![active.meta.id.clone()]);
                 }
                 if let Some(i) = data.people.iter().position(|p| p.meta.id == active.meta.id) {
@@ -199,6 +212,7 @@ pub fn View() -> impl IntoView {
             .collect::<Vec<_>>()
     });
 
+    let today_group = state.today_group;
     let change_group = move |index: usize, in_group: bool| {
         let Some(id) = people.with(|list| list.get(index).map(|p| p.meta.id.clone())) else {
             return;
@@ -206,6 +220,7 @@ pub fn View() -> impl IntoView {
         group.update(|g| {
             set_in_group(g, &id, in_group);
         });
+        today_group.set(group.get_untracked());
         message.set(None);
     };
 
@@ -336,6 +351,7 @@ pub fn View() -> impl IntoView {
                     state.set_active_person(Some(person));
                 }
                 state.active_workout.set(Some(id.clone()));
+                state.today_group.set(Vec::new());
                 navigate(Screen::Workout(id));
             });
         }
@@ -463,6 +479,13 @@ pub fn View() -> impl IntoView {
                         on_swipe_down=Callback::new(move |i| change_group(i, true))
                         on_swipe_up=Callback::new(move |i| change_group(i, false))
                     />
+                    <MenuGroup>
+                        <MenuRow
+                            title="People"
+                            icon=IconName::Pencil
+                            on_press=Callback::new(|()| navigate(Screen::People))
+                        />
+                    </MenuGroup>
                     <Heading>"Plan"</Heading>
                     {plan_section}
                     {move || {

@@ -13,6 +13,8 @@ pub mod machine;
 pub mod machines;
 pub mod multi_pick;
 pub mod muscle_groups;
+pub mod people;
+pub mod person_form;
 pub mod plan;
 pub mod plans;
 pub mod reminder;

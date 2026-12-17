@@ -42,4 +42,9 @@ People are only created in the first-start wizard (`screens/first_start.rs`, ste
 
 ## Deviations
 
-None yet.
+- The People list has no bar action; "Add a person" is a row in the list, as designed. The new-person form uses the bar (Back, Add).
+- Each person-page row (Name, Color, Photo, Hold time) opens its own `Dialog` that saves at once; Hold time keeps its steps and typed value from the old Settings page and saves on every change.
+- `MenuRow` got an optional `leading` view (a round picture) in `pumpen-ui`, for the avatar in the list.
+- Today's group on Start is now kept in `AppState.today_group` so it survives the visit to the people list; it is cleared when a workout starts.
+- The workout screen now loads removed people who are participants of that workout, so a running workout keeps its participants after a removal.
+- The old `SettingsPart::HoldTime` page was removed together with the "For (name)" group.

@@ -48,8 +48,6 @@ pub enum MachinePart {
 /// The sub-pages of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPart {
-    /// How long the round button is held (for the active person).
-    HoldTime,
     /// Appearance, size and motion.
     Display,
     /// How Back and Next work outside the workout.
@@ -96,6 +94,12 @@ pub enum Screen {
     WeekTemplate(&'static str),
     Backup,
     Settings,
+    /// The people of this phone: open one or add one.
+    People,
+    /// The form for a new person.
+    PersonNew,
+    /// The page of one person.
+    Person(RecordId),
     /// One sub-page of the settings.
     SettingsPart(SettingsPart),
     Privacy,
@@ -544,6 +548,19 @@ mod tests {
         h.push(Screen::Backup);
         assert!(h.go_to(1));
         assert_eq!(h.current(), &Screen::Settings);
+    }
+
+    #[test]
+    fn system_back_from_a_person_returns_to_the_list_and_the_list_to_its_origin() {
+        let id = RecordId::new("p");
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::StartWorkout);
+        h.push(Screen::People);
+        h.push(Screen::Person(id));
+        assert!(h.go_to(2));
+        assert_eq!(h.current(), &Screen::People);
+        assert!(h.go_to(1));
+        assert_eq!(h.current(), &Screen::StartWorkout);
     }
 
     #[test]
