@@ -555,6 +555,11 @@ fn add_step_view(
                     AWAITING_PICK.with(|a| a.set(true));
                     navigate(Screen::Identify(IdentifyIntent::Pick));
                 });
+                let from_machines = Callback::new(move |()| {
+                    SAVED.with(|s| *s.borrow_mut() = Some(draft.get_untracked()));
+                    AWAITING_PICK.with(|a| a.set(true));
+                    navigate(Screen::Identify(IdentifyIntent::PickRegistered));
+                });
                 let rows = move || {
                     let d = draft.get();
                     let rows = d
@@ -576,6 +581,11 @@ fn add_step_view(
                 view! {
                     <Stack>
                         <Button label="Choose an exercise" on_press=choose />
+                        <Button
+                            label="Choose from my machines"
+                            variant=ButtonVariant::Plain
+                            on_press=from_machines
+                        />
                         <Button
                             label="Scan or type a machine"
                             variant=ButtonVariant::Plain

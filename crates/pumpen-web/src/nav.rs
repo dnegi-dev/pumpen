@@ -26,6 +26,8 @@ pub enum IdentifyIntent {
     Open,
     /// Pick a machine and return it to the caller (from the plan wizard).
     Pick,
+    /// Like `Pick`, but opens directly on the list of registered machines.
+    PickRegistered,
 }
 
 /// The sub-pages of a machine, each with one job.
