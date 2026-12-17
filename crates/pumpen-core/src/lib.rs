@@ -22,6 +22,7 @@ pub mod ports;
 pub mod qr;
 pub mod record;
 pub mod settings;
+pub mod stats;
 pub mod testing;
 pub mod units;
 pub mod week_template;
