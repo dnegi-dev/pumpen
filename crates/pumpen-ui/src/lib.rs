@@ -7,6 +7,7 @@ pub mod bottom_bar;
 pub mod camera;
 pub mod card;
 pub mod carousel;
+pub mod chart;
 pub mod feedback;
 pub mod gesture;
 pub mod icon;

@@ -39,6 +39,24 @@ pub const CSS: &str = r##"
   transition: transform var(--pu-ease), opacity var(--pu-ease);
   pointer-events: none;
 }
+.pu-carousel-captioned {
+  height: 9rem;
+}
+.pu-carousel-caption {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 8rem;
+  margin-left: -4rem;
+  padding-top: 0.125rem;
+  text-align: center;
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  color: var(--pu-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .pu-carousel-item-dragging {
   transition: opacity var(--pu-ease);
 }
@@ -68,6 +86,8 @@ pub struct CarouselItem {
     pub initials: String,
     pub color: String,
     pub dimmed: bool,
+    /// Small text under the avatar, also for the smaller neighbours.
+    pub caption: Option<String>,
 }
 
 /// What is drawn while the selected avatar is dragged.
@@ -262,6 +282,7 @@ pub fn Carousel(
     view! {
         <div
             class="pu-carousel"
+            class:pu-carousel-captioned=move || items.with(|l| l.iter().any(|i| i.caption.is_some()))
             on:pointerdown=on_down
             on:pointermove=on_move
             on:pointerup=on_up
@@ -307,6 +328,12 @@ pub fn Carousel(
                                         dimmed=it.dimmed
                                     />
                                 })
+                            }}
+                            {move || {
+                                current
+                                    .get()
+                                    .and_then(|it| it.caption)
+                                    .map(|c| view! { <div class="pu-carousel-caption">{c}</div> })
                             }}
                             <Show when=move || is_selected.get() && drag.get().is_some_and(|d| d.ring > 0.0)>
                                 <div class="pu-carousel-ring" style=ring_style></div>

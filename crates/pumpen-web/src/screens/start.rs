@@ -193,6 +193,7 @@ pub fn View() -> impl IntoView {
                 initials: initials(&p.name),
                 color: p.color.clone(),
                 dimmed: !group.contains(&p.meta.id),
+                caption: None,
             })
             .collect::<Vec<_>>()
     });
