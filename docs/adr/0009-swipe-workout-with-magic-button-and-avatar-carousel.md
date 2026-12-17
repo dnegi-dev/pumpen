@@ -90,7 +90,7 @@ We use **option A**. It is the only option that meets drivers 2 and 3 at the sam
 ### The avatar carousel (R8)
 
 - A carousel of avatars: the middle one is large, the neighbours smaller and tilted to the sides. It shows every person on the phone. Those in today's group are in full color, the others greyed.
-- **Swipe left or right** to turn it. The participant in the middle is the **active person**. The screen is tinted in that person's color, so it's always clear whose set is being logged. Turning changes no data, so it needs no hold.
+- **Swipe left or right** to turn it. The participant in the middle is the **active person**. The active person is shown by the carousel alone (see the amendment under Decision). Turning changes no data, so it needs no hold.
 - **Swipe down** on an avatar to add the person to today's group (join). **Swipe up** to take them out (leave). Both need the hold.
 - **After a set is stopped**, the carousel turns to the next participant in group order, which is the order they joined. People who left are skipped. A phone setting can change this to "same person stays" or "longest rest first".
 - Each participant can have one running set. Turning the carousel doesn't stop it.
@@ -121,6 +121,10 @@ We use **option A**. It is the only option that meets drivers 2 and 3 at the sam
 - `pumpen-ui`: the magic button with the ring and legend, the carousel, the avatar, value fields and the wizard as generic components ([ADR 0010](0010-generic-ui-components-in-pumpen-ui.md)).
 - `pumpen-web`: the screens that combine them, the history entries, and the photo capture.
 
+### Amendment (task 0191): no tint
+
+The workout screen was first tinted in the active person's color. That tint was dropped: the screen has the normal page background, and the carousel alone shows who is active (photo or initials in the person's color, the active one in the middle, the others dimmed).
+
 ## Consequences
 
 - Positive: no clash with the system's edge gestures on either platform, because pumpen's swipes start on the button or the carousel, away from the edges.
@@ -128,7 +132,7 @@ We use **option A**. It is the only option that meets drivers 2 and 3 at the sam
 - Positive: start and stop times give each set's duration and the rest between sets, for later analysis.
 - Negative: the hold costs time. Example: 20 sets with start and stop, plus 6 exercise changes, are 46 holds, about 1.5 minutes at 2 s. Each person can shorten their hold time.
 - Negative: values are entered in the upper part, which is harder to reach with the thumb on a large phone.
-- Negative: turning the carousel needs no hold, so a stray swipe can change the active person. The color tint makes that visible.
+- Negative: turning the carousel needs no hold, so a stray swipe can change the active person. The enlarged avatar in the middle makes the change visible; the screen itself is not tinted.
 - Negative: photos make profile files and backups bigger. Scaling them down keeps this small.
 - Follow-up:
   - [ADR 0010](0010-generic-ui-components-in-pumpen-ui.md): every UI element is a generic component in `pumpen-ui`.

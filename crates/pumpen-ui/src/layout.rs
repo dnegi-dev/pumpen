@@ -1,4 +1,4 @@
-//! Layout components: page, stack, row, spacer, tint and image. Generic, no domain words (ADR 0010).
+//! Layout components: page, stack, row, spacer and image. Generic, no domain words (ADR 0010).
 //!
 //! This module also owns the one `:root` block of colors and sizes that every component reads.
 //! Each color is written once as `light-dark(light, dark)`. `color-scheme` on the root picks the
@@ -128,12 +128,6 @@ html, body {
   flex: 1 1 auto;
   min-width: 0.5rem;
   min-height: 0.5rem;
-}
-.pu-tint {
-  box-sizing: border-box;
-  min-height: 100vh;
-  min-height: 100dvh;
-  transition: background-color var(--pu-ease);
 }
 .pu-image {
   display: block;
@@ -379,16 +373,6 @@ pub fn Row(
 #[component]
 pub fn Spacer() -> impl IntoView {
     view! { <div class="pu-spacer" aria-hidden="true"></div> }
-}
-
-/// Fills the screen with a background color. A change of `color` fades smoothly.
-#[component]
-pub fn Tint(#[prop(into)] color: Signal<String>, children: Children) -> impl IntoView {
-    view! {
-        <div class="pu-tint" style:background-color=move || color.get()>
-            {children()}
-        </div>
-    }
 }
 
 /// An image that is `size` CSS px square. With `round`, it is a circle.
