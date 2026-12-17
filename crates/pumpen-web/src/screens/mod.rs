@@ -21,6 +21,7 @@ pub mod reminder;
 pub mod scan_setup;
 pub mod settings;
 pub mod start;
+pub mod summary;
 pub mod week_templates;
 pub mod workout;
 pub mod workout_types;
