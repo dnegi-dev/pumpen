@@ -79,6 +79,8 @@ pub enum Screen {
     MachinePart(RecordId, MachinePart),
     StartWorkout,
     Workout(RecordId),
+    /// What each person did in a finished workout. Opens in place of the workout.
+    Summary(RecordId),
     /// The saved plans: open one or start a new one.
     Plans,
     PlanWizard,

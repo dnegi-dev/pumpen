@@ -40,4 +40,8 @@ After [0200](0200-workout-fix-a-set-and-finish.md), `Ctx::finish` in `screens/wo
 
 ## Deviations
 
-none
+- Each exercise is its own `MenuGroup` (header: the name) with a row for the best set and the total, and a second row for the change against last time. A single row with the name as title would cut the value, because `MenuRow` limits it to 55 % of the width.
+- The headline counts the exercises with a new best (not each kind of best); "First time with N exercises" shows when there is no new best and some exercises have no earlier sets.
+- "N of M exercises" is the exercises done of those the person did or skipped; ", N skipped" follows when there are skips.
+- Earlier sets for the bests are all sets of other workouts that started before this one, so the same view works for an old workout later.
+- "N people" is the change text of the sets `Stat`, shown without an arrow.

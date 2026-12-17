@@ -2004,6 +2004,7 @@ impl Ctx {
             &self.state.clock,
         );
         let mut workout = data.workout.clone();
+        let workout_id = workout.meta.id.clone();
         if let Err(e) = workout.end_at(at, &self.state.clock) {
             self.say(e.to_string());
             return;
@@ -2017,7 +2018,7 @@ impl Ctx {
             }
             if this.put_workout(workout).await {
                 this.state.active_workout.set(None);
-                replace(Screen::Home);
+                replace(Screen::Summary(workout_id));
             }
         });
     }
