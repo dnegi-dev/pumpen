@@ -46,4 +46,8 @@ At the machine the owner sees what he did last time, starts with those values wi
 
 ## Deviations
 
-none
+- `Data.earlier_sets` keeps the live stopped sets of all earlier workouts, not only those of the steps' exercises, so a replaced or added step also finds its last time. It is held in an `Arc`, so cloning the screen's data stays cheap.
+- Last time with several loads joins sets of the same load (`60 kg × 10, 10, 8`) and separates different loads by a semicolon. A date within 7 days reads `Fri 12`.
+- The status line shows "Up next: Leg press" while a person rests with no set yet on the step they are on, and "3 of 3 done · Hold → for Curl" instead of the rest time once the target sets are done (without a next step: "N of M done").
+- "Next" on a step chosen with "Do another first" and not logged only returns to the first open step; it does not skip.
+- The rest reminder is read when the workout screen opens; a change in Settings applies to the next open.
