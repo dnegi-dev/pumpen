@@ -28,4 +28,4 @@ When the owner builds a plan, choosing an already registered machine is one tap 
 
 ## Deviations
 
-None yet.
+None. A new intent `IdentifyIntent::PickRegistered` opens Identify on the registered-machines list; `Pick` is unchanged.

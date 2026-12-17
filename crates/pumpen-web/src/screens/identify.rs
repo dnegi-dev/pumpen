@@ -194,7 +194,7 @@ fn store_error(e: impl std::fmt::Display) -> String {
 fn finish(intent: IdentifyIntent, id: RecordId) {
     match intent {
         IdentifyIntent::Open => replace(Screen::Machine(id)),
-        IdentifyIntent::Pick => {
+        IdentifyIntent::Pick | IdentifyIntent::PickRegistered => {
             PICKED.with(|p| *p.borrow_mut() = Some(id));
             back();
         }
@@ -264,6 +264,14 @@ pub fn View() -> impl IntoView {
         Screen::Identify(intent) => intent,
         _ => IdentifyIntent::Open,
     };
+    // Intent `PickRegistered` starts on the list of registered machines, not on scan and type.
+    let first_step = move || {
+        if intent == IdentifyIntent::PickRegistered {
+            Step::Registered
+        } else {
+            Step::Input
+        }
+    };
     let wanted_name = take_next_machine_name();
     let wanted_gym = take_next_gym();
     let step = RwSignal::new(Step::Loading);
@@ -307,7 +315,7 @@ pub fn View() -> impl IntoView {
                         .unwrap_or_default(),
                 );
                 gym.set(Some(id));
-                step.set(Step::Input);
+                step.set(first_step());
             }
             GymChoice::Ask(list) => step.set(Step::PickGym(list)),
             GymChoice::None => {
@@ -390,7 +398,7 @@ pub fn View() -> impl IntoView {
 
     let title = match intent {
         IdentifyIntent::Open => "Identify machine",
-        IdentifyIntent::Pick => "Pick a machine",
+        IdentifyIntent::Pick | IdentifyIntent::PickRegistered => "Pick a machine",
     };
     let number = RwSignal::new(String::new());
     // "Look up" on the bar, while the number can be typed.
@@ -401,7 +409,9 @@ pub fn View() -> impl IntoView {
                 "Back",
                 Callback::new(move |()| link_pick.set(false)),
             ))
-        } else if step.with(|s| matches!(s, Step::Registered)) {
+        } else if intent != IdentifyIntent::PickRegistered
+            && step.with(|s| matches!(s, Step::Registered))
+        {
             Some(BarAction::new(
                 "Back",
                 Callback::new(move |()| step.set(Step::Input)),
@@ -449,7 +459,7 @@ pub fn View() -> impl IntoView {
                                             on_press=Callback::new(move |()| {
                                                 gym.set(Some(id.clone()));
                                                 gym_name.set(name.clone());
-                                                step.set(Step::Input);
+                                                step.set(first_step());
                                             })
                                         />
                                     }
