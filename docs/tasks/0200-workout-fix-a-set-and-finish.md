@@ -42,4 +42,7 @@ The owner accepted proposal P1 of the design on 2026-12-17: fixing a set with a 
 
 ## Deviations
 
-none
+- The row dialog keeps the rows without a chevron, like the other dialogs of the screen.
+- The finish preview counts a running set that will be logged among the sets and the exercises of its person; one that will be removed is not counted.
+- "Set 2 logged" counts the logged sets of the step after the new one (the set's number on the step), not the workout.
+- After a fix or a removal the reps and load of the next set are computed again (core `prefill`); a set of last time with the same number still wins over the set just fixed.

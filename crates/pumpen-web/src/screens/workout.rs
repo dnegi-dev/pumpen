@@ -20,8 +20,8 @@ use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
     AppSettings, Load, NextOutcome, PrefillInput, RestReminder, Set as LoggedSet, current_step,
-    elapsed_ms, last_time, next_active, next_exercise, prefill, rest_ms, rest_ready, running_set,
-    start_set, stop_set, update_values,
+    edit_stopped, elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill,
+    remove_set, rest_ms, rest_ready, running_set, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -543,6 +543,48 @@ fn date_text(at: Timestamp, now: Timestamp) -> String {
     date_label(weekday, day, month, now.0 - at.0 < 7 * 86_400_000)
 }
 
+/// `19:15`.
+fn hm_text(at: Timestamp) -> String {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at.0 as f64));
+    format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
+}
+
+/// The calendar days between `at` and `now` in the phone's time zone.
+fn days_ago(at: Timestamp, now: Timestamp) -> i64 {
+    let midnight = |t: Timestamp| {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(t.0 as f64));
+        date.set_hours(0);
+        date.set_minutes(0);
+        date.set_seconds(0);
+        date.set_milliseconds(0);
+        date.get_time()
+    };
+    ((midnight(now) - midnight(at)) / 86_400_000.0).round() as i64
+}
+
+/// A time of day with its day: `19:15 today`, `19:15 yesterday`, else `19:15 on 12 Dec`.
+fn when_label(hm: &str, days_ago: i64, day: u32, month: u32) -> String {
+    match days_ago {
+        ..=0 => format!("{hm} today"),
+        1 => format!("{hm} yesterday"),
+        _ => format!("{hm} on {day} {}", MONTHS[month as usize % 12]),
+    }
+}
+
+fn when_text(at: Timestamp, now: Timestamp) -> String {
+    let (_, day, month) = local_date(at);
+    when_label(&hm_text(at), days_ago(at, now), day, month)
+}
+
+/// A workout without activity for this long is offered to be finished at its last activity.
+const STALE_MS: i64 = 3 * 3_600_000;
+
+/// What happens to a running set when the workout is finished: it is logged (with its reps,
+/// or its time for a duration) or removed because a set with reps has none.
+fn running_fate(set: &LoggedSet, measure: Measure) -> bool {
+    measure == Measure::Duration || set.reps.unwrap_or(0) >= 1
+}
+
 /// One logged set as the owner reads it: `60 kg × 10`, `Level 8 × 12` or `1:30` for a
 /// duration. Missing values are left out.
 fn set_text(set: &LoggedSet, measure: Measure) -> String {
@@ -692,6 +734,28 @@ fn letter_labels(min: char, max: char) -> Vec<String> {
         .collect()
 }
 
+/// A logged set the owner taps to fix or remove.
+#[derive(Clone)]
+struct Fix {
+    set: RecordId,
+    /// Its number among the logged sets of the step, for the title and the toast.
+    number: usize,
+    name: String,
+    measure: Measure,
+    weights: WeightList,
+}
+
+/// The reps and load fields of the screen or of the dialog that fixes a set: the signals they
+/// show and what a change or a wrong text does.
+#[derive(Clone, Copy)]
+struct Values {
+    reps: RwSignal<u32>,
+    load: RwSignal<Option<Load>>,
+    on_reps: Callback<u32>,
+    on_load: Callback<Load>,
+    on_error: Callback<String>,
+}
+
 /// What the screen shows for the selected person, read from the signals at one moment.
 struct Snap {
     data: Data,
@@ -748,6 +812,13 @@ struct Ctx {
     other_open: RwSignal<bool>,
     /// The current time, updated every second while the page is visible.
     now: RwSignal<Timestamp>,
+    /// The logged set being fixed, and the values the dialog shows for it.
+    fix: RwSignal<Option<Fix>>,
+    fix_reps: RwSignal<u32>,
+    fix_load: RwSignal<Option<Load>>,
+    fix_error: RwSignal<Option<String>>,
+    /// The time of the last activity of a workout that has been open for too long.
+    stale: RwSignal<Option<Timestamp>>,
 }
 
 impl Ctx {
@@ -769,6 +840,11 @@ impl Ctx {
             pick_open: RwSignal::new(false),
             other_open: RwSignal::new(false),
             now: RwSignal::new(Timestamp(0)),
+            fix: RwSignal::new(None),
+            fix_reps: RwSignal::new(10),
+            fix_load: RwSignal::new(None),
+            fix_error: RwSignal::new(None),
+            stale: RwSignal::new(None),
         }
     }
 
@@ -823,6 +899,11 @@ impl Ctx {
             }
         }
         self.edits.set(edits);
+        let now = self.state.clock.now();
+        let last = data.workout.last_activity(&data.sets);
+        if data.workout.is_running() && now.0 - last.0 > STALE_MS {
+            self.stale.set(Some(last));
+        }
         self.data.set(Some(data));
         if let Some(machine) = take_picked_machine() {
             self.add_machine(machine);
@@ -983,24 +1064,15 @@ impl Ctx {
         self.persist_values();
     }
 
-    fn edit_reps(&self, text: &str) {
-        match parse_reps(text) {
-            Some(n) => self.set_reps(n),
-            None => self.say("Enter the reps as a whole number from 1."),
-        }
-    }
-
-    fn edit_weight(&self, text: &str) {
-        match parse_kg(text) {
-            Ok(grams) => self.set_load(Load::Weight(grams)),
-            Err(e) => self.say(format!("Weight: {e}.")),
-        }
-    }
-
-    fn edit_level(&self, text: &str) {
-        match text.trim().parse::<u32>() {
-            Ok(n) if n >= 1 => self.set_load(Load::Level(Level::new(n))),
-            _ => self.say("Enter the level as a whole number from 1."),
+    /// The value fields of the running set: a change applies and is saved at once.
+    fn values(&self) -> Values {
+        let (reps, load, say) = (self.clone(), self.clone(), self.clone());
+        Values {
+            reps: self.reps,
+            load: self.load,
+            on_reps: Callback::new(move |n| reps.set_reps(n)),
+            on_load: Callback::new(move |l| load.set_load(l)),
+            on_error: Callback::new(move |e: String| say.say(e)),
         }
     }
 
@@ -1213,6 +1285,7 @@ impl Ctx {
             return;
         }
         let person = snap.person.meta.id.clone();
+        let step_id = snap.step.as_ref().map(|s| s.id.clone());
         let question = snap
             .machine
             .as_ref()
@@ -1222,6 +1295,14 @@ impl Ctx {
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if this.put_set(set).await {
+                let number = step_id.map_or(0, |step| {
+                    this.data.with_untracked(|d| {
+                        d.as_ref().map_or(0, |d| {
+                            logged_on(&d.sets, &d.workout.meta.id, &person, &step).len()
+                        })
+                    })
+                });
+                show_toast(format!("Set {number} logged"));
                 this.ask.set(question);
                 this.turn_to_next(&person);
             }
@@ -1890,39 +1971,233 @@ impl Ctx {
         )
     }
 
-    /// Asks to finish the workout, unless a set is still running.
+    /// Asks to finish the workout; the question says what happens to running sets.
     fn ask_finish(&self) {
-        let Some(data) = self.data.get_untracked() else {
-            return;
-        };
-        if data
-            .sets
-            .iter()
-            .any(|s| !s.meta.is_deleted() && s.is_running())
-        {
-            self.say("Stop the running sets before you finish.");
-            return;
-        }
+        self.message.set(None);
         self.confirm_end.set(true);
     }
 
     fn finish(&self) {
+        self.finish_at(None);
+    }
+
+    /// Ends the workout at `at` (now by default): running sets are logged at that time or,
+    /// without reps, removed; then the workout ends.
+    fn finish_at(&self, at: Option<Timestamp>) {
         self.confirm_end.set(false);
+        self.stale.set(None);
         let Some(data) = self.data.get_untracked() else {
             return;
         };
-        let mut workout = data.workout;
-        if let Err(e) = workout.end(&self.state.clock) {
+        let at = at.unwrap_or_else(|| self.state.clock.now());
+        let measure_of = |id: &RecordId| {
+            data.exercises
+                .iter()
+                .find(|e| &e.meta.id == id)
+                .map_or(Measure::Weight, |e| e.measure)
+        };
+        let (stopped, deleted) = finish_running(
+            &data.sets,
+            &data.workout.meta.id,
+            measure_of,
+            at,
+            &self.state.clock,
+        );
+        let mut workout = data.workout.clone();
+        if let Err(e) = workout.end_at(at, &self.state.clock) {
             self.say(e.to_string());
             return;
         }
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
+            for set in stopped.into_iter().chain(deleted) {
+                if !this.put_set(set).await {
+                    return;
+                }
+            }
             if this.put_workout(workout).await {
                 this.state.active_workout.set(None);
                 replace(Screen::Home);
             }
         });
+    }
+
+    // ---- fixing a logged set ----
+
+    /// Opens the dialog for the logged set `id`, the `number`-th of its step.
+    fn open_fix(&self, id: &RecordId, number: usize) {
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let Some(set) = data.sets.iter().find(|s| &s.meta.id == id) else {
+            return;
+        };
+        let exercise = data.exercises.iter().find(|e| e.meta.id == set.exercise);
+        let measure = exercise.map_or(Measure::Weight, |e| e.measure);
+        let machine = set
+            .machine
+            .as_ref()
+            .and_then(|mid| data.machines.iter().find(|m| &m.meta.id == mid));
+        self.fix_reps.set(set.reps.unwrap_or(1).max(1));
+        self.fix_load.set(match measure {
+            Measure::Weight => set.weight.map(Load::Weight),
+            Measure::Level => set.level.map(Load::Level),
+            Measure::Duration => None,
+        });
+        self.fix_error.set(None);
+        self.fix.set(Some(Fix {
+            set: id.clone(),
+            number,
+            name: exercise_name(&data, &set.exercise),
+            measure,
+            weights: weight_list(machine, exercise),
+        }));
+    }
+
+    /// Takes the values of the dialog into the logged set.
+    fn save_fix(&self, fix: Fix) {
+        let Some(mut set) = self.data.with_untracked(|d| {
+            d.as_ref()
+                .and_then(|d| d.sets.iter().find(|s| s.meta.id == fix.set).cloned())
+        }) else {
+            return;
+        };
+        let result = edit_stopped(
+            &mut set,
+            fix.measure,
+            Some(self.fix_reps.get_untracked()),
+            self.fix_load.get_untracked(),
+            &self.state.clock,
+        );
+        if let Err(e) = result {
+            self.fix_error.set(Some(e.to_string()));
+            return;
+        }
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if this.put_set(set).await {
+                this.fix.set(None);
+                show_toast(format!("Set {} changed", fix.number));
+                this.refresh_prefill();
+            }
+        });
+    }
+
+    /// Removes the logged set; the step is open again when it was the only one.
+    fn remove_fix(&self, fix: Fix) {
+        let Some(mut set) = self.data.with_untracked(|d| {
+            d.as_ref()
+                .and_then(|d| d.sets.iter().find(|s| s.meta.id == fix.set).cloned())
+        }) else {
+            return;
+        };
+        remove_set(&mut set, &self.state.clock);
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if this.put_set(set).await {
+                this.fix.set(None);
+                show_toast(format!("Set {} removed", fix.number));
+                this.refresh_prefill();
+            }
+        });
+    }
+
+    /// Shows the values the next set starts with, unless a set is running.
+    fn refresh_prefill(&self) {
+        if let Some(snap) = self.snap(false)
+            && snap.running.is_none()
+        {
+            let (reps, load) = Self::prefill(&snap);
+            self.reps.set(reps);
+            self.load.set(load);
+        }
+    }
+
+    /// The dialog that fixes or removes a logged set. A duration has no values to fix.
+    fn fix_dialog(&self, fix: Fix) -> AnyView {
+        let (reps, load, error) = (self.fix_reps, self.fix_load, self.fix_error);
+        let values = Values {
+            reps,
+            load,
+            on_reps: Callback::new(move |n| {
+                error.set(None);
+                reps.set(n);
+            }),
+            on_load: Callback::new(move |l| {
+                error.set(None);
+                load.set(Some(l));
+            }),
+            on_error: Callback::new(move |e: String| error.set(Some(e))),
+        };
+        let editable = fix.measure != Measure::Duration;
+        let fields = editable.then(|| {
+            view! {
+                {Self::reps_field(values)}
+                {Self::load_field(fix.measure, &fix.weights, values)}
+            }
+        });
+        let mut actions = Vec::new();
+        if editable {
+            let (this, fix) = (self.clone(), fix.clone());
+            actions.push(DialogAction::new(
+                "Save",
+                ButtonVariant::Primary,
+                Callback::new(move |()| this.save_fix(fix.clone())),
+            ));
+        }
+        {
+            let (this, fix) = (self.clone(), fix.clone());
+            actions.push(DialogAction::new(
+                "Remove set",
+                ButtonVariant::Danger,
+                Callback::new(move |()| this.remove_fix(fix.clone())),
+            ));
+        }
+        {
+            let this = self.clone();
+            actions.push(DialogAction::new(
+                "Cancel",
+                ButtonVariant::Plain,
+                Callback::new(move |()| this.fix.set(None)),
+            ));
+        }
+        let title = format!("Set {} \u{b7} {}", fix.number, fix.name);
+        view! {
+            <Dialog title=title actions=actions>
+                <Stack>
+                    {move || error.get().map(|m| view! { <Banner message=m /> })}
+                    {fields}
+                </Stack>
+            </Dialog>
+        }
+        .into_any()
+    }
+
+    /// The dialog for a workout that was left open: finish it when training really stopped.
+    fn stale_dialog(&self, last: Timestamp) -> AnyView {
+        let text = format!(
+            "Last activity at {}.",
+            when_text(last, self.state.clock.now())
+        );
+        let (finish, keep) = (self.clone(), self.clone());
+        let actions = vec![
+            DialogAction::new(
+                format!("Finish at {}", hm_text(last)),
+                ButtonVariant::Primary,
+                Callback::new(move |()| finish.finish_at(Some(last))),
+            ),
+            DialogAction::new(
+                "Keep going",
+                ButtonVariant::Plain,
+                Callback::new(move |()| keep.stale.set(None)),
+            ),
+        ];
+        view! {
+            <Dialog title="This workout is still open." actions=actions>
+                <Text>{text}</Text>
+            </Dialog>
+        }
+        .into_any()
     }
 
     /// The answer to the question after a set.
@@ -2074,12 +2349,10 @@ impl Ctx {
     }
 
     /// The active people whose rest has reached the reminder.
-    fn ready_people(&self) -> Vec<RecordId> {
+    fn ready_people(&self) -> Option<Vec<RecordId>> {
         let now = self.now.get();
         self.data.with(|d| {
-            let Some(d) = d else {
-                return Vec::new();
-            };
+            let d = d.as_ref()?;
             let wid = &d.workout.meta.id;
             d.workout
                 .active_participants()
@@ -2089,7 +2362,8 @@ impl Ctx {
                         .is_some_and(|ms| rest_ready(ms, Self::reminder(d)))
                 })
                 .cloned()
-                .collect()
+                .collect::<Vec<_>>()
+                .into()
         })
     }
 
@@ -2225,8 +2499,8 @@ impl Ctx {
             .as_ref()
             .map_or_else(|| "Free weight".to_string(), |m| m.name.clone());
         let weights = weight_list(machine.as_ref(), snap.exercise.as_ref());
-        let reps_field = (measure != Measure::Duration).then(|| self.reps_field());
-        let load_field = self.load_field(measure, &weights);
+        let reps_field = (measure != Measure::Duration).then(|| Self::reps_field(self.values()));
+        let load_field = Self::load_field(measure, &weights, self.values());
         let (wid, person) = (&snap.data.workout.meta.id, snap.person.meta.id.clone());
         let last = last_time(&person, &step.exercise, wid, &snap.data.earlier_sets);
         let date = last
@@ -2260,12 +2534,13 @@ impl Ctx {
                         .iter()
                         .enumerate()
                         .map(|(i, set)| {
+                            let (open, id) = (this.clone(), set.meta.id.clone());
                             view! {
                                 <MenuRow
                                     title=(i + 1).to_string()
                                     value=Signal::stored(set_text(set, measure))
                                     chevron=false
-                                    on_press=Callback::new(|()| {})
+                                    on_press=Callback::new(move |()| open.open_fix(&id, i + 1))
                                 />
                             }
                         })
@@ -2291,9 +2566,8 @@ impl Ctx {
         .into_any()
     }
 
-    fn reps_field(&self) -> AnyView {
-        let reps = self.reps;
-        let (change, edit) = (self.clone(), self.clone());
+    fn reps_field(v: Values) -> AnyView {
+        let reps = v.reps;
         let labels: Vec<String> = (1..=REPS_MAX).map(|n| n.to_string()).collect();
         view! {
             <Stack>
@@ -2304,8 +2578,11 @@ impl Ctx {
                         let n = reps.get();
                         (1..=REPS_MAX).contains(&n).then(|| n as usize - 1)
                     })
-                    on_change=Callback::new(move |i: usize| change.set_reps(i as u32 + 1))
-                    on_edit=Callback::new(move |text: String| edit.edit_reps(&text))
+                    on_change=Callback::new(move |i: usize| v.on_reps.run(i as u32 + 1))
+                    on_edit=Callback::new(move |text: String| match parse_reps(&text) {
+                        Some(n) => v.on_reps.run(n),
+                        None => v.on_error.run("Enter the reps as a whole number from 1.".into()),
+                    })
                     custom_label=Signal::derive(move || reps.get().to_string())
                     inputmode="numeric"
                 />
@@ -2315,9 +2592,8 @@ impl Ctx {
     }
 
     /// The weight, stepping through the machine's own list, or the level.
-    fn load_field(&self, measure: Measure, weights: &WeightList) -> AnyView {
-        let load = self.load;
-        let (change, edit) = (self.clone(), self.clone());
+    fn load_field(measure: Measure, weights: &WeightList, v: Values) -> AnyView {
+        let load = v.load;
         match measure {
             Measure::Weight => {
                 let list = weights.clone();
@@ -2335,10 +2611,13 @@ impl Ctx {
                             })
                             on_change=Callback::new(move |i: usize| {
                                 if let Some(g) = step_list.values().get(i) {
-                                    change.set_load(Load::Weight(*g));
+                                    v.on_load.run(Load::Weight(*g));
                                 }
                             })
-                            on_edit=Callback::new(move |text: String| edit.edit_weight(&text))
+                            on_edit=Callback::new(move |text: String| match parse_kg(&text) {
+                                Ok(grams) => v.on_load.run(Load::Weight(grams)),
+                                Err(e) => v.on_error.run(format!("Weight: {e}.")),
+                            })
                             custom_label=Signal::derive(move || match load.get() {
                                 Some(Load::Weight(g)) => off_list_text(g),
                                 _ => "No weight".to_string(),
@@ -2363,9 +2642,14 @@ impl Ctx {
                                 _ => None,
                             })
                             on_change=Callback::new(move |i: usize| {
-                                change.set_load(Load::Level(Level::new(i as u32 + 1)));
+                                v.on_load.run(Load::Level(Level::new(i as u32 + 1)));
                             })
-                            on_edit=Callback::new(move |text: String| edit.edit_level(&text))
+                            on_edit=Callback::new(move |text: String| match text.trim().parse::<u32>() {
+                                Ok(n) if n >= 1 => v.on_load.run(Load::Level(Level::new(n))),
+                                _ => v.on_error.run(
+                                    "Enter the level as a whole number from 1.".into(),
+                                ),
+                            })
                             custom_label=Signal::derive(move || match load.get() {
                                 Some(Load::Level(l)) => l.get().to_string(),
                                 _ => "No level".to_string(),
@@ -2509,23 +2793,106 @@ impl Ctx {
         .into_any()
     }
 
+    /// What the owner is told before the workout ends: how long, how many, who did what, and
+    /// what happens to each running set.
+    fn finish_lines(&self) -> Vec<String> {
+        let now = self.state.clock.now();
+        self.data.with_untracked(|d| {
+            let Some(d) = d else {
+                return Vec::new();
+            };
+            let wid = &d.workout.meta.id;
+            let measure_of = |id: &RecordId| {
+                d.exercises
+                    .iter()
+                    .find(|e| &e.meta.id == id)
+                    .map_or(Measure::Weight, |e| e.measure)
+            };
+            let live = || {
+                d.sets
+                    .iter()
+                    .filter(|s| !s.meta.is_deleted() && &s.workout == wid)
+            };
+            // A set counts when it is logged, or is running and will be logged.
+            let counts =
+                |s: &&LoggedSet| !s.is_running() || running_fate(s, measure_of(&s.exercise));
+            let mut people: Vec<&RecordId> = Vec::new();
+            for p in &d.workout.participants {
+                if !people.contains(&&p.person) {
+                    people.push(&p.person);
+                }
+            }
+            let minutes = ((now.0 - d.workout.started_at.0) / 60_000).max(0);
+            let mut lines = vec![format!(
+                "{minutes} min \u{b7} {} {} \u{b7} {} {}",
+                people.len(),
+                if people.len() == 1 {
+                    "person"
+                } else {
+                    "people"
+                },
+                live().filter(counts).count(),
+                if live().filter(counts).count() == 1 {
+                    "set"
+                } else {
+                    "sets"
+                },
+            )];
+            let name_of = |id: &RecordId| {
+                d.people
+                    .iter()
+                    .find(|p| &p.meta.id == id)
+                    .map_or_else(|| "Someone".to_string(), |p| p.name.clone())
+            };
+            for person in &people {
+                let done = d
+                    .workout
+                    .steps
+                    .iter()
+                    .filter(|step| {
+                        live()
+                            .filter(counts)
+                            .any(|s| &s.person == *person && s.step == step.id)
+                    })
+                    .count();
+                lines.push(format!(
+                    "{}: {done} of {} exercises",
+                    name_of(person),
+                    d.workout.steps.len()
+                ));
+            }
+            for set in live().filter(|s| s.is_running()) {
+                let name = name_of(&set.person);
+                lines.push(
+                    match (running_fate(set, measure_of(&set.exercise)), set.reps) {
+                        (true, Some(reps)) if measure_of(&set.exercise) != Measure::Duration => {
+                            format!("{name}'s running set will be logged with {reps} reps.")
+                        }
+                        (true, _) => format!("{name}'s running set will be logged."),
+                        (false, _) => format!("{name}'s running set will be removed (no reps)."),
+                    },
+                );
+            }
+            lines
+        })
+    }
+
     /// Shown in place of the exercise while the end of the workout is confirmed. The held
     /// right move finishes; a tap on Cancel or the left move keeps going.
     fn finish_summary(&self) -> AnyView {
         let this = self.clone();
-        let sets = self.data.with_untracked(|d| {
-            d.as_ref().map_or(0, |d| {
-                d.sets
-                    .iter()
-                    .filter(|s| !s.meta.is_deleted() && !s.is_running())
-                    .count()
-            })
-        });
-        let text = format!("{sets} sets are logged. Hold the magic button to the right to finish.");
+        let lines = self
+            .finish_lines()
+            .into_iter()
+            .map(|line| view! { <Text>{line}</Text> })
+            .collect_view();
         view! {
             <Stack>
                 <Heading level=1>"Finish the workout?"</Heading>
-                <Text>{text}</Text>
+                {lines}
+                <Text variant=TextVariant::Caption>
+                    "Hold the magic button to the right to finish."
+                </Text>
                 <Button
                     label="Cancel"
                     variant=ButtonVariant::Plain
@@ -2703,9 +3070,12 @@ pub fn View() -> impl IntoView {
     {
         let c = c.clone();
         let ready = Memo::new(move |_| c.ready_people());
-        Effect::new(move |previous: Option<Vec<RecordId>>| {
+        // `None` while the data loads, so the people who are ready at the start do not count.
+        Effect::new(move |previous: Option<Option<Vec<RecordId>>>| {
             let current = ready.get();
-            if previous.is_some_and(|p| current.iter().any(|id| !p.contains(id))) {
+            if let (Some(Some(before)), Some(now)) = (&previous, &current)
+                && now.iter().any(|id| !before.contains(id))
+            {
                 vibrate();
             }
             current
@@ -2795,6 +3165,14 @@ pub fn View() -> impl IntoView {
         let c = c.clone();
         move || c.pick_open.get().then(|| c.pick_dialog()).flatten()
     };
+    let fix_view = {
+        let c = c.clone();
+        move || c.fix.get().map(|fix| c.fix_dialog(fix))
+    };
+    let stale_view = {
+        let c = c.clone();
+        move || c.stale.get().map(|last| c.stale_dialog(last))
+    };
     let other_view = {
         let c = c.clone();
         move || c.other_open.get().then(|| c.other_dialog()).flatten()
@@ -2834,6 +3212,8 @@ pub fn View() -> impl IntoView {
             {options_view}
             {pick_view}
             {other_view}
+            {fix_view}
+            {stale_view}
         </Page>
     }
 }
@@ -2975,6 +3355,25 @@ mod tests {
         s.weight = weight.map(Grams::new);
         s.level = level.map(Level::new);
         s
+    }
+
+    #[test]
+    fn a_time_of_day_says_which_day() {
+        assert_eq!(when_label("19:15", 0, 17, 11), "19:15 today");
+        assert_eq!(when_label("19:15", 1, 16, 11), "19:15 yesterday");
+        assert_eq!(when_label("19:15", 4, 13, 11), "19:15 on 13 Dec");
+    }
+
+    #[test]
+    fn a_running_set_without_reps_is_removed_unless_it_is_a_duration() {
+        let w = workout(&["a"], 1);
+        let mut running = set(&w, "a", 0, 10, None);
+        assert!(running_fate(&running, Measure::Weight));
+        running.reps = None;
+        assert!(!running_fate(&running, Measure::Weight));
+        running.reps = Some(0);
+        assert!(!running_fate(&running, Measure::Level));
+        assert!(running_fate(&running, Measure::Duration));
     }
 
     #[test]

@@ -125,6 +125,10 @@ We use **option A**. It is the only option that meets drivers 2 and 3 at the sam
 
 The workout screen was first tinted in the active person's color. That tint was dropped: the screen has the normal page background, and the carousel alone shows who is active (photo or initials in the person's color, the active one in the middle, the others dimmed).
 
+### Amendment: fixing a logged set (task 0200)
+
+In the workout, a logged set is fixed or removed by tapping its row and confirming in a `Dialog`, the same way [ADR 0012](0012-tap-bar-outside-the-workout.md) does outside the workout. The `Dialog` asks before the data changes (Save, Remove set, Cancel). This is the only tap in the workout that changes data. Every move of the workout itself (start, stop, next exercise, back) is still made with the magic button, held to confirm, and the carousel still joins and removes people with the hold. The reason: a wrong weight is found when the set is already stopped, and a held move cannot point at one set among several.
+
 ## Consequences
 
 - Positive: no clash with the system's edge gestures on either platform, because pumpen's swipes start on the button or the carousel, away from the edges.
@@ -143,7 +147,7 @@ The workout screen was first tinted in the active person's color. That tint was 
 ## Enforcement
 
 - **Automated:** `cargo test` in `pumpen-core` covers the three "who is next" modes, people who left, the skip on a "next exercise" move without a set, and one running set per person. `cargo test` in `pumpen-ui` covers the direction, distance and hold timing of a drag.
-- **Review:** every move that changes data goes through the magic button or the carousel with the hold. No other swipe handler exists outside `pumpen-ui`.
+- **Review:** every move that changes data goes through the magic button or the carousel with the hold. The one exception is fixing a logged set by tapping its row and confirming in a `Dialog` (see the amendment above). No other swipe handler exists outside `pumpen-ui`.
 - **Phone check** ([Definition of Done](../definition-of-done.md), section 5), on an iPhone and on Android:
   - the system back returns exactly one screen;
   - a swipe starting at the edge triggers only the system, never pumpen;
