@@ -1,8 +1,8 @@
-# 0197 – UI: line chart and stat
+# 0198 – UI: line chart and stat
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #198 |
 | Related | [0193 design](0193-workout-flow-and-results-design.md#chart-and-stat-components-in-pumpen-ui), [ADR 0001](../adr/0001-rust-core-with-leptos-ui.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md) |
 
 ## Goal

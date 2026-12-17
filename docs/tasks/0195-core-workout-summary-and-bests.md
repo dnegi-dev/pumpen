@@ -1,8 +1,8 @@
-# 0194 – Core: workout summary, totals and personal bests
+# 0195 – Core: workout summary, totals and personal bests
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #195 |
 | Related | [0193 design](0193-workout-flow-and-results-design.md#data-and-pure-functions-in-pumpen-core), [ADR 0005](../adr/0005-weights-as-integer-grams.md), [ADR 0008](../adr/0008-typed-machine-settings-and-workout-participants.md) |
 
 ## Goal
@@ -43,7 +43,7 @@ New module `pumpen-core/src/stats.rs`, registered in `lib.rs`. Pure functions, n
 
 ## Out of scope
 
-- Progress series and thinning ([0195](0195-core-exercise-progress-series.md)).
+- Progress series and thinning ([0196](0196-core-exercise-progress-series.md)).
 - Any screen.
 - Pounds.
 

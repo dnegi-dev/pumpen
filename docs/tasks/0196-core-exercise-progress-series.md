@@ -1,9 +1,9 @@
-# 0195 – Core: progress series of one exercise
+# 0196 – Core: progress series of one exercise
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
-| Related | [0193 design](0193-workout-flow-and-results-design.md#progress-of-one-exercise), [0194](0194-core-workout-summary-and-bests.md) |
+| Issue | #196 |
+| Related | [0193 design](0193-workout-flow-and-results-design.md#progress-of-one-exercise), [0195](0195-core-workout-summary-and-bests.md) |
 
 ## Goal
 
@@ -11,7 +11,7 @@
 
 ## Context
 
-[0194](0194-core-workout-summary-and-bests.md) adds `stats.rs` with `e1rm`, `set_volume` and the session best. This task adds to the same file. Only read: `stats.rs`, `logging.rs`, `kinds.rs`, `units.rs`, `record.rs`.
+[0195](0195-core-workout-summary-and-bests.md) adds `stats.rs` with `e1rm`, `set_volume` and the session best. This task adds to the same file. Only read: `stats.rs`, `logging.rs`, `kinds.rs`, `units.rs`, `record.rs`.
 
 ## Design
 
@@ -20,7 +20,7 @@
 - `struct Point { at: Timestamp, workout: RecordId, value: i64, best: bool }`.
 - `session_points(person, exercise, metric, sets, since: Option<Timestamp>) -> Vec<Point>`: live stopped sets of the person and exercise, grouped by workout; `at` is the first set's `started_at`; `value` is the session's metric (grams for weight metrics, level number, reps, ms); oldest first. Exactly one point has `best: true`, the highest value (the latest on a tie). A session where the metric has no value (E1rm with only sets above 10 reps) is left out.
 - `thin(points, max: usize) -> Vec<Point>`: unchanged when `len ≤ max`; else one point per ISO week (the week's highest value, its date), and if still more than `max`, one per calendar month. The point with `best: true` survives with its own value. Order stays oldest first.
-- `headline(points) -> Option<(Point, Option<Change>)>`: the best point, and the change from the first to the last point of the range (`Change` from 0194).
+- `headline(points) -> Option<(Point, Option<Change>)>`: the best point, and the change from the first to the last point of the range (`Change` from 0195).
 
 ## Acceptance criteria
 
@@ -34,7 +34,7 @@
 
 ## Out of scope
 
-- Drawing the chart ([0197](0197-ui-line-chart-and-stat.md)) and the hub ([0202](0202-exercise-progress-on-hub.md)).
+- Drawing the chart ([0198](0198-ui-line-chart-and-stat.md)) and the hub ([0203](0203-exercise-progress-on-hub.md)).
 - Averages, moving averages, trend lines.
 
 ## Deviations

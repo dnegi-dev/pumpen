@@ -1,9 +1,9 @@
-# 0198 – Workout: last time, status line, timers and free weights
+# 0199 – Workout: last time, status line, timers and free weights
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
-| Related | [0193 design](0193-workout-flow-and-results-design.md#the-running-workout-phase-by-phase), [0196](0196-core-last-time-rest-and-finish.md), [0197](0197-ui-line-chart-and-stat.md), [0191](0191-workout-without-background-color.md), [ADR 0009](../adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md) |
+| Issue | #199 |
+| Related | [0193 design](0193-workout-flow-and-results-design.md#the-running-workout-phase-by-phase), [0197](0197-core-last-time-rest-and-finish.md), [0198](0198-ui-line-chart-and-stat.md), [0191](0191-workout-without-background-color.md), [ADR 0009](../adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md) |
 
 ## Goal
 
@@ -11,7 +11,7 @@ At the machine the owner sees what he did last time, starts with those values wi
 
 ## Context
 
-`pumpen-web/src/screens/workout.rs` loads only this workout's sets, so `Ctx::prefill` falls back to target reps and the lightest weight on the first set of every exercise. No timer is shown; a duration set shows its time only in a `Banner` after it stopped. A step without a machine says "This exercise needs a machine first." (`Ctx::start`, `Ctx::content`). [0196](0196-core-last-time-rest-and-finish.md) adds `last_time`, `prefill`, `elapsed_ms`, `rest_ms`, `RestReminder` and `rest_ready`; [0197](0197-ui-line-chart-and-stat.md) adds `CarouselItem.caption`. [0191](0191-workout-without-background-color.md) removes the `Tint` from this screen first. Only edit `screens/workout.rs` and `screens/settings.rs`.
+`pumpen-web/src/screens/workout.rs` loads only this workout's sets, so `Ctx::prefill` falls back to target reps and the lightest weight on the first set of every exercise. No timer is shown; a duration set shows its time only in a `Banner` after it stopped. A step without a machine says "This exercise needs a machine first." (`Ctx::start`, `Ctx::content`). [0197](0197-core-last-time-rest-and-finish.md) adds `last_time`, `prefill`, `elapsed_ms`, `rest_ms`, `RestReminder` and `rest_ready`; [0198](0198-ui-line-chart-and-stat.md) adds `CarouselItem.caption`. [0191](0191-workout-without-background-color.md) removes the `Tint` from this screen first. Only edit `screens/workout.rs` and `screens/settings.rs`.
 
 ## Design
 
@@ -21,7 +21,7 @@ At the machine the owner sees what he did last time, starts with those values wi
 - **Status line** under the carousel, `--pu-text-large`, one of: "Hold ↑ to start", "Set 2 running · 0:42", "Rest 1:24", "Rest 1:31 · Ready", "3 of 3 done · Hold → for Leg press", "Up next: Leg press". A one-second interval updates a `now` signal while the document is visible (stopped on `visibilitychange` to hidden, re-read on visible), and every time comes from timestamps.
 - **Duration sets:** the running time is the status line; the `Banner` "Time: …" after stopping is replaced by the logged-set row.
 - **Rest reminder:** `rest_ready` with the phone's `AppSettings.rest_reminder`. On the change to ready, call `navigator.vibrate(200)` where it exists (Android), nothing else. "Ready" is a word, the accent color only adds to it.
-- **Logged sets of this step** as a `MenuGroup` of `MenuRow`s ("1", value "60 kg × 10"), with no action yet (0199 makes them tappable).
+- **Logged sets of this step** as a `MenuGroup` of `MenuRow`s ("1", value "60 kg × 10"), with no action yet (0200 makes them tappable).
 - **Carousel captions:** each active participant's item shows "0:42" (running), "Rest 1:24", or "Done" (no step left); people not in the workout show none.
 - **Free weights:** a step without a machine whose exercise kind is not `Machine` logs with `machine: None`; the load field steps through `weights::default_weights(None, None, Some(kind))`; the caption says "Free weight". Kind `Machine` keeps "Add a machine".
 - **Do another first:** a plain button under the step when the person has more than one open step; it opens a `Dialog` listing the open steps by name; choosing one sets the person's `cursor`. It saves nothing.
@@ -41,7 +41,7 @@ At the machine the owner sees what he did last time, starts with those values wi
 
 ## Out of scope
 
-- Fixing or removing a set, finishing with running sets, the stale workout ([0199](0199-workout-fix-a-set-and-finish.md)).
+- Fixing or removing a set, finishing with running sets, the stale workout ([0200](0200-workout-fix-a-set-and-finish.md)).
 - Notifications or sounds.
 
 ## Deviations

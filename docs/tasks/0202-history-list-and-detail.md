@@ -1,9 +1,9 @@
-# 0201 – History list and workout detail
+# 0202 – History list and workout detail
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
-| Related | [0193 design](0193-workout-flow-and-results-design.md#history), [0194](0194-core-workout-summary-and-bests.md), [0200](0200-workout-summary-screen.md), [0140](0140-navigation-redesign.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
+| Issue | #202 |
+| Related | [0193 design](0193-workout-flow-and-results-design.md#history), [0195](0195-core-workout-summary-and-bests.md), [0201](0201-workout-summary-screen.md), [0140](0140-navigation-redesign.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal
 
@@ -11,7 +11,7 @@ The owner finds every past workout from Home, filtered to one person if he likes
 
 ## Context
 
-Ended workouts are not shown anywhere today. Home (`screens/home.rs`) has the hero Start workout, the 2 × 2 tiles Plans, Exercises, Machines, Gyms and a Settings row. [0194](0194-core-workout-summary-and-bests.md) provides `history_rows`; [0200](0200-workout-summary-screen.md) provides the `WorkoutSummary` view in `screens/summary.rs`. Only edit `nav.rs`, `app.rs`, `screens/mod.rs`, `screens/home.rs`, `screens/summary.rs`, `screens/workout.rs` (to share the fix-a-set `Dialog`) and the new `screens/history.rs`.
+Ended workouts are not shown anywhere today. Home (`screens/home.rs`) has the hero Start workout, the 2 × 2 tiles Plans, Exercises, Machines, Gyms and a Settings row. [0195](0195-core-workout-summary-and-bests.md) provides `history_rows`; [0201](0201-workout-summary-screen.md) provides the `WorkoutSummary` view in `screens/summary.rs`. Only edit `nav.rs`, `app.rs`, `screens/mod.rs`, `screens/home.rs`, `screens/summary.rs`, `screens/workout.rs` (to share the fix-a-set `Dialog`) and the new `screens/history.rs`.
 
 ## Design
 
