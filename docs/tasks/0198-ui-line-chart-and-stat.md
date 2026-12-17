@@ -46,4 +46,7 @@ In `carousel.rs`: `CarouselItem` gets `pub caption: Option<String>`, shown in ca
 
 ## Deviations
 
-none
+- `CarouselItem.caption` adds `caption: None` to the two existing callers in `pumpen-web` (`screens/start.rs`, `screens/workout.rs`), one line each, to keep it compiling.
+- A carousel with at least one caption grows from 7.5 rem to 9 rem (class `pu-carousel-captioned`) so the caption has room; without captions the height is unchanged.
+- Criterion 3 "rendered HTML" test is not possible: `pumpen-ui` builds with `csr` only, and Leptos cannot render to HTML without `ssr`. `role`, `aria-label` and the emphasis label were checked in Chromium instead; unit tests cover `layout`, the emphasis label position, the trend text and class, and the domain-word check.
+- `y_labels` is `(low, high)`, `x_labels` is `(first, last)`.

@@ -1813,6 +1813,7 @@ impl Ctx {
                     initials: initials(&p.name),
                     color: p.color.clone(),
                     dimmed: !active.contains(&&p.meta.id),
+                    caption: None,
                 })
                 .collect()
         })
