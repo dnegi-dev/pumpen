@@ -469,6 +469,209 @@ pub fn history_rows(
     rows
 }
 
+/// What a progress chart plots per workout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    /// Heaviest weight of the session, in grams.
+    BestWeight,
+    /// Best estimated one-rep max of the session, in grams.
+    E1rm,
+    /// Σ reps × grams of the session.
+    Volume,
+    /// Highest level of the session.
+    HighestLevel,
+    /// Total reps of the session.
+    LevelReps,
+    /// Longest set of the session, in ms.
+    LongestSet,
+    /// Total set time of the session, in ms.
+    TotalTime,
+}
+
+/// The metrics of a measure; the first one is the default.
+pub fn metrics_for(measure: Measure) -> &'static [Metric] {
+    match measure {
+        Measure::Weight => &[Metric::BestWeight, Metric::E1rm, Metric::Volume],
+        Measure::Level => &[Metric::HighestLevel, Metric::LevelReps],
+        Measure::Duration => &[Metric::LongestSet, Metric::TotalTime],
+    }
+}
+
+/// How far back a chart looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Range {
+    Months3,
+    Year,
+    All,
+}
+
+const MS_PER_DAY: i64 = 86_400_000;
+
+impl Range {
+    /// The oldest time the range includes, `None` for all time.
+    pub fn since(self, now: Timestamp) -> Option<Timestamp> {
+        match self {
+            Range::Months3 => Some(Timestamp(now.0 - 90 * MS_PER_DAY)),
+            Range::Year => Some(Timestamp(now.0 - 365 * MS_PER_DAY)),
+            Range::All => None,
+        }
+    }
+}
+
+/// One workout of a progress series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Point {
+    /// The start of the session's first set.
+    pub at: Timestamp,
+    pub workout: RecordId,
+    /// Grams for weight metrics, the level number, reps or ms.
+    pub value: i64,
+    /// The highest value of the series (the latest on a tie).
+    pub best: bool,
+}
+
+fn session_value(metric: Metric, sets: &[&Set]) -> Option<i64> {
+    let grams = |s: &&Set| s.weight.map(|w| i64::from(w.get()));
+    let sum = |it: &mut dyn Iterator<Item = i64>| {
+        let v: Vec<i64> = it.collect();
+        (!v.is_empty()).then(|| v.iter().sum())
+    };
+    match metric {
+        Metric::BestWeight => sets.iter().filter_map(grams).max(),
+        Metric::E1rm => sets
+            .iter()
+            .filter_map(|s| e1rm(s.weight?, s.reps?))
+            .map(|g| i64::from(g.get()))
+            .max(),
+        Metric::Volume => sum(&mut sets
+            .iter()
+            .filter(|s| s.weight.is_some() && s.reps.is_some())
+            .map(|s| set_volume(s) as i64)),
+        Metric::HighestLevel => sets
+            .iter()
+            .filter_map(|s| s.level)
+            .map(|l| i64::from(l.get()))
+            .max(),
+        Metric::LevelReps => sum(&mut sets.iter().filter_map(|s| s.reps.map(i64::from))),
+        Metric::LongestSet => sets.iter().map(|s| set_time_ms(s)).max(),
+        Metric::TotalTime => Some(sets.iter().map(|s| set_time_ms(s)).sum()),
+    }
+}
+
+/// One point per workout for the person and exercise: live stopped sets only, oldest first,
+/// starting at `since`. Exactly one point is the best, unless there are none.
+pub fn session_points(
+    person: &RecordId,
+    exercise: &RecordId,
+    metric: Metric,
+    sets: &[Set],
+    since: Option<Timestamp>,
+) -> Vec<Point> {
+    let mut groups: Vec<(&RecordId, Vec<&Set>)> = Vec::new();
+    for s in sets
+        .iter()
+        .filter(|s| &s.person == person && &s.exercise == exercise && is_live_stopped(s))
+    {
+        match groups.iter_mut().find(|g| g.0 == &s.workout) {
+            Some(g) => g.1.push(s),
+            None => groups.push((&s.workout, vec![s])),
+        }
+    }
+    let mut points: Vec<Point> = groups
+        .into_iter()
+        .filter_map(|(workout, group)| {
+            let at = group.iter().map(|s| s.started_at).min()?;
+            if since.is_some_and(|since| at < since) {
+                return None;
+            }
+            Some(Point {
+                at,
+                workout: workout.clone(),
+                value: session_value(metric, &group)?,
+                best: false,
+            })
+        })
+        .collect();
+    points.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.workout.cmp(&b.workout)));
+    let mut best: Option<usize> = None;
+    for (i, p) in points.iter().enumerate() {
+        if best.is_none_or(|b| p.value >= points[b].value) {
+            best = Some(i);
+        }
+    }
+    if let Some(i) = best {
+        points[i].best = true;
+    }
+    points
+}
+
+/// ISO week number since the epoch: the Thursday of the week, in whole weeks.
+fn iso_week_key(at: Timestamp) -> i64 {
+    let days = at.0.div_euclid(MS_PER_DAY);
+    let weekday = (days + 3).rem_euclid(7); // Monday = 0
+    (days - weekday + 3).div_euclid(7)
+}
+
+/// Keeps one point per group (the group's highest value, the best point wins in its group;
+/// on a tie the later one). The order stays oldest first.
+fn thin_by<K: PartialEq>(points: &[Point], key: impl Fn(&Point) -> K) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::new();
+    let mut group: Vec<&Point> = Vec::new();
+    let mut flush = |group: &mut Vec<&Point>| {
+        let pick = group
+            .iter()
+            .copied()
+            .reduce(|a, b| {
+                if a.best || (!b.best && a.value > b.value) {
+                    a
+                } else {
+                    b
+                }
+            })
+            .cloned();
+        out.extend(pick);
+        group.clear();
+    };
+    for p in points {
+        if group.last().is_some_and(|l| key(l) != key(p)) {
+            flush(&mut group);
+        }
+        group.push(p);
+    }
+    flush(&mut group);
+    out
+}
+
+/// At most `max` points if possible: unchanged when short enough, else one per ISO week, and
+/// if still too many one per calendar month. The best point survives with its own value.
+pub fn thin(points: &[Point], max: usize) -> Vec<Point> {
+    if points.len() <= max {
+        return points.to_vec();
+    }
+    let weekly = thin_by(points, |p| iso_week_key(p.at));
+    if weekly.len() <= max {
+        return weekly;
+    }
+    thin_by(&weekly, |p| {
+        let (y, m, _) = p.at.to_utc_ymd();
+        (y, m)
+    })
+}
+
+/// The best point and the change from the first to the last point of the series.
+/// The change is `None` with fewer than two points.
+pub fn headline(points: &[Point]) -> Option<(Point, Option<Change>)> {
+    let best = points
+        .iter()
+        .find(|p| p.best)
+        .or_else(|| points.iter().max_by_key(|p| p.value))?;
+    let change = match (points.first(), points.last()) {
+        (Some(first), Some(last)) if points.len() >= 2 => Some(Change::of(last.value, first.value)),
+        _ => None,
+    };
+    Some((best.clone(), change))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,5 +1054,144 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].workout, id("a"));
         assert_eq!(rows[0].sets, 1);
+    }
+
+    fn day(n: i64) -> i64 {
+        n * 86_400_000
+    }
+
+    fn at_day(sid: &str, w: &str, d: i64, kg_x10: u32, reps: u32) -> Set {
+        let mut s = wset(sid, w, "a", kg_x10, reps, day(d) + 100);
+        s.started_at = Timestamp(day(d));
+        s
+    }
+
+    #[test]
+    fn session_points_best_weight() {
+        let sets = vec![
+            at_day("1", "w1", 1, 600, 8),
+            at_day("2", "w1", 1, 700, 5),
+            at_day("3", "w3", 30, 800, 5),
+            at_day("4", "w2", 10, 650, 8),
+        ];
+        let pts = session_points(&id("a"), &id("press"), Metric::BestWeight, &sets, None);
+        let v: Vec<(i64, bool)> = pts.iter().map(|p| (p.value, p.best)).collect();
+        assert_eq!(v, vec![(70_000, false), (65_000, false), (80_000, true)]);
+        assert_eq!(pts[0].at, Timestamp(day(1)));
+        assert_eq!(pts[2].workout, id("w3"));
+        let vol = session_points(&id("a"), &id("press"), Metric::Volume, &sets, None);
+        assert_eq!(vol[0].value, 60_000 * 8 + 70_000 * 5);
+    }
+
+    #[test]
+    fn session_points_ignore_foreign_running_deleted() {
+        let mut other_person = at_day("1", "w1", 1, 900, 5);
+        other_person.person = id("b");
+        let mut other_ex = at_day("2", "w1", 1, 900, 5);
+        other_ex.exercise = id("squat");
+        let mut running = at_day("3", "w1", 1, 900, 5);
+        running.stopped_at = None;
+        let mut deleted = at_day("4", "w1", 1, 900, 5);
+        deleted.meta.soft_delete(Timestamp(1));
+        let ok = at_day("5", "w2", 2, 500, 5);
+        let sets = vec![other_person, other_ex, running, deleted, ok];
+        let pts = session_points(&id("a"), &id("press"), Metric::BestWeight, &sets, None);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].value, 50_000);
+        assert!(pts[0].best);
+    }
+
+    #[test]
+    fn e1rm_point_skips_high_rep_sessions() {
+        let sets = vec![at_day("1", "w1", 1, 400, 12), at_day("2", "w2", 2, 400, 10)];
+        let pts = session_points(&id("a"), &id("press"), Metric::E1rm, &sets, None);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].workout, id("w2"));
+    }
+
+    #[test]
+    fn since_leaves_out_older_sessions() {
+        let now = Timestamp(day(400));
+        let sets = vec![
+            at_day("1", "w1", 100, 400, 5),
+            at_day("2", "w2", 350, 400, 5),
+        ];
+        let since = Range::Months3.since(now);
+        assert_eq!(since, Some(Timestamp(day(310))));
+        let pts = session_points(&id("a"), &id("press"), Metric::BestWeight, &sets, since);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].workout, id("w2"));
+        assert_eq!(Range::Year.since(now), Some(Timestamp(day(35))));
+        assert_eq!(Range::All.since(now), None);
+    }
+
+    fn series(n: usize, step_days: i64) -> Vec<Point> {
+        let mut pts: Vec<Point> = (0..n)
+            .map(|i| Point {
+                at: Timestamp(day(i as i64 * step_days)),
+                workout: id(&format!("w{i}")),
+                value: 50_000 + (i as i64 * 37) % 9_000,
+                best: false,
+            })
+            .collect();
+        let best = pts
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, p)| p.value)
+            .unwrap()
+            .0;
+        pts[best].best = true;
+        pts
+    }
+
+    #[test]
+    fn thin_long_series_keeps_best_and_order() {
+        let pts = series(200, 5); // about 2.7 years
+        let thinned = thin(&pts, 60);
+        assert!(thinned.len() <= 60, "{}", thinned.len());
+        assert!(thinned.windows(2).all(|w| w[0].at < w[1].at));
+        let best = pts.iter().find(|p| p.best).unwrap();
+        assert!(thinned.iter().any(|p| p == best));
+        assert_eq!(thinned.iter().filter(|p| p.best).count(), 1);
+    }
+
+    #[test]
+    fn thin_short_series_unchanged() {
+        let pts = series(40, 3);
+        assert_eq!(thin(&pts, 60), pts);
+    }
+
+    #[test]
+    fn thin_goes_weekly_first() {
+        let pts = series(70, 1); // 70 days: 11 ISO weeks fit
+        let thinned = thin(&pts, 60);
+        assert!(thinned.len() < 60 && thinned.len() >= 10);
+    }
+
+    #[test]
+    fn headline_best_and_change() {
+        let pts = series(5, 7);
+        let (best, change) = headline(&pts).unwrap();
+        assert!(best.best);
+        let expected = Change::of(pts[4].value, pts[0].value);
+        assert_eq!(change, Some(expected));
+        assert!(headline(&pts[..1]).unwrap().1.is_none());
+        assert!(headline(&[]).is_none());
+    }
+
+    #[test]
+    fn metrics_per_measure() {
+        assert_eq!(
+            metrics_for(Measure::Weight),
+            [Metric::BestWeight, Metric::E1rm, Metric::Volume]
+        );
+        assert_eq!(
+            metrics_for(Measure::Level),
+            [Metric::HighestLevel, Metric::LevelReps]
+        );
+        assert_eq!(
+            metrics_for(Measure::Duration),
+            [Metric::LongestSet, Metric::TotalTime]
+        );
     }
 }
