@@ -1,9 +1,9 @@
-# 0200 – Summary after a workout
+# 0201 – Summary after a workout
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
-| Related | [0193 design](0193-workout-flow-and-results-design.md#summary-after-a-workout), [0194](0194-core-workout-summary-and-bests.md), [0197](0197-ui-line-chart-and-stat.md), [0199](0199-workout-fix-a-set-and-finish.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
+| Issue | #201 |
+| Related | [0193 design](0193-workout-flow-and-results-design.md#summary-after-a-workout), [0195](0195-core-workout-summary-and-bests.md), [0198](0198-ui-line-chart-and-stat.md), [0200](0200-workout-fix-a-set-and-finish.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal
 
@@ -11,12 +11,12 @@ Right after finishing, each person sees how long they trained, what they did, th
 
 ## Context
 
-After [0199](0199-workout-fix-a-set-and-finish.md), `Ctx::finish` in `screens/workout.rs` ends the workout and replaces the screen with Home. [0194](0194-core-workout-summary-and-bests.md) provides `summarize`, `bests`, `previous_workout` and `compare`; [0197](0197-ui-line-chart-and-stat.md) provides `Stat`. Screens are registered in `nav.rs` (`Screen`), `app.rs` and `screens/mod.rs`. Only edit those files, `screens/workout.rs`, and the new `screens/summary.rs`.
+After [0200](0200-workout-fix-a-set-and-finish.md), `Ctx::finish` in `screens/workout.rs` ends the workout and replaces the screen with Home. [0195](0195-core-workout-summary-and-bests.md) provides `summarize`, `bests`, `previous_workout` and `compare`; [0198](0198-ui-line-chart-and-stat.md) provides `Stat`. Screens are registered in `nav.rs` (`Screen`), `app.rs` and `screens/mod.rs`. Only edit those files, `screens/workout.rs`, and the new `screens/summary.rs`.
 
 ## Design
 
 - `Screen::Summary(RecordId)` in `nav.rs`, rendered by `screens/summary.rs`.
-- `screens/summary.rs` exports a `pub fn WorkoutSummary(workout: RecordId, #[prop(optional)] person: Option<RecordId>)` view that [0201](0201-history-list-and-detail.md) reuses for the workout detail, and the `View` for the screen.
+- `screens/summary.rs` exports a `pub fn WorkoutSummary(workout: RecordId, #[prop(optional)] person: Option<RecordId>)` view that [0202](0202-history-list-and-detail.md) reuses for the workout detail, and the `View` for the screen.
 - The view loads the workout, people, exercises, plan, gym, and all sets and skips once; computes `summarize`, then for each person `bests` against their earlier sets and `compare` with `previous_workout`.
 - Layout per the design: `PageTitle` (plan name or "Workout", overline the date and gym); two `Stat`s (duration, sets with "N people"); a `Choice` of people when more than one, the active person first; for the chosen person a headline ("★ 2 new bests" or "First time with 3 exercises" or nothing), the volume line with the change ("4 250 kg volume · ↑ 6 % vs 8 Dec"), "6 of 6 exercises · 18 sets · 48 min" (with ", 1 skipped"); a closed `Disclosure` "Exercises" with a `MenuGroup` row per exercise: title the name, value the best set and the total, "★ Best" before a best, and the change ("↓ 5 kg vs 8 Dec") when there is a comparison.
 - Weight in kg without decimals for volume ("1 920 kg"), and with `format_kg` for loads; durations as m:ss or "52 min".
@@ -35,7 +35,7 @@ After [0199](0199-workout-fix-a-set-and-finish.md), `Ctx::finish` in `screens/wo
 
 ## Out of scope
 
-- History and the workout detail ([0201](0201-history-list-and-detail.md)).
+- History and the workout detail ([0202](0202-history-list-and-detail.md)).
 - Sharing the summary.
 
 ## Deviations

@@ -1,8 +1,8 @@
-# 0196 – Core: last time, prefill, rest, fixing sets and finishing
+# 0197 – Core: last time, prefill, rest, fixing sets and finishing
 
 | Field | Value |
 | --- | --- |
-| Issue | to be created |
+| Issue | #197 |
 | Related | [0193 design](0193-workout-flow-and-results-design.md#prefill-rule), [ADR 0008](../adr/0008-typed-machine-settings-and-workout-participants.md), [ADR 0009](../adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md) |
 
 ## Goal
@@ -48,7 +48,7 @@ In `workout.rs`:
 
 ## Out of scope
 
-- Screens ([0198](0198-workout-last-time-and-timers.md), [0199](0199-workout-fix-a-set-and-finish.md)).
+- Screens ([0199](0199-workout-last-time-and-timers.md), [0200](0200-workout-fix-a-set-and-finish.md)).
 - Logging a set with Down alone (design proposal P2).
 
 ## Deviations

@@ -7,7 +7,7 @@
 
 ## Goal
 
-The owner runs a workout from the first set to the last with one hand and without typing in the common case: the values of last time are already there, the screen says what is happening (a set is running, rest since 1:24, next exercise), and a wrong set can be fixed. After the workout he sees what was done and what improved, and later he finds every past workout and the progress of each exercise as a simple chart. This task is the design only; tasks 0194 to 0202 implement it.
+The owner runs a workout from the first set to the last with one hand and without typing in the common case: the values of last time are already there, the screen says what is happening (a set is running, rest since 1:24, next exercise), and a wrong set can be fixed. After the workout he sees what was done and what improved, and later he finds every past workout and the progress of each exercise as a simple chart. This task is the design only; tasks 0195 to 0203 implement it.
 
 ## Current state
 
@@ -300,7 +300,7 @@ No JavaScript chart library and no new dependency: a polyline of at most 60 poin
 - **Size:** three people, four workouts a week, 25 sets each give about 15 000 sets a year; one set is about 300 bytes of JSON, so about 4.5 MB a year.
 - **Load once per screen:** History, the summary and the exercise hub each call `list()` on sets once and compute in Rust. Workout and summary only keep the sets they need after filtering.
 - **Draw little:** a chart shows at most 60 points (`thin`), the history list renders 3 months and pages on.
-- **Measure before optimizing:** task 0201 measures the load of History on the owner's phone with a generated year of data. If it takes more than 300 ms, a follow-up task adds IndexedDB indexes on `sets.workout`, `sets.exercise` and `sets.person` (a store version change, no format change). A cached summary on the workout record is not added now; it would need a format change and could go stale when a set is fixed.
+- **Measure before optimizing:** task 0202 measures the load of History on the owner's phone with a generated year of data. If it takes more than 300 ms, a follow-up task adds IndexedDB indexes on `sets.workout`, `sets.exercise` and `sets.person` (a store version change, no format change). A cached summary on the workout record is not added now; it would need a format change and could go stale when a set is fixed.
 
 ### Navigation
 
@@ -332,7 +332,7 @@ Home
 
 Explicit proposals; nothing changes until the owner accepts them.
 
-- **P1 – Fix a logged set with a tap and a `Dialog` in the workout (amends ADR 0009).** ADR 0009 says every move that changes data goes through the magic button or the carousel with the hold. Editing or removing a logged set from the set list is a tap that opens a `Dialog`; Save or Remove in the `Dialog` is the second, deliberate step, as ADR 0012 decided outside the workout. The magic button's four moves do not change. Task 0199 adds this amendment to ADR 0009 and needs the owner's yes.
+- **P1 (accepted by the owner, 2026-12-17) – Fix a logged set with a tap and a `Dialog` in the workout (amends ADR 0009).** ADR 0009 says every move that changes data goes through the magic button or the carousel with the hold. Editing or removing a logged set from the set list is a tap that opens a `Dialog`; Save or Remove in the `Dialog` is the second, deliberate step, as ADR 0012 decided outside the workout. The magic button's four moves do not change. Task 0200 adds this amendment to ADR 0009 and needs the owner's yes.
 - **P2 – Log a set with Down alone (optional, not in a task).** Each set costs two holds (Up and Down). Down without a running set could log a finished set with the shown values and `started_at = stopped_at`, halving the holds (ADR 0009's own example: 46 holds, about 1.5 minutes). The set's duration is then unknown, and the rest still works. Recommended default: **not now**; first see how the rest timer and prefill change the feel. If the owner wants it, it is a small follow-up in `logging.rs` and `workout.rs` plus an ADR 0009 amendment.
 - The tint removal is [0191](0191-workout-without-background-color.md)'s amendment, not part of this design.
 
@@ -342,23 +342,23 @@ Issue numbers are given when the owner creates the issues; the lead renumbers th
 
 | # | Title | Scope | Depends on | Files touched | Model | Acceptance summary |
 | --- | --- | --- | --- | --- | --- | --- |
-| [0194](0194-core-workout-summary-and-bests.md) | Core: workout summary, totals and personal bests | `stats.rs`: `e1rm`, volume, totals, `summarize`, `bests`, `previous_workout`, `compare`, `history_rows` | — | `pumpen-core/src/{stats.rs (new), lib.rs}` | Sonnet | Epley values, totals per measure, first time has no bests, ties, same-plan comparison, deleted sets ignored |
-| [0195](0195-core-exercise-progress-series.md) | Core: progress series of one exercise | `session_points`, metrics per measure, ranges, `thin` | 0194 (chain S) | `pumpen-core/src/stats.rs` | Sonnet | one point per workout, best flag, thinning keeps the best, at most 60 points |
-| [0196](0196-core-last-time-rest-and-finish.md) | Core: last time, prefill, rest, fixing sets and finishing | `last_time`, `prefill`, `rest_ms`, `elapsed_ms`, `RestReminder` setting, `edit_stopped`, `remove_set`, `last_activity`, `end_at`, `finish_running` | — | `pumpen-core/src/{logging.rs, workout.rs}` | Sonnet | prefill order, rest after stop, `AppSettings.rest_reminder` defaults to 90 s, end at a past time, running sets stopped or removed |
-| [0197](0197-ui-line-chart-and-stat.md) | UI: line chart and stat | `LineChart`, `ChartPoint`, `Stat`, `Trend`; carousel caption | — | `pumpen-ui/src/{chart.rs (new), carousel.rs, lib.rs, style.rs}` | Sonnet | SVG only, text alternative, emphasis not by color, no domain words, dark mode tokens, 390 px |
-| [0198](0198-workout-last-time-and-timers.md) | Workout: last time, status line, timers and free weights | prefill from earlier workouts, "Last time" caption, status line, rest reminder setting, carousel captions, free-weight steps, "Do another first" | 0196, 0197, #190, #191 | `pumpen-web/src/screens/{workout.rs, settings.rs}` | Sonnet | first set pre-filled from last time, timers right after unlock, rest Ready text, dumbbell step logs without machine |
-| [0199](0199-workout-fix-a-set-and-finish.md) | Workout: fix a set, finish with running sets, stale workout | set list rows with the fix `Dialog`, finish preview, running sets stopped, stale `Dialog`, ADR 0009 amendment P1 | 0198 (chain W) | `pumpen-web/src/screens/workout.rs`, `docs/adr/0009-…md` | Sonnet | edit and remove a set, finish not blocked, "Finish at 19:15" |
-| [0200](0200-workout-summary-screen.md) | Summary after a workout | `Screen::Summary`, shared summary view, finish opens it | 0194, 0197, 0199 (chain W) | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/summary.rs (new), screens/workout.rs}` | Sonnet | per person numbers, bests with star and word, comparison, Disclosure closed, Done → Home, back does not reopen the workout |
-| [0201](0201-history-list-and-detail.md) | History list and workout detail | Home tile, list by month, filter by person, detail with remove and fix | 0200 (chain W) | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/home.rs, screens/history.rs (new), screens/summary.rs, screens/workout.rs}` | Sonnet | tile detail, month groups, 3 months then "Show older", filter, remove with `Dialog`, load time measured |
-| [0202](0202-exercise-progress-on-hub.md) | Exercise hub: progress | Progress group, headline, chart, Choices, sessions Disclosure | 0195, 0197 | `pumpen-web/src/screens/exercise.rs` | Sonnet | headline, chart with text alternative, Choices only with 2 sessions, person Choice, empty state |
+| [0195](0195-core-workout-summary-and-bests.md) | Core: workout summary, totals and personal bests | `stats.rs`: `e1rm`, volume, totals, `summarize`, `bests`, `previous_workout`, `compare`, `history_rows` | — | `pumpen-core/src/{stats.rs (new), lib.rs}` | Sonnet | Epley values, totals per measure, first time has no bests, ties, same-plan comparison, deleted sets ignored |
+| [0196](0196-core-exercise-progress-series.md) | Core: progress series of one exercise | `session_points`, metrics per measure, ranges, `thin` | 0195 (chain S) | `pumpen-core/src/stats.rs` | Sonnet | one point per workout, best flag, thinning keeps the best, at most 60 points |
+| [0197](0197-core-last-time-rest-and-finish.md) | Core: last time, prefill, rest, fixing sets and finishing | `last_time`, `prefill`, `rest_ms`, `elapsed_ms`, `RestReminder` setting, `edit_stopped`, `remove_set`, `last_activity`, `end_at`, `finish_running` | — | `pumpen-core/src/{logging.rs, workout.rs}` | Sonnet | prefill order, rest after stop, `AppSettings.rest_reminder` defaults to 90 s, end at a past time, running sets stopped or removed |
+| [0198](0198-ui-line-chart-and-stat.md) | UI: line chart and stat | `LineChart`, `ChartPoint`, `Stat`, `Trend`; carousel caption | — | `pumpen-ui/src/{chart.rs (new), carousel.rs, lib.rs, style.rs}` | Sonnet | SVG only, text alternative, emphasis not by color, no domain words, dark mode tokens, 390 px |
+| [0199](0199-workout-last-time-and-timers.md) | Workout: last time, status line, timers and free weights | prefill from earlier workouts, "Last time" caption, status line, rest reminder setting, carousel captions, free-weight steps, "Do another first" | 0197, 0198, #190, #191 | `pumpen-web/src/screens/{workout.rs, settings.rs}` | Sonnet | first set pre-filled from last time, timers right after unlock, rest Ready text, dumbbell step logs without machine |
+| [0200](0200-workout-fix-a-set-and-finish.md) | Workout: fix a set, finish with running sets, stale workout | set list rows with the fix `Dialog`, finish preview, running sets stopped, stale `Dialog`, ADR 0009 amendment P1 | 0199 (chain W) | `pumpen-web/src/screens/workout.rs`, `docs/adr/0009-…md` | Sonnet | edit and remove a set, finish not blocked, "Finish at 19:15" |
+| [0201](0201-workout-summary-screen.md) | Summary after a workout | `Screen::Summary`, shared summary view, finish opens it | 0195, 0198, 0200 (chain W) | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/summary.rs (new), screens/workout.rs}` | Sonnet | per person numbers, bests with star and word, comparison, Disclosure closed, Done → Home, back does not reopen the workout |
+| [0202](0202-history-list-and-detail.md) | History list and workout detail | Home tile, list by month, filter by person, detail with remove and fix | 0201 (chain W) | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/home.rs, screens/history.rs (new), screens/summary.rs, screens/workout.rs}` | Sonnet | tile detail, month groups, 3 months then "Show older", filter, remove with `Dialog`, load time measured |
+| [0203](0203-exercise-progress-on-hub.md) | Exercise hub: progress | Progress group, headline, chart, Choices, sessions Disclosure | 0196, 0198 | `pumpen-web/src/screens/exercise.rs` | Sonnet | headline, chart with text alternative, Choices only with 2 sessions, person Choice, empty state |
 
 Order for one worker per chain:
 
-- **S:** 0194 → 0195 (same file `stats.rs`).
-- **L:** 0196, beside S (it touches `logging.rs` and `workout.rs` only, no `lib.rs`).
-- **U:** 0197, beside S and L.
-- **W:** 0198 → 0199 → 0200 → 0201 (all touch `workout.rs` or the screen registry `nav.rs`/`app.rs`/`mod.rs`). 0198 starts after 0196, 0197, [#191](0191-workout-without-background-color.md) (also edits `workout.rs`) and [#190](0190-people-management.md) (also edits `settings.rs`). 0200 also needs 0194.
-- **0202** after 0195 and 0197; it touches only `screens/exercise.rs`, so it runs beside chain W.
+- **S:** 0195 → 0196 (same file `stats.rs`).
+- **L:** 0197, beside S (it touches `logging.rs` and `workout.rs` only, no `lib.rs`).
+- **U:** 0198, beside S and L.
+- **W:** 0199 → 0200 → 0201 → 0202 (all touch `workout.rs` or the screen registry `nav.rs`/`app.rs`/`mod.rs`). 0199 starts after 0197, 0198, [#191](0191-workout-without-background-color.md) (also edits `workout.rs`) and [#190](0190-people-management.md) (also edits `settings.rs`). 0201 also needs 0195.
+- **0203** after 0196 and 0198; it touches only `screens/exercise.rs`, so it runs beside chain W.
 
 ## Open questions
 
@@ -369,7 +369,7 @@ Each has the default this design uses.
 3. **Rest target per exercise?** Default: one phone-wide value (90 s). Per exercise later, if needed.
 4. **Stale workout threshold?** Default: 3 hours since the last activity.
 5. **Estimated 1RM formula?** Default: Epley, 1 to 10 reps only.
-6. **Person page row "Workouts" ([0190](0190-people-management.md))?** Default: a small follow-up task after 0190 and 0201 are merged; not in this set, to avoid touching 0190's files.
+6. **Person page row "Workouts" ([0190](0190-people-management.md))?** Default: a small follow-up task after 0190 and 0202 are merged; not in this set, to avoid touching 0190's files.
 7. **What is "last time" for prefill: the last workout with this exercise, or the last workout with the same plan?** Default: the last workout with this exercise, at any gym. A different machine at another gym can have another weight list; an off-list weight is kept and shown as such.
 8. **Comparison basis on the summary?** Default: the last workout of the same plan with this person; none without a plan.
 9. **Log with Down alone (P2)?** Default: not now.
