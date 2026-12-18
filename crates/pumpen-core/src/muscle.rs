@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::exercise::Exercise;
+use crate::kinds::Measure;
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordMeta, Timestamp, stores};
 
@@ -199,6 +200,16 @@ pub fn effective_types(exercise: &Exercise) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The measure a new exercise starts with for the muscles it trains: time only when Cardio is
+/// among them, else weight.
+pub fn default_measure(muscles: &[String]) -> Measure {
+    if muscles.iter().any(|k| k == "cardio") {
+        Measure::Duration
+    } else {
+        Measure::Weight
+    }
+}
+
 /// Removes an own group (soft delete) and takes its key from every exercise that had it. Returns
 /// the indices of the exercises that changed; the caller saves those.
 pub fn remove(group: &mut MuscleGroup, exercises: &mut [Exercise], now: Timestamp) -> Vec<usize> {
@@ -235,6 +246,18 @@ mod tests {
             muscles: muscles.iter().map(|m| m.to_string()).collect(),
             workout_types: types.iter().map(|t| t.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn cardio_anywhere_makes_the_default_measure_time_only() {
+        let keys = |k: &[&str]| k.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        assert_eq!(default_measure(&keys(&[])), Measure::Weight);
+        assert_eq!(default_measure(&keys(&["chest", "core"])), Measure::Weight);
+        assert_eq!(default_measure(&keys(&["cardio"])), Measure::Duration);
+        assert_eq!(
+            default_measure(&keys(&["quads", "cardio"])),
+            Measure::Duration
+        );
     }
 
     #[test]
