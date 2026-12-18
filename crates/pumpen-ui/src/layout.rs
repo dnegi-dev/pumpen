@@ -6,6 +6,7 @@
 
 use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
+use leptos::wasm_bindgen::closure::Closure;
 
 /// CSS of this module, collected by `style::stylesheet`.
 pub const CSS: &str = r##"
@@ -92,8 +93,43 @@ html, body {
   overscroll-behavior: none;
 }
 .pu-page-scroll {
+  height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
   padding-bottom: calc(var(--pu-pad) + var(--pu-bottom-reserve));
+  scrollbar-width: thin;
+  scrollbar-color: var(--pu-track) transparent;
+}
+.pu-page-scroll::-webkit-scrollbar {
+  width: 0.5rem;
+}
+.pu-page-scroll::-webkit-scrollbar-thumb {
+  border-radius: 0.25rem;
+  background: var(--pu-track);
+}
+.pu-page-scroll > .pu-stack {
+  flex: 1 0 auto;
+}
+.pu-scroll-fade {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: 2.5rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+.pu-scroll-fade-on {
+  opacity: 1;
+}
+.pu-scroll-fade-top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--pu-bg), transparent);
+}
+.pu-scroll-fade-bottom {
+  bottom: var(--pu-bottom-reserve);
+  background: linear-gradient(to top, var(--pu-bg), transparent);
 }
 :root:has(.pu-bar) {
   --pu-bottom-reserve: var(--pu-bar-reserve);
@@ -324,14 +360,127 @@ impl Justify {
     }
 }
 
+/// Which edges of a scroll area hide more content: `(above, below)`. A pixel of slack absorbs
+/// fractional scroll positions.
+fn scroll_edges(scroll_top: i32, scroll_height: i32, client_height: i32) -> (bool, bool) {
+    let hidden_below = scroll_height - client_height - scroll_top;
+    (scroll_top > 1, hidden_below > 1)
+}
+
+/// Keeps `above` and `below` in step with the scroll area `el`: on scroll, on a size change of
+/// the area or of its children, and when children come or go. Returns the guard that stops it.
+fn watch_scroll_edges(
+    el: web_sys::HtmlElement,
+    above: RwSignal<bool>,
+    below: RwSignal<bool>,
+) -> Option<ScrollWatch> {
+    let update = {
+        let el = el.clone();
+        move || {
+            let (a, b) = scroll_edges(el.scroll_top(), el.scroll_height(), el.client_height());
+            above.try_set(a);
+            below.try_set(b);
+        }
+    };
+    update();
+    let resize_el = el.clone();
+    let callback = Closure::<dyn FnMut()>::new(update);
+    let function = callback.as_ref().unchecked_ref();
+    let resize = web_sys::ResizeObserver::new(function).ok()?;
+    let mutation = web_sys::MutationObserver::new(function).ok()?;
+    let observe_children = {
+        let resize = resize.clone();
+        move |parent: &web_sys::Element| {
+            let mut child = parent.first_element_child();
+            while let Some(c) = child {
+                resize.observe(&c);
+                child = c.next_element_sibling();
+            }
+        }
+    };
+    resize.observe(&resize_el);
+    observe_children(&resize_el);
+    let options = web_sys::MutationObserverInit::new();
+    options.set_child_list(true);
+    mutation.observe_with_options(&resize_el, &options).ok()?;
+    Some(ScrollWatch {
+        resize,
+        mutation,
+        _callback: callback,
+    })
+}
+
+/// The observers of `watch_scroll_edges`; dropped with the page.
+struct ScrollWatch {
+    resize: web_sys::ResizeObserver,
+    mutation: web_sys::MutationObserver,
+    _callback: Closure<dyn FnMut()>,
+}
+
+impl ScrollWatch {
+    fn stop(&self) {
+        self.resize.disconnect();
+        self.mutation.disconnect();
+    }
+}
+
 /// The full-screen container of a screen. It keeps its content inside the safe areas
-/// (`env(safe-area-inset-*)`) and never rubber-bands. Pass `scroll` only where the page may scroll.
+/// (`env(safe-area-inset-*)`) and never rubber-bands. Pass `scroll` only where the page may scroll:
+/// the page is then exactly as high as the screen and scrolls inside, and a soft fade at the top
+/// and bottom edge shows where more content is hidden. It sits above the space kept free for the
+/// bar or the button, takes no taps, and is gone when everything fits.
 #[component]
 pub fn Page(#[prop(optional)] scroll: bool, children: Children) -> impl IntoView {
+    let node = NodeRef::<leptos::html::Div>::new();
+    let above = RwSignal::new(false);
+    let below = RwSignal::new(false);
+    let watch = StoredValue::<Option<ScrollWatch>, LocalStorage>::new_local(None);
+    if scroll {
+        Effect::new(move |_| {
+            if let Some(el) = node.get() {
+                let html: &web_sys::HtmlElement = &el;
+                watch.set_value(watch_scroll_edges(html.clone(), above, below));
+            }
+        });
+        on_cleanup(move || {
+            watch.try_with_value(|w| {
+                if let Some(w) = w {
+                    w.stop();
+                }
+            });
+        });
+    }
+    let on_scroll = move |_| {
+        if let Some(el) = node.get_untracked() {
+            let html: &web_sys::HtmlElement = &el;
+            let (a, b) = scroll_edges(
+                html.scroll_top(),
+                html.scroll_height(),
+                html.client_height(),
+            );
+            above.try_set(a);
+            below.try_set(b);
+        }
+    };
+    let fades = scroll.then(|| {
+        view! {
+            <div
+                class="pu-scroll-fade pu-scroll-fade-top"
+                class:pu-scroll-fade-on=move || above.get()
+                aria-hidden="true"
+            ></div>
+            <div
+                class="pu-scroll-fade pu-scroll-fade-bottom"
+                class:pu-scroll-fade-on=move || below.get()
+                aria-hidden="true"
+            ></div>
+        }
+    });
     view! {
-        <div class="pu-page" class:pu-page-scroll=scroll>
+        <div class="pu-page" class:pu-page-scroll=scroll node_ref=node on:scroll=on_scroll>
             {children()}
         </div>
+        {fades}
     }
 }
 
@@ -473,5 +622,14 @@ mod tests {
         )));
         assert!(super::CSS.contains(r#":root[data-theme="dark"]"#));
         assert!(super::CSS.contains(r#":root[data-theme="light"]"#));
+    }
+
+    #[test]
+    fn scroll_edges_show_the_hidden_side_only() {
+        assert_eq!(super::scroll_edges(0, 800, 800), (false, false));
+        assert_eq!(super::scroll_edges(0, 1200, 800), (false, true));
+        assert_eq!(super::scroll_edges(200, 1200, 800), (true, true));
+        assert_eq!(super::scroll_edges(400, 1200, 800), (true, false));
+        assert_eq!(super::scroll_edges(0, 801, 800), (false, false));
     }
 }

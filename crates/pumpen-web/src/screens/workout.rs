@@ -41,7 +41,7 @@ use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Toggle, ValueField};
-use pumpen_ui::layout::{Page, Stack};
+use pumpen_ui::layout::{Page, Spacer, Stack};
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
@@ -2997,6 +2997,7 @@ pub fn View() -> impl IntoView {
                     />
                     {status}
                     {content}
+                    <Spacer />
                     <Button
                         label="Finish workout"
                         variant=ButtonVariant::Plain
