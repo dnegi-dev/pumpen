@@ -129,6 +129,10 @@ The workout screen was first tinted in the active person's color. That tint was 
 
 In the workout, a logged set is fixed or removed by tapping its row and confirming in a `Dialog`, the same way [ADR 0012](0012-tap-bar-outside-the-workout.md) does outside the workout. The `Dialog` asks before the data changes (Save, Remove set, Cancel). This is the only tap in the workout that changes data. Every move of the workout itself (start, stop, next exercise, back) is still made with the magic button, held to confirm, and the carousel still joins and removes people with the hold. The reason: a wrong weight is found when the set is already stopped, and a held move cannot point at one set among several.
 
+### Amendment: the workout follows the navigation setting (task 0206)
+
+The workout no longer always uses the held magic button. It follows the Navigation setting of [ADR 0012](0012-tap-bar-outside-the-workout.md): "floating held" is the behavior described here; "floating instant" is the same button with every move taking effect on the lift; "tap bar" shows Back, Start set or Stop set, and Next exercise as plain taps. The carousel swipes keep the hold only in "floating held". Stopping, skipping and ending still ask in a `Dialog` where they delete data; a stray tap or lift can start or stop a set, and fixing a set and undoing a skipped step stay available.
+
 ## Consequences
 
 - Positive: no clash with the system's edge gestures on either platform, because pumpen's swipes start on the button or the carousel, away from the edges.

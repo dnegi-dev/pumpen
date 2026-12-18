@@ -39,4 +39,6 @@ Outside the workout the setting decides how to move between screens ([ADR 0012](
 
 ## Deviations
 
-None yet.
+- The workout screen is `screens/workout.rs`, not `start.rs`. The bar is registered there with a new `use_bar_with_middle` in `nav.rs`; `BottomBar` got an optional `middle` prop.
+- While the end of the workout is confirmed, the bar shows Keep going and Finish workout (no middle button), mirroring the legend of the held button.
+- Settings captions of the Navigation setting were reworded for the workout.

@@ -57,7 +57,11 @@ The owner can choose the floating magic button again outside the workout. Settin
 - **FloatingHeld**: the magic button, Back on the left move and Next on the right move, held for the person's hold time.
 - **FloatingInstant**: the same button, but a move reacts without a hold.
 
-The screens do not change: the same `use_bar` and `use_next` registration drives the bar as buttons and the magic button as moves. A screen with no Next has no right move. An action that deletes or overwrites data still asks in a `Dialog` in every style; the `Dialog` layer is above the magic button. The workout is not affected: it always has the magic button with its own hold time.
+The screens do not change: the same `use_bar` and `use_next` registration drives the bar as buttons and the magic button as moves. A screen with no Next has no right move. An action that deletes or overwrites data still asks in a `Dialog` in every style; the `Dialog` layer is above the magic button.
+
+### Amendment: the workout follows the setting (task 0206)
+
+The workout follows the same choice. Held: the magic button with the person's hold time. Instant: the same button, no hold. Bar: the `BottomBar` with an optional middle button, here Start set or Stop set, between Back and Next exercise, all plain taps. The carousel swipes keep the hold only in the held style. See the amendment in [ADR 0009](0009-swipe-workout-with-magic-button-and-avatar-carousel.md).
 
 ## Enforcement
 
