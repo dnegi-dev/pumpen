@@ -11,19 +11,24 @@ use pumpen_core::exercise::{Exercise, MUSCLES_MAX};
 use pumpen_core::exercise_catalog::{StarterExercise, suggest};
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
+use pumpen_core::logging::Set as LoggedSet;
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{self, MuscleGroup};
-use pumpen_core::person::validate_name;
+use pumpen_core::person::{Person, validate_name};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
+use pumpen_core::stats::{Change, Metric, Range, headline, metrics_for, session_points, thin};
+use pumpen_core::units::Grams;
+use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout_type::{self, WorkoutType};
 use pumpen_ui::bottom_bar::BarAction;
+use pumpen_ui::chart::{ChartPoint, LineChart, Stat, Trend};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField};
 use pumpen_ui::layout::{Gap, Page, Stack};
-use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow, RowTone};
 use pumpen_ui::text::{ButtonVariant, Heading, PageTitle, Text, TextVariant};
 
 use super::exercises::{kind_at, kind_index, kind_options, kind_text};
@@ -31,6 +36,7 @@ use super::identify::take_picked_machine;
 use super::machine::{measure_at, measure_index, measure_options};
 use super::multi_pick::MultiPickDialog;
 use super::muscle_groups::{self, AddMuscleDialog};
+use super::summary::date_text;
 use crate::nav::{
     IdentifyIntent, Nav, Screen, back, history_back, navigate, replace, show_toast, use_bar,
 };
@@ -131,6 +137,12 @@ pub fn View() -> impl IntoView {
     let acting: RwSignal<Option<(RecordId, String)>> = RwSignal::new(None);
     let unlinking: RwSignal<Option<(RecordId, String)>> = RwSignal::new(None);
     let removing = RwSignal::new(false);
+    // Progress: the sets of this exercise, loaded once, and what the owner chose to see.
+    let prog_sets: RwSignal<Option<Vec<LoggedSet>>> = RwSignal::new(None);
+    let prog_people: RwSignal<Vec<Person>> = RwSignal::new(Vec::new());
+    let prog_person: RwSignal<Option<RecordId>> = RwSignal::new(None);
+    let prog_range = RwSignal::new(0_usize);
+    let prog_metric = RwSignal::new(0_usize);
 
     {
         let state = state.clone();
@@ -150,6 +162,17 @@ pub fn View() -> impl IntoView {
             plans.try_set(state.repository::<Plan>().list().await.unwrap_or_default());
             own_muscles.try_set(muscle_groups::load(&state).await);
             own_types.try_set(super::workout_types::load(&state).await);
+            prog_people.try_set(state.people().list().await.unwrap_or_default());
+            prog_sets.try_set(Some(
+                state
+                    .repository::<LoggedSet>()
+                    .list()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| s.exercise == id && !s.meta.is_deleted() && s.stopped_at.is_some())
+                    .collect(),
+            ));
             loaded.try_set(true);
             // Back from the machine picker: link the machine that was picked.
             let waiting = ADDING_TO.with(|a| a.borrow().as_ref() == Some(&id));
@@ -377,6 +400,22 @@ pub fn View() -> impl IntoView {
                             title=exercise.get().map(|e| e.name).unwrap_or_default()
                             overline="Exercise"
                         />
+                        {move || {
+                            exercise
+                                .get()
+                                .map(|e| {
+                                    view! {
+                                        <Progress
+                                            exercise=e
+                                            sets=prog_sets
+                                            people=prog_people
+                                            person=prog_person
+                                            range=prog_range
+                                            metric=prog_metric
+                                        />
+                                    }
+                                })
+                        }}
                         <MenuGroup>
                             <MenuRow
                                 title="Details"
@@ -822,10 +861,499 @@ pub fn New() -> impl IntoView {
     }
 }
 
+// ---- progress ----
+
+/// The most points a chart draws.
+const CHART_POINTS: usize = 60;
+
+/// A space that does not break the line, before a unit.
+const NBSP: char = '\u{a0}';
+
+/// Grams as kg without trailing zeros: `82.5 kg`.
+fn kg_text(grams: i64) -> String {
+    format!(
+        "{}{NBSP}kg",
+        format_kg_exact(Grams::new(grams.clamp(0, i64::from(u32::MAX)) as u32))
+    )
+}
+
+/// A volume in whole kg with a space between thousands: `4 250 kg`.
+fn volume_text(grams: i64) -> String {
+    let kg = ((grams.max(0) + 500) / 1000).to_string();
+    let mut out = String::new();
+    for (i, c) in kg.chars().enumerate() {
+        if i > 0 && (kg.len() - i).is_multiple_of(3) {
+            out.push(NBSP);
+        }
+        out.push(c);
+    }
+    format!("{out}{NBSP}kg")
+}
+
+/// Milliseconds as `m:ss`.
+fn clock_text(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+/// A value of a metric in its unit.
+fn metric_text(metric: Metric, value: i64) -> String {
+    match metric {
+        Metric::BestWeight => kg_text(value),
+        Metric::E1rm | Metric::Volume => volume_text(value),
+        Metric::HighestLevel => format!("Level {value}"),
+        Metric::LevelReps => format!("{value}{NBSP}reps"),
+        Metric::LongestSet | Metric::TotalTime => clock_text(value),
+    }
+}
+
+/// The value of a metric on the chart's y axis.
+fn metric_y(metric: Metric, value: i64) -> f64 {
+    match metric {
+        Metric::BestWeight | Metric::E1rm | Metric::Volume => value as f64 / 1000.0,
+        Metric::HighestLevel | Metric::LevelReps => value as f64,
+        Metric::LongestSet | Metric::TotalTime => value as f64 / 1000.0,
+    }
+}
+
+/// The name of a metric on its `Choice`.
+fn metric_name(metric: Metric) -> &'static str {
+    match metric {
+        Metric::BestWeight => "Best",
+        Metric::E1rm => "1RM",
+        Metric::Volume => "Volume",
+        Metric::HighestLevel => "Level",
+        Metric::LevelReps => "Reps",
+        Metric::LongestSet => "Longest",
+        Metric::TotalTime => "Total",
+    }
+}
+
+/// What a chart point is, for the sentence that stands in for the chart.
+fn metric_phrase(metric: Metric) -> &'static str {
+    match metric {
+        Metric::BestWeight => "heaviest weight per workout",
+        Metric::E1rm => "estimated one-rep max per workout",
+        Metric::Volume => "volume per workout",
+        Metric::HighestLevel => "highest level per workout",
+        Metric::LevelReps => "reps per workout",
+        Metric::LongestSet => "longest set per workout",
+        Metric::TotalTime => "total time per workout",
+    }
+}
+
+const RANGES: [(Range, &str, &str); 3] = [
+    (Range::Months3, "3 M", "in 3 months"),
+    (Range::Year, "1 Y", "in 1 year"),
+    (Range::All, "All", "overall"),
+];
+
+/// One set as the owner reads it: `80 kg × 8`, `Level 8 × 12` or `1:30`.
+fn set_text(set: &LoggedSet, measure: Measure) -> String {
+    let reps = set.reps.map(|r| r.to_string());
+    let load = match measure {
+        Measure::Weight => set.weight.map(|w| kg_text(i64::from(w.get()))),
+        Measure::Level => set.level.map(|l| format!("Level {}", l.get())),
+        Measure::Duration => {
+            return clock_text(set.stopped_at.map_or(0, |end| end.0 - set.started_at.0));
+        }
+    };
+    match (load, reps) {
+        (Some(load), Some(reps)) => format!("{load} \u{d7} {reps}"),
+        (Some(load), None) => load,
+        (None, Some(reps)) => format!("{reps}{NBSP}reps"),
+        (None, None) => String::new(),
+    }
+}
+
+/// The sets of one session, with the same load joined: `80 kg × 8, 8, 6`; different loads
+/// are separated by a semicolon; a duration lists the times.
+fn sessions_text(sets: &[&LoggedSet], measure: Measure) -> String {
+    if measure == Measure::Duration {
+        return sets
+            .iter()
+            .map(|s| set_text(s, measure))
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for set in sets {
+        let text = set_text(set, measure);
+        let (load, reps) = match text.split_once(" \u{d7} ") {
+            Some((load, reps)) => (load.to_string(), reps.to_string()),
+            None => (String::new(), text),
+        };
+        match groups.last_mut() {
+            Some((last, list)) if *last == load => list.push(reps),
+            _ => groups.push((load, vec![reps])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(load, reps)| {
+            if load.is_empty() {
+                reps.join(", ")
+            } else {
+                format!("{load} \u{d7} {}", reps.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Whether `a` is a better set than `b` (the same order as the personal bests).
+fn better(measure: Measure, a: &LoggedSet, b: &LoggedSet) -> bool {
+    let time = |s: &LoggedSet| s.stopped_at.map_or(0, |end| end.0 - s.started_at.0);
+    match measure {
+        Measure::Weight => (a.weight, a.reps) > (b.weight, b.reps),
+        Measure::Level => (a.level, a.reps, time(a)) > (b.level, b.reps, time(b)),
+        Measure::Duration => time(a) > time(b),
+    }
+}
+
+/// The best set among `sets`; the first one wins a full tie.
+fn best_set<'a>(measure: Measure, sets: &[&'a LoggedSet]) -> Option<&'a LoggedSet> {
+    let usable = |s: &&&LoggedSet| match measure {
+        Measure::Weight => s.weight.is_some(),
+        Measure::Level => s.level.is_some(),
+        Measure::Duration => true,
+    };
+    let mut best: Option<&LoggedSet> = None;
+    for set in sets.iter().filter(usable) {
+        if best.is_none_or(|b| better(measure, set, b)) {
+            best = Some(set);
+        }
+    }
+    best
+}
+
+/// The change of the estimated one-rep max over the range, with its direction.
+fn change_text(change: Change, metric: Metric, since: &str) -> (String, Trend) {
+    let size = |n: i64| metric_text(metric, n);
+    match change {
+        Change::Up(n) => (format!("{} {since}", size(n)), Trend::Up),
+        Change::Down(n) => (format!("{} {since}", size(n)), Trend::Down),
+        Change::Same => (format!("no change {since}"), Trend::Flat),
+    }
+}
+
+/// The sentence that stands in for the chart.
+fn chart_summary(
+    name: &str,
+    metric: Metric,
+    shown: &[pumpen_core::stats::Point],
+    total: usize,
+    best_date: &str,
+) -> String {
+    let (Some(first), Some(last)) = (shown.first(), shown.last()) else {
+        return format!("{name}, no workouts in this range");
+    };
+    let best = shown
+        .iter()
+        .find(|p| p.best)
+        .map_or(last.value, |p| p.value);
+    format!(
+        "{name}, {}, {total} {} from {} to {}, best {} on {best_date}",
+        metric_phrase(metric),
+        if total == 1 { "workout" } else { "workouts" },
+        metric_text(metric, first.value),
+        metric_text(metric, last.value),
+        metric_text(metric, best),
+    )
+}
+
+/// The progress of one exercise for one person: the best set, the estimated one-rep max, a
+/// chart, and every session behind a `Disclosure`.
+#[component]
+fn Progress(
+    exercise: Exercise,
+    sets: RwSignal<Option<Vec<LoggedSet>>>,
+    people: RwSignal<Vec<Person>>,
+    person: RwSignal<Option<RecordId>>,
+    range: RwSignal<usize>,
+    metric: RwSignal<usize>,
+) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let sessions_open = RwSignal::new(false);
+    let content = move || {
+        let sets = sets.get()?;
+        let measure = exercise.measure;
+        let now = state.clock.now();
+        // Only people with a stopped set of this exercise are offered.
+        let who: Vec<(RecordId, String)> = people
+            .get()
+            .iter()
+            .filter(|p| sets.iter().any(|s| s.person == p.meta.id))
+            .map(|p| (p.meta.id.clone(), p.name.clone()))
+            .collect();
+        let no_values = |id: &RecordId| {
+            !sets.iter().any(|s| {
+                &s.person == id
+                    && match exercise.measure {
+                        Measure::Weight => s.weight.is_some(),
+                        Measure::Level => s.level.is_some(),
+                        Measure::Duration => true,
+                    }
+            })
+        };
+        let who: Vec<(RecordId, String)> =
+            who.into_iter().filter(|(id, _)| !no_values(id)).collect();
+        if who.is_empty() {
+            return Some(
+                view! {
+                    <Text variant=TextVariant::Caption>
+                        "No sets yet. Your progress shows here after the first workout."
+                    </Text>
+                }
+                .into_any(),
+            );
+        }
+        let active = state.active_person.get().map(|p| p.meta.id);
+        let chosen = person
+            .get()
+            .filter(|id| who.iter().any(|(p, _)| p == id))
+            .or(active.filter(|id| who.iter().any(|(p, _)| p == id)))
+            .unwrap_or_else(|| who[0].0.clone());
+        let mine: Vec<&LoggedSet> = sets.iter().filter(|s| s.person == chosen).collect();
+        let metrics = metrics_for(measure);
+        let sessions = session_points(&chosen, &exercise.meta.id, metrics[0], &sets, None);
+        let single = sessions.len() < 2;
+        let chosen_metric = metrics[metric.get().min(metrics.len() - 1)];
+        let (_, range_name, since_text) = RANGES[if single { 2 } else { range.get().min(2) }];
+        let since = if single {
+            None
+        } else {
+            RANGES[range.get().min(2)].0.since(now)
+        };
+        let in_range: Vec<&LoggedSet> = mine
+            .iter()
+            .copied()
+            .filter(|s| since.is_none_or(|t| s.started_at >= t))
+            .collect();
+        let _ = range_name;
+
+        // Who: only with more than one person.
+        let chooser = (who.len() > 1).then(|| {
+            let names: Vec<String> = who.iter().map(|(_, n)| n.clone()).collect();
+            let ids: Vec<RecordId> = who.iter().map(|(id, _)| id.clone()).collect();
+            let at = ids.iter().position(|id| id == &chosen);
+            view! {
+                <Choice
+                    options=Signal::stored(names)
+                    selected=Signal::stored(at)
+                    on_select=Callback::new(move |i: usize| person.set(ids.get(i).cloned()))
+                />
+            }
+        });
+
+        // The headline: the best set of the range, and the estimated one-rep max.
+        let best = best_set(measure, &in_range);
+        let best_stat = best.map(|set| {
+            view! {
+                <Stat
+                    value=set_text(set, measure)
+                    label=format!("Best \u{b7} {}", date_text(set.started_at, false))
+                />
+            }
+        });
+        let e1rm_stat = (measure == Measure::Weight)
+            .then(|| {
+                let points = session_points(&chosen, &exercise.meta.id, Metric::E1rm, &sets, since);
+                let (top, change) = headline(&points)?;
+                let change = change.map(|c| change_text(c, Metric::E1rm, since_text));
+                let stat = match change {
+                    Some((text, trend)) => view! {
+                        <Stat
+                            value=volume_text(top.value)
+                            label="Est. 1RM"
+                            change=text
+                            trend=trend
+                        />
+                    }
+                    .into_any(),
+                    None => {
+                        view! { <Stat value=volume_text(top.value) label="Est. 1RM" /> }.into_any()
+                    }
+                };
+                Some(view! {
+                    <div>
+                        {stat}
+                        <Text variant=TextVariant::Caption>
+                            "estimated one-rep max (Epley)"
+                        </Text>
+                    </div>
+                })
+            })
+            .flatten();
+        let headline_view = view! {
+            <Stack>{best_stat} {e1rm_stat}</Stack>
+        };
+        if single {
+            return Some(view! { <Stack>{chooser} {headline_view}</Stack> }.into_any());
+        }
+
+        // The chart.
+        let points = session_points(&chosen, &exercise.meta.id, chosen_metric, &sets, since);
+        let shown = thin(&points, CHART_POINTS);
+        let newest = shown.len().saturating_sub(1);
+        let best_date = shown
+            .iter()
+            .find(|p| p.best)
+            .map(|p| date_text(p.at, false))
+            .unwrap_or_default();
+        let summary = chart_summary(
+            &exercise.name,
+            chosen_metric,
+            &shown,
+            points.len(),
+            &best_date,
+        );
+        let chart_points: Vec<ChartPoint> = shown
+            .iter()
+            .enumerate()
+            .map(|(i, p)| ChartPoint {
+                x: p.at.0 as f64,
+                y: metric_y(chosen_metric, p.value),
+                label: if p.best {
+                    format!("Best {}", metric_text(chosen_metric, p.value))
+                } else {
+                    metric_text(chosen_metric, p.value)
+                },
+                emphasis: p.best || i == newest,
+            })
+            .collect();
+        let x_labels = (
+            shown
+                .first()
+                .map(|p| date_text(p.at, false))
+                .unwrap_or_default(),
+            shown
+                .last()
+                .map(|p| date_text(p.at, false))
+                .unwrap_or_default(),
+        );
+        let (low, high) = shown.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
+            (lo.min(p.value), hi.max(p.value))
+        });
+        let y_labels = if shown.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (
+                metric_text(chosen_metric, low),
+                metric_text(chosen_metric, high),
+            )
+        };
+        let chart = view! {
+            <LineChart
+                points=chart_points
+                summary=summary
+                x_labels=x_labels
+                y_labels=y_labels
+            />
+        };
+        let empty = shown.is_empty().then(|| {
+            view! {
+                <Text variant=TextVariant::Caption>"No workouts in this range."</Text>
+            }
+        });
+
+        // The two Choices.
+        let range_options: Vec<String> = RANGES.iter().map(|(_, n, _)| (*n).to_string()).collect();
+        let metric_options: Vec<String> = metrics
+            .iter()
+            .map(|m| metric_name(*m).to_string())
+            .collect();
+        let metric_at = metrics.iter().position(|m| *m == chosen_metric);
+        let range_at = range.get().min(2);
+        let choices = view! {
+            <Choice
+                options=Signal::stored(range_options)
+                selected=Signal::stored(Some(range_at))
+                on_select=Callback::new(move |i: usize| range.set(i))
+            />
+            <Choice
+                options=Signal::stored(metric_options)
+                selected=Signal::stored(metric_at)
+                on_select=Callback::new(move |i: usize| metric.set(i))
+            />
+        };
+
+        // Every session, newest first.
+        let rows: Vec<(String, RecordId)> = sessions
+            .iter()
+            .rev()
+            .map(|point| {
+                let mut of_session: Vec<&LoggedSet> = mine
+                    .iter()
+                    .copied()
+                    .filter(|s| s.workout == point.workout)
+                    .collect();
+                of_session.sort_by_key(|s| s.stopped_at);
+                let title = format!(
+                    "{} \u{b7} {}",
+                    date_text(point.at, false),
+                    sessions_text(&of_session, measure)
+                );
+                (title, point.workout.clone())
+            })
+            .collect();
+        let rows = StoredValue::new(rows);
+        let label = format!("All {} sessions", sessions.len());
+        Some(
+            view! {
+                <Stack>
+                    {chooser} {headline_view} {chart} {empty} {choices}
+                    <Disclosure label=label open=sessions_open>
+                        <MenuGroup>
+                            {rows.with_value(|rows| {
+                                rows.iter()
+                                    .map(|(title, workout)| {
+                                        let workout = workout.clone();
+                                        view! {
+                                            <MenuRow
+                                                title=title.clone()
+                                                on_press=Callback::new(move |()| {
+                                                    navigate(Screen::WorkoutDetail(workout.clone()))
+                                                })
+                                            />
+                                        }
+                                    })
+                                    .collect_view()
+                            })}
+                        </MenuGroup>
+                    </Disclosure>
+                </Stack>
+            }
+            .into_any(),
+        )
+    };
+    view! { <MenuGroup header="Progress">{content}</MenuGroup> }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pumpen_core::record::Timestamp;
+
+    #[test]
+    fn progress_texts_read_in_kg_and_clock() {
+        assert_eq!(kg_text(82_500), "82.5\u{a0}kg");
+        assert_eq!(kg_text(80_000), "80\u{a0}kg");
+        assert_eq!(volume_text(4_250_000), "4\u{a0}250\u{a0}kg");
+        assert_eq!(clock_text(90_000), "1:30");
+        assert_eq!(metric_text(Metric::HighestLevel, 8), "Level 8");
+        assert_eq!(metric_text(Metric::LevelReps, 12), "12\u{a0}reps");
+    }
+
+    #[test]
+    fn metrics_have_names_and_phrases() {
+        for measure in [Measure::Weight, Measure::Level, Measure::Duration] {
+            for metric in metrics_for(measure) {
+                assert!(!metric_name(*metric).is_empty());
+                assert!(!metric_phrase(*metric).is_empty());
+            }
+        }
+    }
 
     fn exercise(muscles: &[&str], types: &[&str]) -> Exercise {
         Exercise {

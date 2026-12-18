@@ -42,4 +42,8 @@ The exercise hub (`pumpen-web/src/screens/exercise.rs`, task 0174) shows Details
 
 ## Deviations
 
-none
+- The headline `Stat` and the estimated one-rep max `Stat` stand one above the other (a `Stack`), not side by side: at 390 px "82 kg × 10" broke into three lines in a `Row`.
+- The estimated one-rep max and the volume are shown in whole kg ("109 kg"), the weight of a set in exact kg ("82.5 kg").
+- A person whose sets of this exercise have no value for its measure (for example a weight exercise with only level sets) counts as having no sets and is not offered.
+- A tap on a session opens the workout detail, but this task may edit only `exercise.rs`, so the detail opens with the default person, not with the person chosen here.
+- The metric `Choice` shows the names Best, 1RM, Volume (weight), Level, Reps (level) and Longest, Total (duration), taken from `metrics_for`.
