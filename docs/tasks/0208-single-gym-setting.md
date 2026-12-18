@@ -43,4 +43,8 @@ Today the gym is chosen by position at the start of a workout (`screens/start.rs
 
 ## Deviations
 
-None yet.
+- No format version bump: `single_gym` is optional with a serde default, and a test checks that old data loads as `None`.
+- `AppState` also carries `single_gym` as a signal, so Home, Machines and Start follow a change in Settings at once.
+- The Gym page offers a "Rename gym" field instead of the full Gym screen; the Gyms screens are only hidden (not reachable from Home), not removed.
+- Not changed: the exercise screen's gym adaptation and the machine page's "move to another gym" still list every stored gym. "Copy from another gym" is only offered on a gym's own machine list, which is unreachable while the setting is on.
+- Home's machine count counts only the machines of the single gym.

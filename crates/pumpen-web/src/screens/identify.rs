@@ -144,10 +144,21 @@ enum GymChoice {
     None,
 }
 
-/// The wanted gym (a gym's own scan, or the running workout's) if it is a live gym, else the only
+/// The gym of the "always the same gym" setting, else the wanted gym (a gym's own scan, or the
+/// running workout's) if it is a live gym, else the only
 /// gym, else ask.
-fn choose_active_gym(workout_gym: Option<&RecordId>, gyms: &[Gym]) -> GymChoice {
+fn choose_active_gym(
+    single_gym: Option<&RecordId>,
+    workout_gym: Option<&RecordId>,
+    gyms: &[Gym],
+) -> GymChoice {
     let ordered = order_for_picking(gyms, None);
+    // The setting "always the same gym" wins over everything and is never asked.
+    if let Some(id) = single_gym
+        && ordered.iter().any(|g| &g.meta.id == id)
+    {
+        return GymChoice::Chosen(id.clone());
+    }
     if let Some(id) = workout_gym
         && ordered.iter().any(|g| &g.meta.id == id)
     {
@@ -305,8 +316,9 @@ pub fn View() -> impl IntoView {
                 .map(|w| w.gym),
             None => None,
         };
+        let single_gym = load_state.single_gym.get_untracked();
         let workout_gym = wanted_gym.or(workout_gym);
-        match choose_active_gym(workout_gym.as_ref(), &gyms) {
+        match choose_active_gym(single_gym.as_ref(), workout_gym.as_ref(), &gyms) {
             GymChoice::Chosen(id) => {
                 gym_name.set(
                     gyms.iter()
@@ -1187,7 +1199,7 @@ mod tests {
     fn the_only_gym_is_chosen() {
         let gyms = vec![gym("a", "Alpha")];
         assert_eq!(
-            choose_active_gym(None, &gyms),
+            choose_active_gym(None, None, &gyms),
             GymChoice::Chosen(RecordId::new("a"))
         );
     }
@@ -1196,16 +1208,30 @@ mod tests {
     fn the_running_workouts_gym_wins() {
         let gyms = vec![gym("a", "Alpha"), gym("b", "Beta")];
         assert_eq!(
-            choose_active_gym(Some(&RecordId::new("b")), &gyms),
+            choose_active_gym(None, Some(&RecordId::new("b")), &gyms),
             GymChoice::Chosen(RecordId::new("b"))
         );
+    }
+
+    #[test]
+    fn the_single_gym_setting_never_asks() {
+        let gyms = vec![gym("a", "Alpha"), gym("b", "Beta")];
+        assert_eq!(
+            choose_active_gym(Some(&RecordId::new("b")), None, &gyms),
+            GymChoice::Chosen(RecordId::new("b"))
+        );
+        // A single gym that is gone falls back to the normal choice.
+        assert!(matches!(
+            choose_active_gym(Some(&RecordId::new("x")), None, &gyms),
+            GymChoice::Ask(_)
+        ));
     }
 
     #[test]
     fn several_gyms_without_a_workout_ask() {
         let gyms = vec![gym("b", "Beta"), gym("a", "Alpha")];
         assert_eq!(
-            choose_active_gym(None, &gyms),
+            choose_active_gym(None, None, &gyms),
             GymChoice::Ask(vec![
                 (RecordId::new("a"), "Alpha".to_string()),
                 (RecordId::new("b"), "Beta".to_string()),
@@ -1219,14 +1245,14 @@ mod tests {
         gone.meta.soft_delete(Timestamp(2));
         let gyms = vec![gone, gym("a", "Alpha")];
         assert_eq!(
-            choose_active_gym(Some(&RecordId::new("x")), &gyms),
+            choose_active_gym(None, Some(&RecordId::new("x")), &gyms),
             GymChoice::Chosen(RecordId::new("a"))
         );
     }
 
     #[test]
     fn no_gym_means_none() {
-        assert_eq!(choose_active_gym(None, &[]), GymChoice::None);
+        assert_eq!(choose_active_gym(None, None, &[]), GymChoice::None);
     }
 
     #[test]

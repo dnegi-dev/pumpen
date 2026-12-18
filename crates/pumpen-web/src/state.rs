@@ -33,6 +33,8 @@ pub struct AppState {
     pub screen_transition: RwSignal<ScreenTransition>,
     /// How to move between screens outside the workout; phone-wide, kept in `AppSettings`.
     pub nav_style: RwSignal<NavStyle>,
+    /// `Some(gym)`: the owner always trains in this gym (Settings > Gym); the app never asks.
+    pub single_gym: RwSignal<Option<RecordId>>,
     /// The workout without `ended_at`, if any.
     pub active_workout: RwSignal<Option<RecordId>>,
     /// Today's group on the Start screen, kept while the owner looks at the people list and
@@ -56,6 +58,7 @@ impl AppState {
         let transition = settings
             .as_ref()
             .map_or_else(ScreenTransition::default, |s| s.screen_transition);
+        let single_gym = settings.as_ref().and_then(|s| s.single_gym.clone());
         let nav_style = settings.map_or_else(NavStyle::default, |s| s.nav_style);
         let mut data = db.export_all().await?;
         let workouts = data.remove(stores::WORKOUTS).unwrap_or_default();
@@ -70,6 +73,7 @@ impl AppState {
             hold_time: RwSignal::new(HoldTime::DEFAULT_MS),
             screen_transition: RwSignal::new(transition),
             nav_style: RwSignal::new(nav_style),
+            single_gym: RwSignal::new(single_gym),
             active_workout: RwSignal::new(running),
             today_group: RwSignal::new(Vec::new()),
         };

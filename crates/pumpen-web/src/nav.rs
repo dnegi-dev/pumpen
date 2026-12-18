@@ -50,8 +50,10 @@ pub enum MachinePart {
 pub enum SettingsPart {
     /// Appearance, size and motion.
     Display,
-    /// How Back and Next work outside the workout.
+    /// How Back, Next and the workout moves work.
     Navigation,
+    /// Always the same gym, or choose each time.
+    Gym,
     /// The own workout types: add and remove.
     WorkoutTypes,
     /// The own muscle groups: add and remove.

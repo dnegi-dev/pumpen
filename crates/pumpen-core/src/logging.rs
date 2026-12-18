@@ -555,6 +555,10 @@ pub struct AppSettings {
     pub last_json_export_at: Option<Timestamp>,
     #[serde(default)]
     pub last_gym: Option<RecordId>,
+    /// `Some(gym)`: the owner always trains in this gym, so the app never asks which. Old data
+    /// has none, which is the normal behavior.
+    #[serde(default)]
+    pub single_gym: Option<RecordId>,
     #[serde(default)]
     pub color_mode: ColorMode,
     #[serde(default)]
@@ -587,6 +591,7 @@ impl AppSettings {
             active_person_mode: ActivePersonMode::default(),
             last_json_export_at: None,
             last_gym: None,
+            single_gym: None,
             color_mode: ColorMode::default(),
             screen_transition: ScreenTransition::default(),
             ui_scale: UiScale::default(),
@@ -929,6 +934,10 @@ mod tests {
         assert_eq!(old.screen_transition, ScreenTransition::Slide);
         assert_eq!(old.ui_scale.percent(), 100);
         assert_eq!(old.nav_style, NavStyle::Bar);
+        assert_eq!(old.single_gym, None);
+        let single: AppSettings =
+            serde_json::from_str(r#"{"id":"x","updated_at":1,"single_gym":"g"}"#).unwrap();
+        assert_eq!(single.single_gym, Some(id("g")));
         assert_eq!(Set::STORE, stores::SETS);
     }
 

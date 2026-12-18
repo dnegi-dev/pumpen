@@ -132,6 +132,7 @@ pub fn View() -> impl IntoView {
     let gyms: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
     let copying = RwSignal::new(false);
+    let single_gym = state.single_gym;
     {
         let state = state.clone();
         leptos::task::spawn_local(async move {
@@ -259,6 +260,26 @@ pub fn View() -> impl IntoView {
                             </Stack>
                         }
                         .into_any()
+                    }
+                    (Some(list), None) if single_gym.get().is_some() => {
+                        // Always the same gym: one flat list, no gym groups.
+                        let gym = single_gym.get();
+                        let own: Vec<Machine> = list
+                            .into_iter()
+                            .filter(|m| Some(&m.gym) == gym.as_ref())
+                            .collect();
+                        if own.is_empty() {
+                            view! {
+                                <Text variant=TextVariant::Caption>
+                                    "No machines yet. Scan one to add it."
+                                </Text>
+                                <Button label="Scan a machine" on_press=scan />
+                            }
+                            .into_any()
+                        } else {
+                            let rows = sorted_machines(&own, &gyms.get());
+                            view! { <MenuGroup>{machine_rows(rows)}</MenuGroup> }.into_any()
+                        }
                     }
                     (Some(list), None) if list.is_empty() => view! {
                         <Text variant=TextVariant::Caption>
