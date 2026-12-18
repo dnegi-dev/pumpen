@@ -5,6 +5,7 @@
 //! workout button and the shell follow.
 
 use leptos::prelude::*;
+use pumpen_core::backup::BackupReminder;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
@@ -155,6 +156,38 @@ fn rest_reminder_label(reminder: RestReminder) -> &'static str {
     }
 }
 
+/// Saves the backup reminder in the phone-wide record.
+async fn save_backup_reminder(state: AppState, value: BackupReminder) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.backup_reminder = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The backup reminders the owner can choose, in the order of the chips.
+const BACKUP_REMINDERS: [BackupReminder; 5] = [
+    BackupReminder::Off,
+    BackupReminder::Days3,
+    BackupReminder::Days7,
+    BackupReminder::Days14,
+    BackupReminder::Days30,
+];
+
+/// The label of a backup reminder, for example `7 days`.
+fn backup_reminder_label(reminder: BackupReminder) -> &'static str {
+    match reminder {
+        BackupReminder::Off => "Off",
+        BackupReminder::Days3 => "3 days",
+        BackupReminder::Days7 => "7 days",
+        BackupReminder::Days14 => "14 days",
+        BackupReminder::Days30 => "30 days",
+    }
+}
+
 /// Stores the screen transition in the phone-wide settings, which are created when missing.
 async fn save_transition(state: AppState, value: ScreenTransition) -> Result<(), String> {
     let repo = state.repository::<AppSettings>();
@@ -242,11 +275,15 @@ pub fn View() -> impl IntoView {
     let rest_reminder = RwSignal::new(RestReminder::default());
     let reminder_open = RwSignal::new(false);
     let reminder_error = RwSignal::new(String::new());
+    let backup_reminder = RwSignal::new(BackupReminder::default());
+    let backup_open = RwSignal::new(false);
+    let backup_error = RwSignal::new(String::new());
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(settings) = load_app_settings(&state).await {
                 rest_reminder.set(settings.rest_reminder);
+                backup_reminder.set(settings.backup_reminder);
             }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
             gym_list.set(state.gyms().list().await.unwrap_or_default());
@@ -275,6 +312,29 @@ pub fn View() -> impl IntoView {
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save_rest_reminder(state, value).await {
                 reminder_error.set(format!("The rest reminder could not be saved: {e}"));
+            }
+        });
+    });
+    let backup_state = state.clone();
+    let backup_labels = Signal::stored(
+        BACKUP_REMINDERS
+            .iter()
+            .map(|r| backup_reminder_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let backup_selected = Signal::derive(move || {
+        BACKUP_REMINDERS
+            .iter()
+            .position(|r| *r == backup_reminder.get())
+    });
+    let pick_backup = Callback::new(move |i: usize| {
+        let value = BACKUP_REMINDERS[i];
+        backup_reminder.set(value);
+        backup_error.set(String::new());
+        let state = backup_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_backup_reminder(state, value).await {
+                backup_error.set(format!("The backup reminder could not be saved: {e}"));
             }
         });
     });
@@ -361,6 +421,14 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(|()| navigate(Screen::Backup))
                     />
                     <MenuRow
+                        title="Backup reminder"
+                        icon=IconName::Timer
+                        value=Signal::derive(move || {
+                            backup_reminder_label(backup_reminder.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| backup_open.set(true))
+                    />
+                    <MenuRow
                         title="Delete all data"
                         icon=IconName::Trash
                         tone=RowTone::Danger
@@ -405,6 +473,33 @@ pub fn View() -> impl IntoView {
                         />
                         {move || {
                             let e = reminder_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
+            <Show when=move || backup_open.get()>
+                <Dialog
+                    title="Backup reminder"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| backup_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Home reminds you to export your data when the last export is older than this. Off never shows it."
+                        </Text>
+                        <Choice
+                            options=backup_labels
+                            selected=backup_selected
+                            on_select=pick_backup
+                        />
+                        {move || {
+                            let e = backup_error.get();
                             (!e.is_empty()).then(|| view! { <Banner message=e /> })
                         }}
                     </Stack>

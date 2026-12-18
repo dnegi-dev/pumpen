@@ -37,4 +37,7 @@ The reminder banner on Home (`screens/reminder.rs`) shows when there is data and
 
 ## Deviations
 
-none
+- The row and chips read "Off", "3 days", "7 days", "14 days", "30 days" instead of "Every N days": "Every 7 days" was cut off in the row at 100 %. The dialog text says what the interval means.
+- The row sits in the Data group (next to "Backup and restore"), which is the backup group in Settings.
+- `pumpen-ui` `menu.rs`: at 200 % a long row title overlapped the value. The title now breaks inside a word when it must, and the value gives way first (it can disappear entirely at 200 % on a 390 px phone).
+- `BackupReminder` lives in `pumpen-core/src/backup.rs` (next to `needs_reminder`); `logging.rs` imports it.

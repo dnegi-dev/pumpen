@@ -55,6 +55,7 @@ pub(crate) fn with_last_gym(
             ui_scale: Default::default(),
             nav_style: Default::default(),
             rest_reminder: Default::default(),
+            backup_reminder: Default::default(),
         },
     }
 }

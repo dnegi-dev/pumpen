@@ -1,9 +1,9 @@
 //! Screen `reminder`. Owned by task #45.
 //!
-//! The banner on Home that asks for a backup once the last JSON export is over 7 days old.
+//! The banner on Home that asks for a backup once the last JSON export is older than the chosen interval.
 
 use leptos::prelude::*;
-use pumpen_core::backup::needs_reminder;
+use pumpen_core::backup::{BackupReminder, needs_reminder};
 use pumpen_core::logging::{AppSettings, Set as LoggedSet};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::workout::Workout;
@@ -34,8 +34,9 @@ async fn due(state: &AppState) -> bool {
         .unwrap_or_default()
         .into_iter()
         .next()
-        .and_then(|s| s.last_json_export_at);
-    needs_reminder(has_data, last, state.clock.now())
+        .map(|s| (s.last_json_export_at, s.backup_reminder))
+        .unwrap_or((None, BackupReminder::default()));
+    needs_reminder(has_data, last.0, state.clock.now(), last.1)
 }
 
 /// The backup reminder banner shown on top of Home.

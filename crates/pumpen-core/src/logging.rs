@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::backup::BackupReminder;
 use crate::kinds::Measure;
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordId, RecordMeta, Timestamp, stores};
@@ -282,12 +283,12 @@ pub struct UiScale(u16);
 
 impl UiScale {
     /// The allowed percentages, smallest first.
-    pub const STEPS: [u16; 5] = [85, 100, 115, 130, 150];
+    pub const STEPS: [u16; 8] = [70, 85, 100, 115, 130, 150, 175, 200];
     /// The default, 100 %.
     pub const DEFAULT_PERCENT: u16 = 100;
 
     /// The steps, smallest first.
-    pub fn steps() -> [UiScale; 5] {
+    pub fn steps() -> [UiScale; 8] {
         Self::STEPS.map(UiScale)
     }
 
@@ -307,7 +308,7 @@ impl UiScale {
 
     /// Position in [`UiScale::steps`].
     pub fn step_index(self) -> usize {
-        Self::STEPS.iter().position(|s| *s == self.0).unwrap_or(1)
+        Self::STEPS.iter().position(|s| *s == self.0).unwrap_or(2)
     }
 }
 
@@ -569,6 +570,8 @@ pub struct AppSettings {
     pub nav_style: NavStyle,
     #[serde(default)]
     pub rest_reminder: RestReminder,
+    #[serde(default)]
+    pub backup_reminder: BackupReminder,
 }
 
 impl Record for AppSettings {
@@ -597,6 +600,7 @@ impl AppSettings {
             ui_scale: UiScale::default(),
             nav_style: NavStyle::default(),
             rest_reminder: RestReminder::default(),
+            backup_reminder: BackupReminder::default(),
         }
     }
 }
@@ -891,14 +895,20 @@ mod tests {
     #[test]
     fn ui_scale_steps_percent_and_clamped() {
         let steps: Vec<u16> = UiScale::steps().iter().map(|s| s.percent()).collect();
-        assert_eq!(steps, [85, 100, 115, 130, 150]);
+        assert_eq!(steps, [70, 85, 100, 115, 130, 150, 175, 200]);
         assert_eq!(UiScale::default().percent(), 100);
-        assert_eq!(UiScale::clamped(0).percent(), 85);
+        assert_eq!(UiScale::clamped(0).percent(), 70);
+        assert_eq!(UiScale::clamped(77).percent(), 70);
+        assert_eq!(UiScale::clamped(78).percent(), 85);
         assert_eq!(UiScale::clamped(92).percent(), 85);
         assert_eq!(UiScale::clamped(93).percent(), 100);
         assert_eq!(UiScale::clamped(120).percent(), 115);
-        assert_eq!(UiScale::clamped(999).percent(), 150);
-        assert_eq!(UiScale::clamped(130).step_index(), 3);
+        assert_eq!(UiScale::clamped(999).percent(), 200);
+        assert_eq!(UiScale::clamped(160).percent(), 150);
+        assert_eq!(UiScale::default().step_index(), 2);
+        assert_eq!(UiScale::clamped(130).step_index(), 4);
+        let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
+        assert_eq!(old.backup_reminder, BackupReminder::Days7);
         let s: AppSettings =
             serde_json::from_str(r#"{"id":"x","updated_at":1,"ui_scale":130}"#).unwrap();
         assert_eq!(s.ui_scale.percent(), 130);

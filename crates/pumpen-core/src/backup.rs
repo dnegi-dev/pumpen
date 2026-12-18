@@ -15,9 +15,6 @@ use crate::record::{Timestamp, stores};
 /// Value of the `format` field in every backup file.
 pub const BACKUP_FORMAT: &str = "pumpen-backup";
 
-/// A reminder is due when the last JSON export is more than this many milliseconds old.
-const REMINDER_AFTER_MS: i64 = 7 * 86_400_000;
-
 /// The backup file as written and read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupFile {
@@ -150,15 +147,48 @@ fn count_live(data: &StoreData, store: &str) -> usize {
     })
 }
 
-/// Whether to show the export reminder. Needs data; due when the last JSON export is missing
-/// or more than 7 days old.
-pub fn needs_reminder(has_data: bool, last_json_export: Option<Timestamp>, now: Timestamp) -> bool {
+/// How long after the last JSON export the backup reminder shows; `Off` never shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupReminder {
+    Off,
+    Days3,
+    #[default]
+    Days7,
+    Days14,
+    Days30,
+}
+
+impl BackupReminder {
+    /// The interval in days, `None` when off.
+    pub fn days(self) -> Option<i64> {
+        match self {
+            BackupReminder::Off => None,
+            BackupReminder::Days3 => Some(3),
+            BackupReminder::Days7 => Some(7),
+            BackupReminder::Days14 => Some(14),
+            BackupReminder::Days30 => Some(30),
+        }
+    }
+}
+
+/// Whether to show the export reminder. Needs data and a reminder that is not off; due when the
+/// last JSON export is missing or older than the chosen interval.
+pub fn needs_reminder(
+    has_data: bool,
+    last_json_export: Option<Timestamp>,
+    now: Timestamp,
+    reminder: BackupReminder,
+) -> bool {
+    let Some(days) = reminder.days() else {
+        return false;
+    };
     if !has_data {
         return false;
     }
     match last_json_export {
         None => true,
-        Some(last) => now.0.saturating_sub(last.0) > REMINDER_AFTER_MS,
+        Some(last) => now.0.saturating_sub(last.0) > days * 86_400_000,
     }
 }
 
@@ -379,24 +409,80 @@ mod tests {
         let last = Timestamp(DAY_2026_12_12.0 - 7 * day);
         let last_plus_1ms = Timestamp(DAY_2026_12_12.0 - 7 * day - 1);
 
-        assert!(!needs_reminder(true, Some(last), DAY_2026_12_12));
-        assert!(needs_reminder(true, Some(last_plus_1ms), DAY_2026_12_12));
-        assert!(needs_reminder(true, None, DAY_2026_12_12));
+        assert!(!needs_reminder(
+            true,
+            Some(last),
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
+        assert!(needs_reminder(
+            true,
+            Some(last_plus_1ms),
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
+        assert!(needs_reminder(
+            true,
+            None,
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
     }
 
     #[test]
     fn reminder_never_shows_without_data() {
         let day = 86_400_000;
         let old = Timestamp(DAY_2026_12_12.0 - 30 * day);
-        assert!(!needs_reminder(false, None, DAY_2026_12_12));
-        assert!(!needs_reminder(false, Some(old), DAY_2026_12_12));
-        assert!(!needs_reminder(false, Some(DAY_2026_12_12), DAY_2026_12_12));
+        assert!(!needs_reminder(
+            false,
+            None,
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
+        assert!(!needs_reminder(
+            false,
+            Some(old),
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
+        assert!(!needs_reminder(
+            false,
+            Some(DAY_2026_12_12),
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
     }
 
     #[test]
     fn reminder_is_not_due_for_a_recent_export() {
         let recent = Timestamp(DAY_2026_12_12.0 - 86_400_000);
-        assert!(!needs_reminder(true, Some(recent), DAY_2026_12_12));
+        assert!(!needs_reminder(
+            true,
+            Some(recent),
+            DAY_2026_12_12,
+            BackupReminder::Days7
+        ));
+    }
+
+    #[test]
+    fn reminder_follows_the_chosen_interval_and_off_never_shows() {
+        let day = 86_400_000;
+        let at = |d: i64| Timestamp(DAY_2026_12_12.0 - d * day - 1);
+        let due = |d, r| needs_reminder(true, Some(at(d)), DAY_2026_12_12, r);
+        assert!(due(3, BackupReminder::Days3));
+        assert!(!due(2, BackupReminder::Days3));
+        assert!(due(14, BackupReminder::Days14));
+        assert!(!due(13, BackupReminder::Days14));
+        assert!(!due(29, BackupReminder::Days30));
+        assert!(due(30, BackupReminder::Days30));
+        assert!(!needs_reminder(
+            true,
+            None,
+            DAY_2026_12_12,
+            BackupReminder::Off
+        ));
+        assert!(!due(400, BackupReminder::Off));
+        assert_eq!(BackupReminder::default(), BackupReminder::Days7);
     }
 
     #[test]

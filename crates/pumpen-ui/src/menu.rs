@@ -113,10 +113,11 @@ pub const CSS: &str = r##"
 .pu-menu-title {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .pu-menu-value {
-  flex: 0 1 auto;
+  flex: 0 100 auto;
   min-width: 0;
   max-width: 55%;
   overflow: hidden;
