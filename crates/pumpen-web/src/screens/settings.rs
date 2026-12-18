@@ -6,12 +6,15 @@
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
     AppSettings, ColorMode, NavStyle, RestReminder, ScreenTransition, UiScale,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
+use pumpen_core::person::validate_name;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
+use pumpen_core::record::RecordId;
 use pumpen_core::workout_type::{self, WorkoutType};
 use pumpen_ui::card::Section;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
@@ -234,6 +237,8 @@ pub fn View() -> impl IntoView {
     let own_count = RwSignal::new(0_usize);
     let own_muscles = RwSignal::new(0_usize);
     let people_count = RwSignal::new(0_usize);
+    let single_gym = state.single_gym;
+    let gym_list: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
     let rest_reminder = RwSignal::new(RestReminder::default());
     let reminder_open = RwSignal::new(false);
     let reminder_error = RwSignal::new(String::new());
@@ -244,6 +249,7 @@ pub fn View() -> impl IntoView {
                 rest_reminder.set(settings.rest_reminder);
             }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
+            gym_list.set(state.gyms().list().await.unwrap_or_default());
             own_count.set(workout_types::load(&state).await.len());
             own_muscles.set(muscle_groups::load(&state).await.len());
         });
@@ -318,6 +324,14 @@ pub fn View() -> impl IntoView {
                         icon=IconName::List
                         value=Signal::derive(move || nav_style_label(nav_style.get()).to_string())
                         on_press=open(SettingsPart::Navigation)
+                    />
+                    <MenuRow
+                        title="Gym"
+                        icon=IconName::Pin
+                        value=Signal::derive(move || {
+                            gym_summary(single_gym.get().as_ref(), &gym_list.get())
+                        })
+                        on_press=open(SettingsPart::Gym)
                     />
                     <MenuRow
                         title="Rest reminder"
@@ -442,6 +456,7 @@ pub fn Part() -> impl IntoView {
     let title = match part {
         SettingsPart::Display => "Display",
         SettingsPart::Navigation => "Navigation",
+        SettingsPart::Gym => "Gym",
         SettingsPart::WorkoutTypes => "Workout types",
         SettingsPart::MuscleGroups => "Muscle groups",
     };
@@ -453,6 +468,7 @@ pub fn Part() -> impl IntoView {
                 {match part {
                     SettingsPart::Display => view! { <DisplayPart error=error /> }.into_any(),
                     SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
+                    SettingsPart::Gym => view! { <GymPart error=error /> }.into_any(),
                     SettingsPart::WorkoutTypes => {
                         view! { <WorkoutTypesPart error=error /> }.into_any()
                     }
@@ -610,6 +626,196 @@ fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
             <Choice options=nav_options selected=nav_selected on_select=apply_nav />
             <Text variant=TextVariant::Caption>{move || nav_caption(nav_style.get())}</Text>
         </Stack>
+    }
+}
+
+/// The summary of the Gym row: `Always, Alpha` or `Choose each time`.
+fn gym_summary(single: Option<&RecordId>, gyms: &[Gym]) -> String {
+    match single.and_then(|id| gyms.iter().find(|g| &g.meta.id == id)) {
+        Some(gym) => format!("Always, {}", gym.name),
+        None => "Choose each time".to_string(),
+    }
+}
+
+/// Saves the "always the same gym" choice in the phone-wide record.
+async fn save_single_gym(state: AppState, value: Option<RecordId>) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.single_gym = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Always the same gym, or choose each time. Turning it on with several gyms asks which one is
+/// meant; the others stay stored, hidden and unused until it is turned off.
+#[component]
+fn GymPart(error: RwSignal<String>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let single_gym = state.single_gym;
+    let gyms: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
+    let choosing = RwSignal::new(false);
+    let name = RwSignal::new(String::new());
+    let name_error = RwSignal::new(String::new());
+    {
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let list = state.gyms().list().await.unwrap_or_default();
+            if let Some(gym) = single_gym
+                .get_untracked()
+                .and_then(|id| list.iter().find(|g| g.meta.id == id))
+            {
+                name.set(gym.name.clone());
+            }
+            gyms.set(list);
+        });
+    }
+    let state = StoredValue::new_local(state);
+    // Applied at once; the save follows.
+    let apply = Callback::new(move |value: Option<RecordId>| {
+        single_gym.set(value.clone());
+        choosing.set(false);
+        error.set(String::new());
+        if let Some(gym) = value.and_then(|id| {
+            gyms.with_untracked(|l| l.iter().find(|g| g.meta.id == id).map(|g| g.name.clone()))
+        }) {
+            name.set(gym);
+        }
+        let state = state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_single_gym(state, single_gym.get_untracked()).await {
+                error.set(format!("The gym setting could not be saved: {e}"));
+            }
+        });
+    });
+    let live = move || {
+        gyms.with(|l| {
+            order_for_picking(l, None)
+                .into_iter()
+                .map(|g| (g.meta.id.clone(), g.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let options = Signal::stored(vec![
+        "Choose each time".to_string(),
+        "Always the same gym".to_string(),
+    ]);
+    let selected = Signal::derive(move || Some(usize::from(single_gym.get().is_some())));
+    let on_select = Callback::new(move |i: usize| {
+        if i == 0 {
+            apply.run(None);
+            return;
+        }
+        match live().as_slice() {
+            [] => error.set("Add a gym first.".to_string()),
+            [(id, _)] => apply.run(Some(id.clone())),
+            _ => choosing.set(true),
+        }
+    });
+    let rename = Callback::new(move |()| {
+        let Some(id) = single_gym.get_untracked() else {
+            return;
+        };
+        let Some(mut gym) = gyms.with_untracked(|l| l.iter().find(|g| g.meta.id == id).cloned())
+        else {
+            return;
+        };
+        match validate_name(&name.get_untracked(), &gyms.get_untracked(), Some(&id)) {
+            Ok(valid) => gym.name = valid,
+            Err(e) => {
+                name_error.set(e.to_string());
+                return;
+            }
+        }
+        name_error.set(String::new());
+        gym.meta.touch(state.with_value(|s| s.clock.now()));
+        gyms.update(|l| {
+            if let Some(slot) = l.iter_mut().find(|g| g.meta.id == id) {
+                *slot = gym.clone();
+            }
+        });
+        let state = state.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            match state.gyms().put(&gym).await {
+                Ok(()) => show_toast("Saved"),
+                Err(e) => error.set(format!("The gym could not be saved: {e}")),
+            }
+        });
+    });
+    let rows = move || {
+        live()
+            .into_iter()
+            .map(|(id, title)| {
+                let shown = id.clone();
+                view! {
+                    <MenuRow
+                        title=title
+                        chevron=false
+                        value=Signal::derive(move || {
+                            if single_gym.get().as_ref() == Some(&shown) {
+                                "Selected".to_string()
+                            } else {
+                                String::new()
+                            }
+                        })
+                        on_press=Callback::new(move |()| apply.run(Some(id.clone())))
+                    />
+                }
+            })
+            .collect_view()
+    };
+    view! {
+        <Stack>
+            <Text variant=TextVariant::Caption>
+                "If you always train in one gym, pumpen never asks which gym and hides the gym lists. Other gyms stay stored and come back when you turn this off."
+            </Text>
+            <Choice options=options selected=selected on_select=on_select />
+            {move || {
+                single_gym
+                    .get()
+                    .is_some()
+                    .then(|| {
+                        view! {
+                            <Stack>
+                                <MenuGroup header="Which gym">{rows}</MenuGroup>
+                                <TextField
+                                    label="Gym name"
+                                    value=name
+                                    on_input=Callback::new(move |v: String| {
+                                        name_error.set(String::new());
+                                        name.set(v);
+                                    })
+                                    error=name_error
+                                />
+                                <Button
+                                    label="Rename gym"
+                                    variant=ButtonVariant::Tonal
+                                    on_press=rename
+                                />
+                            </Stack>
+                        }
+                    })
+            }}
+        </Stack>
+        <Show when=move || choosing.get()>
+            <Dialog
+                title="Which gym?"
+                actions=vec![
+                    DialogAction::new(
+                        "Cancel",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| choosing.set(false)),
+                    ),
+                ]
+            >
+                <Text variant=TextVariant::Caption>
+                    "The other gyms stay stored but are hidden until you turn this off."
+                </Text>
+                <MenuGroup>{rows}</MenuGroup>
+            </Dialog>
+        </Show>
     }
 }
 

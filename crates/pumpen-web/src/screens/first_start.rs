@@ -34,6 +34,7 @@ enum Step {
     Welcome,
     Person,
     More,
+    Same,
     Gym,
 }
 
@@ -43,7 +44,8 @@ impl Step {
             Step::Welcome => 0,
             Step::Person => 1,
             Step::More => 2,
-            Step::Gym => 3,
+            Step::Same => 3,
+            Step::Gym => 4,
         }
     }
 
@@ -52,6 +54,7 @@ impl Step {
             Step::Welcome => "Welcome",
             Step::Person => "Who trains?",
             Step::More => "Another person?",
+            Step::Same => "Always the same gym?",
             Step::Gym => "Your gym",
         }
     }
@@ -78,6 +81,8 @@ struct Wizard {
     photo: RwSignal<Option<String>>,
     /// 0 = yes, 1 = no.
     another: RwSignal<Option<usize>>,
+    /// 0 = always the same gym, 1 = several gyms.
+    same: RwSignal<Option<usize>>,
     gym: RwSignal<Option<RecordId>>,
     gym_name: RwSignal<String>,
     use_location: RwSignal<bool>,
@@ -104,6 +109,7 @@ impl Wizard {
             color: RwSignal::new(PERSON_PALETTE[0].to_string()),
             photo: RwSignal::new(None),
             another: RwSignal::new(None),
+            same: RwSignal::new(None),
             gym: RwSignal::new(None),
             gym_name: RwSignal::new(String::new()),
             use_location: RwSignal::new(false),
@@ -156,7 +162,8 @@ impl Wizard {
                 let last = self.people.get_untracked().len().saturating_sub(1);
                 self.open_person(last).await;
             }
-            Step::Gym => self.step.set(Step::More),
+            Step::Same => self.step.set(Step::More),
+            Step::Gym => self.step.set(Step::Same),
         }
     }
 
@@ -171,7 +178,14 @@ impl Wizard {
                     let end = self.people.get_untracked().len();
                     self.open_person(end).await;
                 }
-                Some(_) => self.step.set(Step::Gym),
+                Some(_) => self.step.set(Step::Same),
+            },
+            Step::Same => match self.same.get_untracked() {
+                None => self.fail("Choose yes or no."),
+                Some(_) => {
+                    self.message.set(None);
+                    self.step.set(Step::Gym);
+                }
             },
             Step::Gym => self.finish().await,
         }
@@ -245,7 +259,11 @@ impl Wizard {
         };
         // A position found from the address wins. A refused or failed phone fix still saves the
         // gym, just without a position.
-        let position = if let Some(found) = self.found.get_untracked() {
+        let single = self.same.get_untracked() == Some(0);
+        let position = if single {
+            // Always the same gym: no position, no request.
+            None
+        } else if let Some(found) = self.found.get_untracked() {
             Some(found)
         } else if self.use_location.get_untracked() {
             geo::current_position(POSITION_TIMEOUT_MS)
@@ -294,10 +312,12 @@ impl Wizard {
             .unwrap_or_default()
             .into_iter()
             .next();
-        let settings = with_last_gym(existing, gym.meta.id.clone(), &self.state.ids, now);
+        let mut settings = with_last_gym(existing, gym.meta.id.clone(), &self.state.ids, now);
+        settings.single_gym = single.then(|| gym.meta.id.clone());
         if let Err(e) = settings_repo.put(&settings).await {
             return self.fail(e.to_string());
         }
+        self.state.single_gym.set(settings.single_gym.clone());
         let first = match self.people.get_untracked().first() {
             Some(id) => self.state.people().get(id).await.ok().flatten(),
             None => None,
@@ -415,6 +435,7 @@ pub fn View() -> impl IntoView {
             Step::Welcome => welcome().into_any(),
             Step::Person => person_step(wizard.clone()).into_any(),
             Step::More => more_step(wizard.clone()).into_any(),
+            Step::Same => same_step(wizard.clone()).into_any(),
             Step::Gym => gym_step(wizard.clone()).into_any(),
         }
     };
@@ -422,7 +443,7 @@ pub fn View() -> impl IntoView {
     view! {
         <Page scroll=true>
             <Stack>
-                <StepView count=4 index=step title=title>
+                <StepView count=5 index=step title=title>
                     <Stack>
                         {body}
                         {move || {
@@ -475,7 +496,26 @@ fn more_step(wizard: Wizard) -> impl IntoView {
     }
 }
 
+fn same_step(wizard: Wizard) -> impl IntoView {
+    let same = wizard.same;
+    view! {
+        <Text>"Do you always train in the same gym?"</Text>
+        <Choice
+            options=vec![
+                "Yes, always the same gym".to_string(),
+                "No, I use several".to_string(),
+            ]
+            selected=same
+            on_select=Callback::new(move |i| same.set(Some(i)))
+        />
+        <Text variant=TextVariant::Caption>
+            "If yes, pumpen never asks which gym. You can change this in Settings."
+        </Text>
+    }
+}
+
 fn gym_step(wizard: Wizard) -> impl IntoView {
+    let same = wizard.same;
     let name = wizard.gym_name;
     let use_location = wizard.use_location;
     let address = wizard.address;
@@ -492,6 +532,10 @@ fn gym_step(wizard: Wizard) -> impl IntoView {
             value=name
             on_input=Callback::new(move |text| name.set(text))
         />
+        {move || {
+            (same.get() != Some(0))
+                .then(|| {
+                    view! {
         <TextField
             label="Address or place (optional)"
             value=address
@@ -525,5 +569,8 @@ fn gym_step(wizard: Wizard) -> impl IntoView {
         <Text variant=TextVariant::Caption>
             "pumpen then picks this gym when you are there. The position stays on this phone."
         </Text>
+                    }
+                })
+        }}
     }
 }

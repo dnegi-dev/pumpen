@@ -43,9 +43,14 @@ pub fn View() -> impl IntoView {
     let gyms = RwSignal::new(String::new());
     let history = RwSignal::new(String::new());
     set_next_gym(None);
+    let single_gym = state.single_gym;
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(list) = state.repository::<Machine>().list().await {
-            machines.try_set(count_text(list.len(), "machine", "machines"));
+            let count = match single_gym.get_untracked() {
+                Some(gym) => list.iter().filter(|m| m.gym == gym).count(),
+                None => list.len(),
+            };
+            machines.try_set(count_text(count, "machine", "machines"));
         }
         if let Ok(list) = state.repository::<Gym>().list().await {
             gyms.try_set(count_text(list.len(), "gym", "gyms"));
@@ -124,12 +129,21 @@ pub fn View() -> impl IntoView {
                         detail=machines
                         on_press=Callback::new(|()| navigate(Screen::Machines(None)))
                     />
+                    {move || {
+                        single_gym
+                            .get()
+                            .is_none()
+                            .then(|| {
+                                view! {
                     <Tile
                         icon=IconName::Pin
                         label="Gyms"
                         detail=gyms
                         on_press=Callback::new(|()| navigate(Screen::Gyms))
                     />
+                                }
+                            })
+                    }}
                 </TileGrid>
                 <MenuGroup>
                     <MenuRow

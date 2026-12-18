@@ -49,6 +49,7 @@ pub(crate) fn with_last_gym(
             active_person_mode: Default::default(),
             last_json_export_at: None,
             last_gym: Some(gym),
+            single_gym: None,
             color_mode: Default::default(),
             screen_transition: Default::default(),
             ui_scale: Default::default(),
@@ -153,6 +154,10 @@ pub fn View() -> impl IntoView {
     let new_gym_name = RwSignal::new(String::new());
     let message = RwSignal::new(None::<String>);
     let starting = RwSignal::new(false);
+    let single_gym = state.single_gym;
+    // The gym is fixed by the setting: the gym section stays hidden.
+    let fixed_gym =
+        move || single_gym.get().is_some() && chosen_gym.get().is_some() && !picking.get();
 
     // Load the data, then take one position fix and choose the gym by it.
     {
@@ -173,6 +178,16 @@ pub fn View() -> impl IntoView {
                 if let Some(i) = data.people.iter().position(|p| p.meta.id == active.meta.id) {
                     selected.set(i);
                 }
+            }
+            // Always the same gym: no question and no position request.
+            let single = state
+                .single_gym
+                .get_untracked()
+                .filter(|id| data.gyms.iter().any(|g| &g.meta.id == id));
+            if let Some(id) = single {
+                chosen_gym.set(Some(id));
+                loaded.set(Some(data));
+                return;
             }
             if data.gyms.is_empty() {
                 picking.set(true);
@@ -466,8 +481,10 @@ pub fn View() -> impl IntoView {
                 <Stack>
                     <Heading level=1>"Start workout"</Heading>
                     {move || message.get().map(|m| view! { <Banner message=m /> })}
-                    <Heading>"Gym"</Heading>
-                    {gym_section}
+                    {move || {
+                        (!fixed_gym()).then(|| view! { <Heading>"Gym"</Heading> })
+                    }}
+                    {move || (!fixed_gym()).then(&gym_section)}
                     <Heading>"Today's group"</Heading>
                     <Text variant=TextVariant::Caption>
                         "Swipe a person down to add them, up to take them out. Hold to confirm."
