@@ -39,4 +39,7 @@ A page that scrolls shows that it does, so nothing important hides below the fol
 
 ## Deviations
 
-none
+- `Page` with `scroll=true` is now exactly one screen high (`100dvh`) and scrolls inside. Before, it only had a minimum height, so the whole document scrolled and a hint inside the page could not work. The fade is two fixed elements next to the page, switched by a scroll listener plus `ResizeObserver` and `MutationObserver` (new `web-sys` features, no new crate).
+- Home: `Tile` padding and gaps are smaller (padding 12 px instead of 16 px, grid gap 12 px), so that Home fits 390x844 at 100 % without scrolling. `TileGrid` takes the free height and stretches its rows.
+- Workout: a `Spacer` before "Finish workout" pushes the button to the bottom of the screen; the main area otherwise keeps its content-sized layout.
+- At 200 % the bar buttons (Back, Start set, Next exercise) are still clipped on a 390 px phone; not changed here.

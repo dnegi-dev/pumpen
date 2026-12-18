@@ -20,7 +20,8 @@ pub const CSS: &str = r##"
 .pu-tile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: var(--pu-gap-m);
+  flex: 1 1 auto;
+  gap: var(--pu-space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -39,9 +40,9 @@ pub const CSS: &str = r##"
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--pu-space-3);
+  gap: var(--pu-space-2);
   min-height: 6rem;
-  padding: var(--pu-space-4);
+  padding: var(--pu-space-3);
   border: 1px solid var(--pu-border);
   border-radius: var(--pu-radius-l);
   background: var(--pu-surface);
