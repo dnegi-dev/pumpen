@@ -26,3 +26,9 @@ Example:
 What it takes from you: nothing up front. Gyms fill with machines as you scan them, exercises link to machines as you use them, and saying what an exercise trains is optional (common exercises come pre-filled). A gym pumpen knows nothing about yet behaves like today, without warnings.
 
 What exists today: machines per gym, exercises linked to machines, plans with workout types. Planned: the exercise library, the gym screen, muscle groups and the adaptation itself.
+
+## Weeks, months and the end of a workout
+
+Status: **planned**. The design is in [docs/tasks/0229-tables-and-charts-design.md](docs/tasks/0229-tables-and-charts-design.md).
+
+At the end of a workout you see which muscle groups you trained, your cardio time, where the workout sits in your week, and set by set how today compares with last time. From History, a Trends page shows one week or month at a time: the days you trained, how many workouts and how much time that was, the last 12 weeks or months as bars, sets per muscle group, cardio time and the bests you set. Home stays as it is; there are no streaks and no scores.
