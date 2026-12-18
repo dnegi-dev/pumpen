@@ -1,9 +1,9 @@
-# 0235 – Trends screen: periods, calendar, totals and bars
+# 0236 – Trends screen: periods, calendar, totals and bars
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
-| Related | [0229 design (B)](0229-tables-and-charts-design.md#b-trends-weeks-and-months), [0202](0202-history-list-and-detail.md), [0230](0230-core-trends-periods-and-totals.md), [0232](0232-ui-bar-list-and-bar-chart.md), [0233](0233-ui-calendar-grid-table-and-step-nav.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
+| Issue | #236 |
+| Related | [0229 design (B)](0229-tables-and-charts-design.md#b-trends-weeks-and-months), [0202](0202-history-list-and-detail.md), [0231](0231-core-trends-periods-and-totals.md), [0233](0233-ui-bar-list-and-bar-chart.md), [0234](0234-ui-calendar-grid-table-and-step-nav.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal
 
@@ -13,7 +13,7 @@ From History the owner opens Trends and sees, for one person and one week or mon
 
 History (`screens/history.rs`) lists workouts by month and has a person `Choice` whose choice it keeps in the `thread_local` `CHOSEN`. Screens are registered in `nav.rs` (`Screen`), `app.rs` and `screens/mod.rs`. Date helpers `date_text`, `minutes_text` and `volume_text` are in `screens/summary.rs` (read, do not edit; copy a helper into `trends.rs` if it is private).
 
-- **Dependencies:** 0230, 0232, 0233.
+- **Dependencies:** 0231, 0233, 0234.
 - **Files:** `pumpen-web/src/nav.rs`, `app.rs`, `screens/mod.rs`, `screens/trends.rs` (new), `screens/history.rs`.
 
 ## Design
@@ -25,7 +25,7 @@ History (`screens/history.rs`) lists workouts by month and has a person `Choice`
 - **Bars:** caption "Last 12 weeks" / "Last 12 months"; `BarChart` of `periods_back(selected, 12)`, the selected period `selected`, the current period `partial`; caption text "This week: 3 workouts"; x labels the first and last period's short date; a `Choice` "Workouts | Time | Volume" (Volume only when the person has a weight set in the 12 periods); summary sentence such as "Workouts per week, 12 weeks from 15 Sep to 14 Dec, 0 to 4, this week 3".
 - **Empty period:** Text "No workouts this week." under the headline.
 - **Loading:** read workouts, sets, exercises, people once; compute facts once per person; changing period or Choice recomputes from memory. "Loading…" until read.
-- Leave a marked place (a comment) after the bars for 0236's sections.
+- Leave a marked place (a comment) after the bars for 0237's sections.
 
 ## Acceptance criteria
 
@@ -42,7 +42,7 @@ History (`screens/history.rs`) lists workouts by month and has a person `Choice`
 
 ## Out of scope
 
-- Muscles, cardio and bests on Trends (task 0236).
+- Muscles, cardio and bests on Trends (task 0237).
 - A Home tile or Home change.
 - IndexedDB indexes ([#218](https://github.com/dnegi-dev/pumpen/issues/218)).
 
