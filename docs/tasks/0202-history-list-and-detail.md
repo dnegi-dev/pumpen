@@ -40,4 +40,9 @@ Ended workouts are not shown anywhere today. Home (`screens/home.rs`) has the he
 
 ## Deviations
 
-none
+- The initials of the people ("A · B") are part of the row title, not of its value: `MenuRow` cuts a long value off, and the title wraps instead.
+- `Screen::WorkoutDetail(RecordId)` has no person; History keeps the chosen person in a `thread_local` that the detail reads.
+- The fix-a-set `Dialog` and its fields moved into `screens/summary.rs` (`FixSetDialog`, `reps_field`, `load_field`); it saves the set itself and reports it through `on_saved`. The workout uses it from there. The detail adds "Open exercise" to it.
+- `WorkoutSummary` got the props `person` and `editable`; with `editable` the best-set row of an exercise opens the list of its sets, and the "Remove workout" row and its `Dialog` show at the end.
+- The "Now" row is the newest running workout; it shows its running time as the value.
+- The measured load time is above 300 ms, so the follow-up issue #218 (IndexedDB indexes) is opened.
