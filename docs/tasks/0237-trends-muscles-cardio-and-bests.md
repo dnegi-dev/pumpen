@@ -1,9 +1,9 @@
-# 0236 – Trends: muscles, cardio and new bests
+# 0237 – Trends: muscles, cardio and new bests
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
-| Related | [0229 design (B3, B5)](0229-tables-and-charts-design.md#b-trends-weeks-and-months), [0235](0235-trends-screen-calendar-and-totals.md), [0230](0230-core-trends-periods-and-totals.md), [0231](0231-core-best-events.md) |
+| Issue | #237 |
+| Related | [0229 design (B3, B5)](0229-tables-and-charts-design.md#b-trends-weeks-and-months), [0236](0236-trends-screen-calendar-and-totals.md), [0231](0231-core-trends-periods-and-totals.md), [0232](0232-core-best-events.md) |
 
 ## Goal
 
@@ -11,9 +11,9 @@ On Trends the owner also sees what he trained in the chosen week or month per mu
 
 ## Context
 
-[0235](0235-trends-screen-calendar-and-totals.md) built `screens/trends.rs` with the period, calendar, stats and bars, and left a marked place after the bars. [0230](0230-core-trends-periods-and-totals.md) has `muscle_split`, `not_trained` and `cardio_ms`; [0231](0231-core-best-events.md) has `stats::best_events`.
+[0236](0236-trends-screen-calendar-and-totals.md) built `screens/trends.rs` with the period, calendar, stats and bars, and left a marked place after the bars. [0231](0231-core-trends-periods-and-totals.md) has `muscle_split`, `not_trained` and `cardio_ms`; [0232](0232-core-best-events.md) has `stats::best_events`.
 
-- **Dependencies:** 0235, 0231.
+- **Dependencies:** 0236, 0232.
 - **Files:** `pumpen-web/src/screens/trends.rs` only.
 
 ## Design

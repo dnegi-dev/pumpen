@@ -1,9 +1,9 @@
-# 0234 – Summary: trained today, this week, sets vs last time
+# 0235 – Summary: trained today, this week, sets vs last time
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
-| Related | [0229 design (A)](0229-tables-and-charts-design.md#a-the-end-of-each-workout), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0230](0230-core-trends-periods-and-totals.md), [0232](0232-ui-bar-list-and-bar-chart.md), [0233](0233-ui-calendar-grid-table-and-step-nav.md) |
+| Issue | #235 |
+| Related | [0229 design (A)](0229-tables-and-charts-design.md#a-the-end-of-each-workout), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0231](0231-core-trends-periods-and-totals.md), [0233](0233-ui-bar-list-and-bar-chart.md), [0234](0234-ui-calendar-grid-table-and-step-nav.md) |
 
 ## Goal
 
@@ -11,9 +11,9 @@ At the end of a workout, and in the detail of an old one, each person sees which
 
 ## Context
 
-`screens/summary.rs` renders the shared `WorkoutSummary` view (Summary and workout detail): stats, person `Choice`, headline, volume line, facts line and the closed "Exercises" `Disclosure` with one `MenuGroup` per exercise. Its `load` already reads all workouts, sets and exercises (for `bests` and `previous_workout`). [0230](0230-core-trends-periods-and-totals.md) adds `trends::{muscle_split, workout_facts, Period, position_in_period, totals}`; [0232](0232-ui-bar-list-and-bar-chart.md) `BarList`; [0233](0233-ui-calendar-grid-table-and-step-nav.md) `CalendarGrid` and `Table`.
+`screens/summary.rs` renders the shared `WorkoutSummary` view (Summary and workout detail): stats, person `Choice`, headline, volume line, facts line and the closed "Exercises" `Disclosure` with one `MenuGroup` per exercise. Its `load` already reads all workouts, sets and exercises (for `bests` and `previous_workout`). [0231](0231-core-trends-periods-and-totals.md) adds `trends::{muscle_split, workout_facts, Period, position_in_period, totals}`; [0233](0233-ui-bar-list-and-bar-chart.md) `BarList`; [0234](0234-ui-calendar-grid-table-and-step-nav.md) `CalendarGrid` and `Table`.
 
-- **Dependencies:** 0230, 0232, 0233.
+- **Dependencies:** 0231, 0233, 0234.
 - **Files:** `pumpen-web/src/screens/summary.rs` only.
 
 ## Design

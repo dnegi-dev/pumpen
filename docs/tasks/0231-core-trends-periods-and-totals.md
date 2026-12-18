@@ -1,8 +1,8 @@
-# 0230 – Core: local days, weeks, months and their totals
+# 0231 – Core: local days, weeks, months and their totals
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
+| Issue | #231 |
 | Related | [0229 design](0229-tables-and-charts-design.md#pure-functions-in-pumpen-core), [0195](0195-core-workout-summary-and-bests.md), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [ADR 0005](../adr/0005-weights-as-integer-grams.md) |
 
 ## Goal
@@ -18,7 +18,7 @@ The core can group a person's workouts by local day, week and month and say per 
 
 ## Design
 
-As the design's table "Pure functions in `pumpen-core`", without `best_events` (task 0231):
+As the design's table "Pure functions in `pumpen-core`", without `best_events` (task 0232):
 
 - `Day(i32)`: days since 1970-01-01 in local time; `from_ymd(y, m, d)`, `ymd()`, `weekday()` (Monday = 0). Reuse the civil-date algorithm of `record.rs` (copy it or make it `pub(crate)`; do not change `record.rs` behaviour).
 - The caller passes `day_of: &dyn Fn(Timestamp) -> Day`. Provide `Day::utc(at)` and `Day::with_offset(at, minutes)` for tests and as building blocks.
@@ -43,7 +43,7 @@ As the design's table "Pure functions in `pumpen-core`", without `best_events` (
 
 ## Out of scope
 
-- `best_events` (task 0231).
+- `best_events` (task 0232).
 - Any formatting text or UI.
 - Changing `stats.rs`.
 

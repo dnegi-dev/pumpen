@@ -1,8 +1,8 @@
-# 0232 – UI: bar list and bar chart
+# 0233 – UI: bar list and bar chart
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
+| Issue | #233 |
 | Related | [0229 design](0229-tables-and-charts-design.md#components-in-pumpen-ui), [0198](0198-ui-line-chart-and-stat.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md) |
 
 ## Goal
