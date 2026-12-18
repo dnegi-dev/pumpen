@@ -55,8 +55,8 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// Provides the state and navigation, shows the current screen and, below it, the magic button
-/// on the workout and the tap bar on every other screen (ADR 0012).
+/// Provides the state and navigation, shows the current screen and, below it, the magic button or
+/// the tap bar, as the Navigation setting says (ADR 0012), in the workout too.
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let hold_time = state.hold_time;
@@ -65,11 +65,10 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     provide_context(state);
     let nav = Nav::install(screen);
     let current = nav.screen();
-    // The workout always has the magic button; elsewhere the style decides (ADR 0012, amendment).
-    let in_workout = move || matches!(current.get(), Screen::Workout(_));
-    // Held moves use the hold time; the instant style has none, outside the workout only.
+    // The style decides everywhere, the workout included (ADR 0009 and 0012, amendments).
+    // Held moves use the hold time; the instant style has none.
     let button_hold = Signal::derive(move || {
-        if !in_workout() && nav_style.get() == NavStyle::FloatingInstant {
+        if nav_style.get() == NavStyle::FloatingInstant {
             0
         } else {
             hold_time.get()
@@ -118,7 +117,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
         <Toast message=nav.toast_message() />
         {move || {
             // Rebuilt on every screen change, so a bar never outlives the screen it shows.
-            if in_workout() || nav_style.get() != NavStyle::Bar {
+            if nav_style.get() != NavStyle::Bar {
                 view! {
                     <MagicButton
                         moves=nav.moves()
@@ -128,7 +127,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
                 }
                 .into_any()
             } else {
-                view! { <BottomBar back=nav.bar_back() next=nav.bar_next() /> }.into_any()
+                view! { <BottomBar back=nav.bar_back() middle=nav.bar_middle() next=nav.bar_next() /> }.into_any()
             }
         }}
     }

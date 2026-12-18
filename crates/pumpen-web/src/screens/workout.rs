@@ -19,9 +19,9 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
-    AppSettings, Load, NextOutcome, PrefillInput, RestReminder, Set as LoggedSet, current_step,
-    elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill, rest_ms,
-    rest_ready, running_set, start_set, stop_set, update_values,
+    AppSettings, Load, NavStyle, NextOutcome, PrefillInput, RestReminder, Set as LoggedSet,
+    current_step, elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill,
+    rest_ms, rest_ready, running_set, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -36,6 +36,7 @@ use pumpen_core::settings::{
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::{Skip, Step, Workout};
 use pumpen_core::workout_type::{WorkoutType, type_name};
+use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::gesture::Direction;
@@ -45,7 +46,10 @@ use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{IdentifyIntent, Nav, Screen, back, navigate, replace, show_toast, use_moves};
+use crate::nav::{
+    IdentifyIntent, Nav, Screen, back, navigate, replace, show_toast, use_bar_with_middle,
+    use_moves,
+};
 use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
 use crate::screens::muscle_groups;
@@ -2845,6 +2849,46 @@ pub fn View() -> impl IntoView {
         });
     }
 
+    // The tap bar of the workout (Navigation setting "bar"): Back, Start or Stop set, Next
+    // exercise, plain taps. While the end is confirmed it offers Keep going and Finish workout.
+    {
+        let (c, back_c, mid_c, next_c) = (c.clone(), c.clone(), c.clone(), c.clone());
+        let confirming = c.confirm_end;
+        let running = Memo::new(move |_| c.snap(true).is_some_and(|s| s.running.is_some()));
+        let tap = |label: &str, run: Callback<()>| Some(BarAction::new(label, run));
+        use_bar_with_middle(
+            Signal::derive(move || {
+                let c = back_c.clone();
+                if confirming.get() {
+                    tap(
+                        "Keep going",
+                        Callback::new(move |()| c.confirm_end.set(false)),
+                    )
+                } else {
+                    tap("Back", Callback::new(move |()| back()))
+                }
+            }),
+            Signal::derive(move || {
+                let c = mid_c.clone();
+                if confirming.get() {
+                    None
+                } else if running.get() {
+                    tap("Stop set", Callback::new(move |()| c.stop()))
+                } else {
+                    tap("Start set", Callback::new(move |()| c.start()))
+                }
+            }),
+            Signal::derive(move || {
+                let c = next_c.clone();
+                if confirming.get() {
+                    tap("Finish workout", Callback::new(move |()| c.finish()))
+                } else {
+                    tap("Next exercise", Callback::new(move |()| c.next()))
+                }
+            }),
+        );
+    }
+
     // A memo, so the carousel is told only when an avatar really changes; otherwise it would
     // re-select the old avatar while the carousel is being turned to the next person.
     let items = {
@@ -2927,6 +2971,17 @@ pub fn View() -> impl IntoView {
     };
     let message = c.message;
     let selected = c.selected;
+    // The carousel swipes keep the hold only in the held style (ADR 0009, amendment).
+    let swipe_hold = {
+        let (hold, style) = (state.hold_time, state.nav_style);
+        Signal::derive(move || {
+            if style.get() == NavStyle::FloatingHeld {
+                hold.get()
+            } else {
+                0
+            }
+        })
+    };
 
     view! {
         <Page scroll=true>
@@ -2936,7 +2991,7 @@ pub fn View() -> impl IntoView {
                     <Carousel
                         items=items
                         selected=selected
-                        hold_ms=state.hold_time
+                        hold_ms=swipe_hold
                         on_swipe_down=Callback::new(move |i| join.join(i))
                         on_swipe_up=Callback::new(move |i| leave.leave(i))
                     />

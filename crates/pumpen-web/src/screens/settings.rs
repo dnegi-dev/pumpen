@@ -191,9 +191,15 @@ fn display_summary(mode: ColorMode, scale: UiScale) -> String {
 /// The caption that explains one navigation style.
 fn nav_caption(style: NavStyle) -> &'static str {
     match style {
-        NavStyle::Bar => "Back and Next at the bottom, one tap.",
-        NavStyle::FloatingHeld => "Drag to Back (left) or Next (right) and hold for the hold time.",
-        NavStyle::FloatingInstant => "Drag to Back or Next and let go, no hold.",
+        NavStyle::Bar => {
+            "Back and Next at the bottom, one tap. In the workout the bar also has Start set and Stop set."
+        }
+        NavStyle::FloatingHeld => {
+            "Drag to Back (left) or Next (right) and hold for the hold time. The workout moves are held too."
+        }
+        NavStyle::FloatingInstant => {
+            "Drag to Back or Next and let go, no hold. The same in the workout."
+        }
     }
 }
 
@@ -563,7 +569,7 @@ fn DisplayPart(error: RwSignal<String>) -> impl IntoView {
     }
 }
 
-/// How Back and Next work outside the workout, with one caption for the selected option.
+/// How Back, Next and the workout moves work, with one caption for the selected option.
 #[component]
 fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
     let state = expect_context::<AppState>();
@@ -599,7 +605,7 @@ fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
     view! {
         <Stack>
             <Text variant=TextVariant::Caption>
-                "Outside the workout. The workout always uses the round button."
+                "How you move between screens and in the workout. The bar and the instant button start and stop a set with one tap or lift, so a stray touch can do it; a logged set can still be fixed, and a skipped step undone."
             </Text>
             <Choice options=nav_options selected=nav_selected on_select=apply_nav />
             <Text variant=TextVariant::Caption>{move || nav_caption(nav_style.get())}</Text>

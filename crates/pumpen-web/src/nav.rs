@@ -177,6 +177,7 @@ pub struct Nav {
 #[derive(Clone, Copy)]
 struct Bar {
     back: Signal<Option<BarAction>>,
+    middle: Signal<Option<BarAction>>,
     next: Signal<Option<BarAction>>,
 }
 
@@ -371,6 +372,12 @@ impl Nav {
         Signal::derive(move || nav.bar.get().and_then(|bar| bar.next.get()))
     }
 
+    /// The middle button of the tap bar: only a screen that sets one (the workout) has it.
+    pub fn bar_middle(&self) -> Signal<Option<BarAction>> {
+        let nav = *self;
+        Signal::derive(move || nav.bar.get().and_then(|bar| bar.middle.get()))
+    }
+
     /// Runs a confirmed move of the magic button.
     pub fn on_move(&self, direction: Direction) {
         if !matches!(self.screen.get_untracked(), Screen::Workout(_)) {
@@ -463,6 +470,15 @@ pub fn history_back() -> BarAction {
 /// Sets both sides of the tap bar for the calling screen and clears them when the screen goes
 /// away. `None` hides a side. The signals may change while the screen is shown.
 pub fn use_bar(back: Signal<Option<BarAction>>, next: Signal<Option<BarAction>>) {
+    use_bar_with_middle(back, Signal::stored(None), next);
+}
+
+/// Like `use_bar`, with a middle button between Back and Next (the workout's Start/Stop set).
+pub fn use_bar_with_middle(
+    back: Signal<Option<BarAction>>,
+    middle: Signal<Option<BarAction>>,
+    next: Signal<Option<BarAction>>,
+) {
     let nav = nav();
     let token = nav
         .bar_token
@@ -471,7 +487,7 @@ pub fn use_bar(back: Signal<Option<BarAction>>, next: Signal<Option<BarAction>>)
             *t
         })
         .unwrap_or_default();
-    nav.bar.set(Some(Bar { back, next }));
+    nav.bar.set(Some(Bar { back, middle, next }));
     on_cleanup(move || {
         // A newer screen may already have set its bar.
         if nav.bar_token.try_get_value() == Some(token) {

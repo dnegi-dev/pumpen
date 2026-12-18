@@ -1,4 +1,5 @@
-//! A fixed bar at the bottom of the screen with a Back and a Next button. Generic, no domain
+//! A fixed bar at the bottom of the screen with a Back and a Next button and, optionally, a
+//! middle button. Generic, no domain
 //! words (ADR 0010). Both react to a plain tap (ADR 0012).
 //!
 //! The bar keeps clear of the home indicator with `env(safe-area-inset-bottom)` and sits below
@@ -76,10 +77,12 @@ fn slot(action: Option<BarAction>, class: &'static str) -> impl IntoView {
     })
 }
 
-/// The bar. A hidden side (`None`) leaves its half empty.
+/// The bar. A hidden side (`None`) leaves its half empty. The optional `middle` button sits
+/// between the two and is left out while it is `None`, so a bar without it keeps two buttons.
 #[component]
 pub fn BottomBar(
     #[prop(into)] back: Signal<Option<BarAction>>,
+    #[prop(optional, into)] middle: Signal<Option<BarAction>>,
     #[prop(into)] next: Signal<Option<BarAction>>,
 ) -> impl IntoView {
     view! {
@@ -87,6 +90,17 @@ pub fn BottomBar(
             <div class="pu-bar-slot">
                 {move || slot(back.get(), "pu-button pu-button-plain pu-bar-button")}
             </div>
+            {move || {
+                middle
+                    .get()
+                    .map(|action| {
+                        view! {
+                            <div class="pu-bar-slot">
+                                {slot(Some(action), "pu-button pu-button-primary pu-bar-button")}
+                            </div>
+                        }
+                    })
+            }}
             <div class="pu-bar-slot">
                 {move || slot(next.get(), "pu-button pu-button-primary pu-bar-button")}
             </div>
