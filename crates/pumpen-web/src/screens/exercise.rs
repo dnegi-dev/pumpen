@@ -692,6 +692,10 @@ pub fn New() -> impl IntoView {
     let measure = RwSignal::new(0usize);
     let muscles: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
     let picked = RwSignal::new(false);
+    // The owner chose "Measured by" (or a starter did): cardio no longer sets it.
+    let measure_touched = RwSignal::new(false);
+    // "Measured by" was set to time only because the exercise trains cardio.
+    let measure_auto = RwSignal::new(false);
     let trains_open = RwSignal::new(false);
     let trains_draft: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
     let add_muscle = RwSignal::new(false);
@@ -714,6 +718,8 @@ pub fn New() -> impl IntoView {
         name_error.set(String::new());
         kind.set(kind_index(starter.kind));
         measure.set(measure_index(starter.measure));
+        measure_touched.set(true);
+        measure_auto.set(false);
         muscles.set(starter.muscles.iter().map(|k| k.to_string()).collect());
         picked.set(true);
     });
@@ -821,8 +827,15 @@ pub fn New() -> impl IntoView {
                     <Choice
                         options=Signal::derive(measure_options)
                         selected=Signal::derive(move || Some(measure.get()))
-                        on_select=Callback::new(move |i: usize| measure.set(i))
+                        on_select=Callback::new(move |i: usize| {
+                            measure_touched.set(true);
+                            measure_auto.set(false);
+                            measure.set(i);
+                        })
                     />
+                    <Show when=move || measure_auto.get()>
+                        <Text variant=TextVariant::Caption>"Time only (cardio)"</Text>
+                    </Show>
                 </Stack>
                 <MenuGroup>
                     <MenuRow
@@ -846,7 +859,16 @@ pub fn New() -> impl IntoView {
             ordered=true
             hint="Up to three. The first one you tap is the main one."
             extra=("Add a muscle group".to_string(), Callback::new(move |()| add_muscle.set(true)))
-            on_done=Callback::new(move |()| muscles.set(trains_draft.get_untracked()))
+            on_done=Callback::new(move |()| {
+                let picked_muscles = trains_draft.get_untracked();
+                if !measure_touched.get_untracked()
+                    && muscle::default_measure(&picked_muscles) == Measure::Duration
+                {
+                    measure.set(measure_index(Measure::Duration));
+                    measure_auto.set(true);
+                }
+                muscles.set(picked_muscles);
+            })
         />
         <AddMuscleDialog
             open=add_muscle
