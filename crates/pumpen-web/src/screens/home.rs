@@ -8,6 +8,8 @@ use pumpen_core::gym::Gym;
 use pumpen_core::machine::Machine;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
+use pumpen_core::stats::history_rows;
+use pumpen_core::workout::Workout;
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::icon::{IconName, Tile, TileGrid};
 use pumpen_ui::layout::{Page, Stack};
@@ -16,6 +18,7 @@ use pumpen_ui::text::Heading;
 
 use super::identify::set_next_gym;
 use super::reminder::ReminderBanner;
+use super::summary::weekday_text;
 use crate::nav::{Screen, navigate};
 use crate::pwa;
 use crate::state::AppState;
@@ -38,6 +41,7 @@ pub fn View() -> impl IntoView {
     let plans = RwSignal::new(String::new());
     let exercises = RwSignal::new(String::new());
     let gyms = RwSignal::new(String::new());
+    let history = RwSignal::new(String::new());
     set_next_gym(None);
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(list) = state.repository::<Machine>().list().await {
@@ -49,8 +53,31 @@ pub fn View() -> impl IntoView {
         if let Ok(list) = state.repository::<Exercise>().list().await {
             exercises.try_set(count_text(list.len(), "exercise", "exercises"));
         }
-        if let Ok(list) = state.repository::<Plan>().list().await {
+        let plan_list = state.repository::<Plan>().list().await;
+        if let Ok(list) = &plan_list {
             plans.try_set(count_text(list.len(), "plan", "plans"));
+        }
+        // The last finished workout; no sets are needed for that.
+        if let Ok(workouts) = state.repository::<Workout>().list().await {
+            let last = history_rows(&workouts, &[], None).into_iter().next();
+            history.try_set(match last {
+                Some(row) => {
+                    let name = row
+                        .plan
+                        .as_ref()
+                        .and_then(|id| {
+                            plan_list
+                                .as_ref()
+                                .ok()?
+                                .iter()
+                                .find(|p| &p.meta.id == id)
+                                .map(|p| p.name.clone())
+                        })
+                        .unwrap_or_else(|| "Workout".to_string());
+                    format!("Last: {} \u{b7} {name}", weekday_text(row.started_at))
+                }
+                None => "No workouts yet".to_string(),
+            });
         }
     });
     view! {
@@ -71,6 +98,13 @@ pub fn View() -> impl IntoView {
                         label="Start workout"
                         wide=true
                         on_press=Callback::new(|()| navigate(Screen::StartWorkout))
+                    />
+                    <Tile
+                        icon=IconName::Timer
+                        label="History"
+                        wide=true
+                        detail=history
+                        on_press=Callback::new(|()| navigate(Screen::History))
                     />
                     <Tile
                         icon=IconName::List

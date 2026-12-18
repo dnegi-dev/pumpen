@@ -8,25 +8,27 @@ use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::Measure;
-use pumpen_core::logging::Set as LoggedSet;
+use pumpen_core::logging::{Load, Set as LoggedSet, edit_stopped, remove_set};
+use pumpen_core::machine::Machine;
 use pumpen_core::person::Person;
 use pumpen_core::plan::Plan;
-use pumpen_core::ports::Repository;
+use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
 use pumpen_core::stats::{
     Change, Comparison, PersonSummary, Total, bests, compare, previous_workout, summarize,
 };
-use pumpen_core::weights::format_kg_exact;
+use pumpen_core::units::{Grams, Level};
+use pumpen_core::weights::{WeightList, default_weights, format_kg, format_kg_exact, parse_kg};
 use pumpen_core::workout::{Skip, Workout};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::chart::Stat;
-use pumpen_ui::feedback::Banner;
-use pumpen_ui::input::Choice;
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::input::{Choice, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
-use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow};
-use pumpen_ui::text::{Heading, PageTitle, Text, TextVariant};
+use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow, RowTone};
+use pumpen_ui::text::{ButtonVariant, Heading, PageTitle, Text, TextVariant};
 
-use crate::nav::{Nav, Screen, replace, use_bar};
+use crate::nav::{Nav, Screen, back, navigate, replace, show_toast, use_bar};
 use crate::state::AppState;
 
 const MONTHS: [&str; 12] = [
@@ -47,7 +49,7 @@ fn short_date(weekday: u32, day: u32, month: u32, with_weekday: bool) -> String 
 }
 
 /// A date in the phone's time zone, as `8 Dec` or with the weekday as `Tue 8 Dec`.
-fn date_text(at: Timestamp, with_weekday: bool) -> String {
+pub(crate) fn date_text(at: Timestamp, with_weekday: bool) -> String {
     let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at.0 as f64));
     short_date(
         date.get_day(),
@@ -55,6 +57,12 @@ fn date_text(at: Timestamp, with_weekday: bool) -> String {
         date.get_month(),
         with_weekday,
     )
+}
+
+/// The weekday of a moment in the phone's time zone, as `Tue`.
+pub(crate) fn weekday_text(at: Timestamp) -> String {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at.0 as f64));
+    WEEKDAYS[date.get_day() as usize % 7].to_string()
 }
 
 /// A number with a no-break space between the thousands: `4 250`.
@@ -82,7 +90,7 @@ fn clock_text(ms: i64) -> String {
 }
 
 /// How long a workout or a person's part took: `52 min`.
-fn minutes_text(ms: i64) -> String {
+pub(crate) fn minutes_text(ms: i64) -> String {
     format!("{} min", ms.max(0) / 60_000)
 }
 
@@ -184,10 +192,307 @@ fn facts_text(summary: &PersonSummary) -> String {
     text
 }
 
+/// The reps the value field steps through; more can be typed.
+const REPS_MAX: u32 = 50;
+/// The levels the value field steps through; more can be typed.
+const LEVEL_MAX: u32 = 30;
+
+/// Reps typed into the field.
+fn parse_reps(text: &str) -> Option<u32> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=999).contains(n))
+}
+
+/// The index of `grams` in the machine's weight list, `None` for an off-list weight.
+fn weight_index(list: &WeightList, grams: Grams) -> Option<usize> {
+    list.values().iter().position(|g| *g == grams)
+}
+
+/// How a weight is shown in the value field when it is not on the machine's list.
+fn off_list_text(grams: Grams) -> String {
+    format!("{} kg (off list)", format_kg_exact(grams))
+}
+
+/// The weights the load steps through: the machine's own list, or the one of the exercise
+/// kind for a free weight.
+pub(crate) fn weight_list(machine: Option<&Machine>, exercise: Option<&Exercise>) -> WeightList {
+    match machine {
+        Some(m) => m.weights.clone(),
+        None => default_weights(None, None, exercise.map(|e| e.kind)),
+    }
+}
+
+/// The reps and load fields of the workout screen or of the dialog that fixes a set: the
+/// signals they show and what a change or a wrong text does.
+#[derive(Clone, Copy)]
+pub(crate) struct Values {
+    pub(crate) reps: RwSignal<u32>,
+    pub(crate) load: RwSignal<Option<Load>>,
+    pub(crate) on_reps: Callback<u32>,
+    pub(crate) on_load: Callback<Load>,
+    pub(crate) on_error: Callback<String>,
+}
+
+/// The reps field: stepping through the numbers, or typing one.
+pub(crate) fn reps_field(v: Values) -> AnyView {
+    let reps = v.reps;
+    let labels: Vec<String> = (1..=REPS_MAX).map(|n| n.to_string()).collect();
+    view! {
+        <Stack>
+            <Text variant=TextVariant::Caption>"Reps"</Text>
+            <ValueField
+                labels=Signal::derive(move || labels.clone())
+                selected=Signal::derive(move || {
+                    let n = reps.get();
+                    (1..=REPS_MAX).contains(&n).then(|| n as usize - 1)
+                })
+                on_change=Callback::new(move |i: usize| v.on_reps.run(i as u32 + 1))
+                on_edit=Callback::new(move |text: String| match parse_reps(&text) {
+                    Some(n) => v.on_reps.run(n),
+                    None => v.on_error.run("Enter the reps as a whole number from 1.".into()),
+                })
+                custom_label=Signal::derive(move || reps.get().to_string())
+                inputmode="numeric"
+            />
+        </Stack>
+    }
+    .into_any()
+}
+
+/// The weight, stepping through the machine's own list, or the level.
+pub(crate) fn load_field(measure: Measure, weights: &WeightList, v: Values) -> AnyView {
+    let load = v.load;
+    match measure {
+        Measure::Weight => {
+            let list = weights.clone();
+            let labels: Vec<String> = list.values().iter().map(|g| format_kg(*g)).collect();
+            let selected_list = list.clone();
+            let step_list = list;
+            view! {
+                <Stack>
+                    <Text variant=TextVariant::Caption>"Weight"</Text>
+                    <ValueField
+                        labels=Signal::derive(move || labels.clone())
+                        selected=Signal::derive(move || match load.get() {
+                            Some(Load::Weight(g)) => weight_index(&selected_list, g),
+                            _ => None,
+                        })
+                        on_change=Callback::new(move |i: usize| {
+                            if let Some(g) = step_list.values().get(i) {
+                                v.on_load.run(Load::Weight(*g));
+                            }
+                        })
+                        on_edit=Callback::new(move |text: String| match parse_kg(&text) {
+                            Ok(grams) => v.on_load.run(Load::Weight(grams)),
+                            Err(e) => v.on_error.run(format!("Weight: {e}.")),
+                        })
+                        custom_label=Signal::derive(move || match load.get() {
+                            Some(Load::Weight(g)) => off_list_text(g),
+                            _ => "No weight".to_string(),
+                        })
+                        inputmode="decimal"
+                    />
+                </Stack>
+            }
+            .into_any()
+        }
+        Measure::Level => {
+            let labels: Vec<String> = (1..=LEVEL_MAX).map(|n| n.to_string()).collect();
+            view! {
+                <Stack>
+                    <Text variant=TextVariant::Caption>"Level"</Text>
+                    <ValueField
+                        labels=Signal::derive(move || labels.clone())
+                        selected=Signal::derive(move || match load.get() {
+                            Some(Load::Level(l)) if (1..=LEVEL_MAX).contains(&l.get()) => {
+                                Some(l.get() as usize - 1)
+                            }
+                            _ => None,
+                        })
+                        on_change=Callback::new(move |i: usize| {
+                            v.on_load.run(Load::Level(Level::new(i as u32 + 1)));
+                        })
+                        on_edit=Callback::new(move |text: String| match text.trim().parse::<u32>() {
+                            Ok(n) if n >= 1 => v.on_load.run(Load::Level(Level::new(n))),
+                            _ => v.on_error.run(
+                                "Enter the level as a whole number from 1.".into(),
+                            ),
+                        })
+                        custom_label=Signal::derive(move || match load.get() {
+                            Some(Load::Level(l)) => l.get().to_string(),
+                            _ => "No level".to_string(),
+                        })
+                        inputmode="numeric"
+                    />
+                </Stack>
+            }
+            .into_any()
+        }
+        Measure::Duration => ().into_any(),
+    }
+}
+
+/// A logged set the owner taps to fix or remove.
+#[derive(Clone)]
+pub(crate) struct FixTarget {
+    set: LoggedSet,
+    /// Its number among the logged sets of the step, for the title and the toast.
+    number: usize,
+    name: String,
+    exercise: RecordId,
+    measure: Measure,
+    weights: WeightList,
+}
+
+/// What the dialog needs to fix `set`, the `number`-th of its exercise.
+pub(crate) fn fix_target(
+    set: &LoggedSet,
+    number: usize,
+    exercises: &[Exercise],
+    machines: &[Machine],
+) -> FixTarget {
+    let exercise = exercises.iter().find(|e| e.meta.id == set.exercise);
+    let machine = set
+        .machine
+        .as_ref()
+        .and_then(|id| machines.iter().find(|m| &m.meta.id == id));
+    FixTarget {
+        set: set.clone(),
+        number,
+        name: exercise.map_or_else(|| "Exercise".to_string(), |e| e.name.clone()),
+        exercise: set.exercise.clone(),
+        measure: exercise.map_or(Measure::Weight, |e| e.measure),
+        weights: weight_list(machine, exercise),
+    }
+}
+
+/// The dialog that fixes or removes a logged set: Save, Remove set and Cancel (a duration has no
+/// values to fix, so only Remove and Cancel). It saves the set itself and tells `on_saved` the
+/// changed or removed (soft-deleted) set; `on_close` is called when the dialog is done.
+/// With `on_open_exercise` the dialog also offers "Open exercise".
+#[component]
+pub(crate) fn FixSetDialog(
+    target: FixTarget,
+    on_saved: Callback<LoggedSet>,
+    on_close: Callback<()>,
+    #[prop(optional)] on_open_exercise: Option<Callback<RecordId>>,
+) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let reps = RwSignal::new(target.set.reps.unwrap_or(1).max(1));
+    let load = RwSignal::new(match target.measure {
+        Measure::Weight => target.set.weight.map(Load::Weight),
+        Measure::Level => target.set.level.map(Load::Level),
+        Measure::Duration => None,
+    });
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let values = Values {
+        reps,
+        load,
+        on_reps: Callback::new(move |n| {
+            error.set(None);
+            reps.set(n);
+        }),
+        on_load: Callback::new(move |l| {
+            error.set(None);
+            load.set(Some(l));
+        }),
+        on_error: Callback::new(move |e: String| error.set(Some(e))),
+    };
+    let editable = target.measure != Measure::Duration;
+    let fields = editable.then(|| {
+        view! {
+            {reps_field(values)}
+            {load_field(target.measure, &target.weights, values)}
+        }
+    });
+    let number = target.number;
+    // Writes the set, then reports it. The dialog stays open when the write fails.
+    let write = {
+        let state = state.clone();
+        move |set: LoggedSet, toast: &'static str| {
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                match state.repository::<LoggedSet>().put(&set).await {
+                    Ok(()) => {
+                        show_toast(format!("Set {number} {toast}"));
+                        // Closing first: the caller may rebuild this dialog's owner on `on_saved`.
+                        on_close.run(());
+                        on_saved.run(set);
+                    }
+                    Err(e) => error.set(Some(format!("The set could not be saved: {e}"))),
+                }
+            });
+        }
+    };
+    let mut actions = Vec::new();
+    if editable {
+        let (set, measure, clock, write) = (
+            target.set.clone(),
+            target.measure,
+            state.clock,
+            write.clone(),
+        );
+        actions.push(DialogAction::new(
+            "Save",
+            ButtonVariant::Primary,
+            Callback::new(move |()| {
+                let mut changed = set.clone();
+                match edit_stopped(
+                    &mut changed,
+                    measure,
+                    Some(reps.get_untracked()),
+                    load.get_untracked(),
+                    &clock,
+                ) {
+                    Ok(()) => write(changed, "changed"),
+                    Err(e) => error.set(Some(e.to_string())),
+                }
+            }),
+        ));
+    }
+    {
+        let (set, clock) = (target.set.clone(), state.clock);
+        actions.push(DialogAction::new(
+            "Remove set",
+            ButtonVariant::Danger,
+            Callback::new(move |()| {
+                let mut removed = set.clone();
+                remove_set(&mut removed, &clock);
+                write(removed, "removed");
+            }),
+        ));
+    }
+    if let Some(open) = on_open_exercise {
+        let exercise = target.exercise.clone();
+        actions.push(DialogAction::new(
+            "Open exercise",
+            ButtonVariant::Plain,
+            Callback::new(move |()| open.run(exercise.clone())),
+        ));
+    }
+    actions.push(DialogAction::new(
+        "Cancel",
+        ButtonVariant::Plain,
+        Callback::new(move |()| on_close.run(())),
+    ));
+    let title = format!("Set {} \u{b7} {}", target.number, target.name);
+    view! {
+        <Dialog title=title actions=actions>
+            <Stack>
+                {move || error.get().map(|m| view! { <Banner message=m /> })}
+                {fields}
+            </Stack>
+        </Dialog>
+    }
+}
+
 /// One exercise of a person: the rows under its name.
 #[derive(Clone)]
 struct ExerciseView {
     name: String,
+    exercise: RecordId,
     /// The best set (with "★ Best" before it when it is a new best) and the total.
     best: String,
     total: String,
@@ -198,6 +503,7 @@ struct ExerciseView {
 /// Everything one person sees.
 #[derive(Clone)]
 struct PersonView {
+    person: RecordId,
     name: String,
     headline: Option<String>,
     volume: Option<String>,
@@ -211,6 +517,7 @@ struct Loaded {
     workout: Workout,
     people: Vec<Person>,
     exercises: Vec<Exercise>,
+    machines: Vec<Machine>,
     plan: Option<Plan>,
     gym_name: String,
     sets: Vec<LoggedSet>,
@@ -247,6 +554,11 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Loaded, String> {
     Ok(Loaded {
         people: state.people().list_all().await.unwrap_or_default(),
         exercises: state.exercises().list().await.unwrap_or_default(),
+        machines: state
+            .repository::<Machine>()
+            .list()
+            .await
+            .unwrap_or_default(),
         sets: state
             .repository::<LoggedSet>()
             .list()
@@ -331,6 +643,7 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                             });
                     ExerciseView {
                         name: name_of(&line.exercise),
+                        exercise: line.exercise.clone(),
                         best: if found.is_empty() {
                             text
                         } else {
@@ -359,6 +672,7 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 .find(|p| p.meta.id == id)
                 .map_or_else(|| "Someone".to_string(), |p| p.name.clone());
             let view = PersonView {
+                person: id.clone(),
                 name,
                 headline: headline_text(new_bests, first_times),
                 volume,
@@ -370,11 +684,27 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
         .collect()
 }
 
-/// The summary of a finished workout. With `person`, that person is shown first.
+/// The signals of the summary that the dialogs share.
+#[derive(Clone, Copy)]
+struct Ui {
+    selected: RwSignal<usize>,
+    open: RwSignal<bool>,
+    /// The exercise of a person whose sets are listed in a dialog.
+    listing: RwSignal<Option<(RecordId, RecordId)>>,
+    fixing: RwSignal<Option<FixTarget>>,
+    removing: RwSignal<bool>,
+    /// Whether the sets can be fixed and the workout removed (the workout detail).
+    editable: bool,
+}
+
+/// The summary of a finished workout. With `person`, that person is shown first. With
+/// `editable`, an exercise opens the list of its sets to fix or remove one, and the workout
+/// can be removed (the history detail).
 #[component]
 pub fn WorkoutSummary(
     workout: RecordId,
-    #[prop(optional)] person: Option<RecordId>,
+    #[prop(default = None)] person: Option<RecordId>,
+    #[prop(optional)] editable: bool,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let data: RwSignal<Option<Result<Loaded, String>>> = RwSignal::new(None);
@@ -390,9 +720,15 @@ pub fn WorkoutSummary(
             .get_untracked()
             .map(|p| p.meta.id.clone())
     });
-    let selected = RwSignal::new(0_usize);
-    let open = RwSignal::new(false);
-    move || match data.get() {
+    let ui = Ui {
+        selected: RwSignal::new(0),
+        open: RwSignal::new(false),
+        listing: RwSignal::new(None),
+        fixing: RwSignal::new(None),
+        removing: RwSignal::new(false),
+        editable,
+    };
+    let body = move || match data.get() {
         None => view! { <Text>"Loading"</Text> }.into_any(),
         Some(Err(message)) => view! { <Banner message=message /> }.into_any(),
         Some(Ok(loaded)) => {
@@ -405,17 +741,211 @@ pub fn WorkoutSummary(
                 let first = views.remove(i);
                 views.insert(0, first);
             }
-            summary_view(&loaded, views, selected, open)
+            summary_view(&loaded, views, ui)
         }
+    };
+    view! {
+        {body}
+        {move || ui.listing.get().map(|(person, exercise)| list_dialog(data, ui, person, exercise))}
+        {move || {
+            ui.fixing
+                .get()
+                .map(|target| {
+                    view! {
+                        <FixSetDialog
+                            target=target
+                            on_saved=Callback::new(move |set: LoggedSet| {
+                                data.update(|d| {
+                                    if let Some(Ok(d)) = d {
+                                        match d.sets.iter_mut().find(|s| s.meta.id == set.meta.id) {
+                                            Some(slot) => *slot = set,
+                                            None => d.sets.push(set),
+                                        }
+                                    }
+                                });
+                            })
+                            on_close=Callback::new(move |()| ui.fixing.set(None))
+                            on_open_exercise=Callback::new(move |exercise: RecordId| {
+                                ui.fixing.set(None);
+                                ui.listing.set(None);
+                                navigate(Screen::Exercise(exercise));
+                            })
+                        />
+                    }
+                })
+        }}
+        {move || ui.removing.get().then(|| remove_dialog(data, ui))}
     }
 }
 
-fn summary_view(
-    data: &Loaded,
-    views: Vec<(RecordId, PersonView)>,
-    selected: RwSignal<usize>,
-    open: RwSignal<bool>,
+/// The sets of one person on one exercise of the workout, in the order they were stopped.
+fn sets_of<'a>(data: &'a Loaded, person: &RecordId, exercise: &RecordId) -> Vec<&'a LoggedSet> {
+    let mut sets: Vec<&LoggedSet> = data
+        .sets
+        .iter()
+        .filter(|s| {
+            s.workout == data.workout.meta.id
+                && !s.meta.is_deleted()
+                && s.stopped_at.is_some()
+                && &s.person == person
+                && &s.exercise == exercise
+        })
+        .collect();
+    sets.sort_by_key(|s| s.stopped_at);
+    sets
+}
+
+/// The dialog that lists the sets of an exercise; tapping one opens the fix dialog.
+fn list_dialog(
+    data: RwSignal<Option<Result<Loaded, String>>>,
+    ui: Ui,
+    person: RecordId,
+    exercise: RecordId,
 ) -> AnyView {
+    let rows = data.with(|d| {
+        let Some(Ok(d)) = d else {
+            return ().into_any();
+        };
+        let measure = d
+            .exercises
+            .iter()
+            .find(|e| e.meta.id == exercise)
+            .map_or(Measure::Weight, |e| e.measure);
+        sets_of(d, &person, &exercise)
+            .into_iter()
+            .enumerate()
+            .map(|(i, set)| {
+                let target = fix_target(set, i + 1, &d.exercises, &d.machines);
+                view! {
+                    <MenuRow
+                        title=(i + 1).to_string()
+                        value=Signal::stored(set_text(set, measure))
+                        chevron=false
+                        on_press=Callback::new(move |()| ui.fixing.set(Some(target.clone())))
+                    />
+                }
+            })
+            .collect_view()
+            .into_any()
+    });
+    let title = data.with(|d| match d {
+        Some(Ok(d)) => d
+            .exercises
+            .iter()
+            .find(|e| e.meta.id == exercise)
+            .map_or_else(|| "Exercise".to_string(), |e| e.name.clone()),
+        _ => "Exercise".to_string(),
+    });
+    let close = DialogAction::new(
+        "Close",
+        ButtonVariant::Plain,
+        Callback::new(move |()| ui.listing.set(None)),
+    );
+    view! {
+        <Dialog title=title actions=vec![close]>
+            <MenuGroup>{rows}</MenuGroup>
+        </Dialog>
+    }
+    .into_any()
+}
+
+/// Asks before the workout, its sets and its skips are removed.
+fn remove_dialog(data: RwSignal<Option<Result<Loaded, String>>>, ui: Ui) -> AnyView {
+    let state = expect_context::<AppState>();
+    let Some(Ok(loaded)) = data.get_untracked() else {
+        return ().into_any();
+    };
+    let wid = loaded.workout.meta.id.clone();
+    let live: Vec<LoggedSet> = loaded
+        .sets
+        .iter()
+        .filter(|s| s.workout == wid && !s.meta.is_deleted())
+        .cloned()
+        .collect();
+    let text = format!(
+        "Remove the workout of {}? Its {} removed too.",
+        date_text(loaded.workout.started_at, true),
+        count_text(live.len(), "set is", "sets are"),
+    );
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let remove = Callback::new(move |()| {
+        let state = state.clone();
+        let loaded = loaded.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let now = state.clock.now();
+            let wid = loaded.workout.meta.id.clone();
+            let result: Result<(), String> = async {
+                for set in loaded
+                    .sets
+                    .iter()
+                    .filter(|s| s.workout == wid && !s.meta.is_deleted())
+                {
+                    let mut set = set.clone();
+                    set.meta.soft_delete(now);
+                    state
+                        .repository::<LoggedSet>()
+                        .put(&set)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                for skip in loaded
+                    .skips
+                    .iter()
+                    .filter(|s| s.workout == wid && !s.meta.is_deleted())
+                {
+                    let mut skip = skip.clone();
+                    skip.meta.soft_delete(now);
+                    state
+                        .repository::<Skip>()
+                        .put(&skip)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                let mut workout = loaded.workout.clone();
+                workout.meta.soft_delete(now);
+                state
+                    .repository::<Workout>()
+                    .put(&workout)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            match result {
+                Ok(()) => {
+                    ui.removing.set(false);
+                    show_toast("Workout removed");
+                    back();
+                }
+                Err(e) => error.set(Some(format!("The workout could not be removed: {e}"))),
+            }
+        });
+    });
+    let actions = vec![
+        DialogAction::new("Remove", ButtonVariant::Danger, remove),
+        DialogAction::new(
+            "Cancel",
+            ButtonVariant::Plain,
+            Callback::new(move |()| ui.removing.set(false)),
+        ),
+    ];
+    view! {
+        <Dialog title="Remove workout?" actions=actions>
+            <Stack>
+                {move || error.get().map(|m| view! { <Banner message=m /> })}
+                <Text>{text}</Text>
+            </Stack>
+        </Dialog>
+    }
+    .into_any()
+}
+
+fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> AnyView {
+    let Ui {
+        selected,
+        open,
+        editable,
+        ..
+    } = ui;
     let title = data
         .plan
         .as_ref()
@@ -458,6 +988,7 @@ fn summary_view(
     let body = move || {
         let view = views.with_value(|v| v.get(selected.get()).map(|(_, v)| v.clone()))?;
         let exercises = view.exercises.clone();
+        let person = view.person.clone();
         let headline = view
             .headline
             .map(|text| view! { <Heading level=2>{text}</Heading> });
@@ -481,13 +1012,18 @@ fn summary_view(
                                     />
                                 }
                             });
+                            let (person, exercise) = (person.clone(), e.exercise.clone());
                             view! {
                                 <MenuGroup header=e.name>
                                     <MenuRow
                                         title=e.best
                                         value=Signal::stored(e.total)
-                                        chevron=false
-                                        on_press=Callback::new(|()| {})
+                                        chevron=editable
+                                        on_press=Callback::new(move |()| {
+                                            if editable {
+                                                ui.listing.set(Some((person.clone(), exercise.clone())));
+                                            }
+                                        })
                                     />
                                     {change}
                                 </MenuGroup>
@@ -498,6 +1034,17 @@ fn summary_view(
             </Stack>
         })
     };
+    let remove = editable.then(|| {
+        view! {
+            <MenuGroup>
+                <MenuRow
+                    title="Remove workout"
+                    tone=RowTone::Danger
+                    on_press=Callback::new(move |()| ui.removing.set(true))
+                />
+            </MenuGroup>
+        }
+    });
     view! {
         <Stack gap=Gap::Large>
             <PageTitle title=title overline=overline />
@@ -509,7 +1056,7 @@ fn summary_view(
                     change=count_text(people, "person", "people")
                 />
             </Row>
-            {chooser} {body}
+            {chooser} {body} {remove}
         </Stack>
     }
     .into_any()
@@ -542,6 +1089,22 @@ pub fn View() -> impl IntoView {
 mod tests {
     use super::*;
     use pumpen_core::units::{Grams, Level};
+
+    #[test]
+    fn reps_must_be_a_positive_whole_number() {
+        assert_eq!(parse_reps(" 12 "), Some(12));
+        assert_eq!(parse_reps("0"), None);
+        assert_eq!(parse_reps("-3"), None);
+        assert_eq!(parse_reps("many"), None);
+    }
+
+    #[test]
+    fn off_list_weights_are_marked() {
+        let list = WeightList::from_values(vec![Grams::new(5000), Grams::new(10_000)]).unwrap();
+        assert_eq!(weight_index(&list, Grams::new(10_000)), Some(1));
+        assert_eq!(weight_index(&list, Grams::new(61_250)), None);
+        assert_eq!(off_list_text(Grams::new(61_250)), "61.25 kg (off list)");
+    }
 
     #[test]
     fn thousands_are_grouped_by_a_no_break_space() {

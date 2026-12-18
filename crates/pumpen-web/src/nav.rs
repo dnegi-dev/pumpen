@@ -81,6 +81,10 @@ pub enum Screen {
     Workout(RecordId),
     /// What each person did in a finished workout. Opens in place of the workout.
     Summary(RecordId),
+    /// The finished workouts by month, newest first, optionally of one person.
+    History,
+    /// One finished workout: its summary, with sets that can be fixed and a way to remove it.
+    WorkoutDetail(RecordId),
     /// The saved plans: open one or start a new one.
     Plans,
     PlanWizard,

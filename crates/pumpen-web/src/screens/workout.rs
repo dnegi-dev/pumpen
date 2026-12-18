@@ -20,8 +20,8 @@ use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
     AppSettings, Load, NextOutcome, PrefillInput, RestReminder, Set as LoggedSet, current_step,
-    edit_stopped, elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill,
-    remove_set, rest_ms, rest_ready, running_set, start_set, stop_set, update_values,
+    elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill, rest_ms,
+    rest_ready, running_set, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -33,8 +33,7 @@ use pumpen_core::settings::{
     KeepChoice, MachineSetting, SettingField, SettingKind, SettingScope, SettingValue, apply_keep,
     offered_choices, resolve, snapshot,
 };
-use pumpen_core::units::{Grams, Level};
-use pumpen_core::weights::{WeightList, default_weights, format_kg, format_kg_exact, parse_kg};
+use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::{Skip, Step, Workout};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::carousel::{Carousel, CarouselItem};
@@ -50,13 +49,12 @@ use crate::nav::{IdentifyIntent, Nav, Screen, back, navigate, replace, show_toas
 use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
 use crate::screens::muscle_groups;
+use crate::screens::summary::{
+    FixSetDialog, FixTarget, Values, fix_target, load_field, reps_field, weight_list,
+};
 use crate::screens::workout_types;
 use crate::state::AppState;
 
-/// The reps the value field steps through; more can be typed.
-const REPS_MAX: u32 = 50;
-/// The levels the value field steps through; more can be typed.
-const LEVEL_MAX: u32 = 30;
 /// Targets of a step added during the workout.
 const NEW_STEP_SETS: u32 = 3;
 const NEW_STEP_REPS: u32 = 10;
@@ -444,15 +442,6 @@ fn is_free_step(d: &Data, step: &Step) -> bool {
             .is_some_and(|e| e.kind != ExerciseKind::Machine)
 }
 
-/// The weights the load steps through: the machine's own list, or the one of the exercise
-/// kind for a free weight.
-fn weight_list(machine: Option<&Machine>, exercise: Option<&Exercise>) -> WeightList {
-    match machine {
-        Some(m) => m.weights.clone(),
-        None => default_weights(None, None, exercise.map(|e| e.kind)),
-    }
-}
-
 /// Moves the phone briefly where the browser allows it (Android), nothing elsewhere.
 fn vibrate() {
     use wasm_bindgen::JsCast;
@@ -680,24 +669,6 @@ fn status_text(s: &Status) -> String {
     }
 }
 
-/// Reps typed into the field.
-fn parse_reps(text: &str) -> Option<u32> {
-    text.trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|n| (1..=999).contains(n))
-}
-
-/// The index of `grams` in the machine's weight list, `None` for an off-list weight.
-fn weight_index(list: &WeightList, grams: Grams) -> Option<usize> {
-    list.values().iter().position(|g| *g == grams)
-}
-
-/// How a weight is shown in the value field when it is not on the machine's list.
-fn off_list_text(grams: Grams) -> String {
-    format!("{} kg (off list)", format_kg_exact(grams))
-}
-
 /// A setting value in words; a choice shows the name of its option.
 fn value_text(kind: &SettingKind, value: &SettingValue) -> String {
     match value {
@@ -732,28 +703,6 @@ fn letter_labels(min: char, max: char) -> Vec<String> {
         .filter_map(char::from_u32)
         .map(|c| c.to_string())
         .collect()
-}
-
-/// A logged set the owner taps to fix or remove.
-#[derive(Clone)]
-struct Fix {
-    set: RecordId,
-    /// Its number among the logged sets of the step, for the title and the toast.
-    number: usize,
-    name: String,
-    measure: Measure,
-    weights: WeightList,
-}
-
-/// The reps and load fields of the screen or of the dialog that fixes a set: the signals they
-/// show and what a change or a wrong text does.
-#[derive(Clone, Copy)]
-struct Values {
-    reps: RwSignal<u32>,
-    load: RwSignal<Option<Load>>,
-    on_reps: Callback<u32>,
-    on_load: Callback<Load>,
-    on_error: Callback<String>,
 }
 
 /// What the screen shows for the selected person, read from the signals at one moment.
@@ -813,10 +762,7 @@ struct Ctx {
     /// The current time, updated every second while the page is visible.
     now: RwSignal<Timestamp>,
     /// The logged set being fixed, and the values the dialog shows for it.
-    fix: RwSignal<Option<Fix>>,
-    fix_reps: RwSignal<u32>,
-    fix_load: RwSignal<Option<Load>>,
-    fix_error: RwSignal<Option<String>>,
+    fix: RwSignal<Option<FixTarget>>,
     /// The time of the last activity of a workout that has been open for too long.
     stale: RwSignal<Option<Timestamp>>,
 }
@@ -841,9 +787,6 @@ impl Ctx {
             other_open: RwSignal::new(false),
             now: RwSignal::new(Timestamp(0)),
             fix: RwSignal::new(None),
-            fix_reps: RwSignal::new(10),
-            fix_load: RwSignal::new(None),
-            fix_error: RwSignal::new(None),
             stale: RwSignal::new(None),
         }
     }
@@ -2027,78 +1970,13 @@ impl Ctx {
 
     /// Opens the dialog for the logged set `id`, the `number`-th of its step.
     fn open_fix(&self, id: &RecordId, number: usize) {
-        let Some(data) = self.data.get_untracked() else {
-            return;
-        };
-        let Some(set) = data.sets.iter().find(|s| &s.meta.id == id) else {
-            return;
-        };
-        let exercise = data.exercises.iter().find(|e| e.meta.id == set.exercise);
-        let measure = exercise.map_or(Measure::Weight, |e| e.measure);
-        let machine = set
-            .machine
-            .as_ref()
-            .and_then(|mid| data.machines.iter().find(|m| &m.meta.id == mid));
-        self.fix_reps.set(set.reps.unwrap_or(1).max(1));
-        self.fix_load.set(match measure {
-            Measure::Weight => set.weight.map(Load::Weight),
-            Measure::Level => set.level.map(Load::Level),
-            Measure::Duration => None,
-        });
-        self.fix_error.set(None);
-        self.fix.set(Some(Fix {
-            set: id.clone(),
-            number,
-            name: exercise_name(&data, &set.exercise),
-            measure,
-            weights: weight_list(machine, exercise),
-        }));
-    }
-
-    /// Takes the values of the dialog into the logged set.
-    fn save_fix(&self, fix: Fix) {
-        let Some(mut set) = self.data.with_untracked(|d| {
-            d.as_ref()
-                .and_then(|d| d.sets.iter().find(|s| s.meta.id == fix.set).cloned())
-        }) else {
-            return;
-        };
-        let result = edit_stopped(
-            &mut set,
-            fix.measure,
-            Some(self.fix_reps.get_untracked()),
-            self.fix_load.get_untracked(),
-            &self.state.clock,
-        );
-        if let Err(e) = result {
-            self.fix_error.set(Some(e.to_string()));
-            return;
-        }
-        let this = self.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if this.put_set(set).await {
-                this.fix.set(None);
-                show_toast(format!("Set {} changed", fix.number));
-                this.refresh_prefill();
-            }
-        });
-    }
-
-    /// Removes the logged set; the step is open again when it was the only one.
-    fn remove_fix(&self, fix: Fix) {
-        let Some(mut set) = self.data.with_untracked(|d| {
-            d.as_ref()
-                .and_then(|d| d.sets.iter().find(|s| s.meta.id == fix.set).cloned())
-        }) else {
-            return;
-        };
-        remove_set(&mut set, &self.state.clock);
-        let this = self.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if this.put_set(set).await {
-                this.fix.set(None);
-                show_toast(format!("Set {} removed", fix.number));
-                this.refresh_prefill();
+        self.data.with_untracked(|d| {
+            let Some(d) = d else {
+                return;
+            };
+            if let Some(set) = d.sets.iter().find(|s| &s.meta.id == id) {
+                self.fix
+                    .set(Some(fix_target(set, number, &d.exercises, &d.machines)));
             }
         });
     }
@@ -2112,66 +1990,6 @@ impl Ctx {
             self.reps.set(reps);
             self.load.set(load);
         }
-    }
-
-    /// The dialog that fixes or removes a logged set. A duration has no values to fix.
-    fn fix_dialog(&self, fix: Fix) -> AnyView {
-        let (reps, load, error) = (self.fix_reps, self.fix_load, self.fix_error);
-        let values = Values {
-            reps,
-            load,
-            on_reps: Callback::new(move |n| {
-                error.set(None);
-                reps.set(n);
-            }),
-            on_load: Callback::new(move |l| {
-                error.set(None);
-                load.set(Some(l));
-            }),
-            on_error: Callback::new(move |e: String| error.set(Some(e))),
-        };
-        let editable = fix.measure != Measure::Duration;
-        let fields = editable.then(|| {
-            view! {
-                {Self::reps_field(values)}
-                {Self::load_field(fix.measure, &fix.weights, values)}
-            }
-        });
-        let mut actions = Vec::new();
-        if editable {
-            let (this, fix) = (self.clone(), fix.clone());
-            actions.push(DialogAction::new(
-                "Save",
-                ButtonVariant::Primary,
-                Callback::new(move |()| this.save_fix(fix.clone())),
-            ));
-        }
-        {
-            let (this, fix) = (self.clone(), fix.clone());
-            actions.push(DialogAction::new(
-                "Remove set",
-                ButtonVariant::Danger,
-                Callback::new(move |()| this.remove_fix(fix.clone())),
-            ));
-        }
-        {
-            let this = self.clone();
-            actions.push(DialogAction::new(
-                "Cancel",
-                ButtonVariant::Plain,
-                Callback::new(move |()| this.fix.set(None)),
-            ));
-        }
-        let title = format!("Set {} \u{b7} {}", fix.number, fix.name);
-        view! {
-            <Dialog title=title actions=actions>
-                <Stack>
-                    {move || error.get().map(|m| view! { <Banner message=m /> })}
-                    {fields}
-                </Stack>
-            </Dialog>
-        }
-        .into_any()
     }
 
     /// The dialog for a workout that was left open: finish it when training really stopped.
@@ -2500,8 +2318,8 @@ impl Ctx {
             .as_ref()
             .map_or_else(|| "Free weight".to_string(), |m| m.name.clone());
         let weights = weight_list(machine.as_ref(), snap.exercise.as_ref());
-        let reps_field = (measure != Measure::Duration).then(|| Self::reps_field(self.values()));
-        let load_field = Self::load_field(measure, &weights, self.values());
+        let reps_field = (measure != Measure::Duration).then(|| reps_field(self.values()));
+        let load_field = load_field(measure, &weights, self.values());
         let (wid, person) = (&snap.data.workout.meta.id, snap.person.meta.id.clone());
         let last = last_time(&person, &step.exercise, wid, &snap.data.earlier_sets);
         let date = last
@@ -2565,104 +2383,6 @@ impl Ctx {
             </Stack>
         }
         .into_any()
-    }
-
-    fn reps_field(v: Values) -> AnyView {
-        let reps = v.reps;
-        let labels: Vec<String> = (1..=REPS_MAX).map(|n| n.to_string()).collect();
-        view! {
-            <Stack>
-                <Text variant=TextVariant::Caption>"Reps"</Text>
-                <ValueField
-                    labels=Signal::derive(move || labels.clone())
-                    selected=Signal::derive(move || {
-                        let n = reps.get();
-                        (1..=REPS_MAX).contains(&n).then(|| n as usize - 1)
-                    })
-                    on_change=Callback::new(move |i: usize| v.on_reps.run(i as u32 + 1))
-                    on_edit=Callback::new(move |text: String| match parse_reps(&text) {
-                        Some(n) => v.on_reps.run(n),
-                        None => v.on_error.run("Enter the reps as a whole number from 1.".into()),
-                    })
-                    custom_label=Signal::derive(move || reps.get().to_string())
-                    inputmode="numeric"
-                />
-            </Stack>
-        }
-        .into_any()
-    }
-
-    /// The weight, stepping through the machine's own list, or the level.
-    fn load_field(measure: Measure, weights: &WeightList, v: Values) -> AnyView {
-        let load = v.load;
-        match measure {
-            Measure::Weight => {
-                let list = weights.clone();
-                let labels: Vec<String> = list.values().iter().map(|g| format_kg(*g)).collect();
-                let selected_list = list.clone();
-                let step_list = list;
-                view! {
-                    <Stack>
-                        <Text variant=TextVariant::Caption>"Weight"</Text>
-                        <ValueField
-                            labels=Signal::derive(move || labels.clone())
-                            selected=Signal::derive(move || match load.get() {
-                                Some(Load::Weight(g)) => weight_index(&selected_list, g),
-                                _ => None,
-                            })
-                            on_change=Callback::new(move |i: usize| {
-                                if let Some(g) = step_list.values().get(i) {
-                                    v.on_load.run(Load::Weight(*g));
-                                }
-                            })
-                            on_edit=Callback::new(move |text: String| match parse_kg(&text) {
-                                Ok(grams) => v.on_load.run(Load::Weight(grams)),
-                                Err(e) => v.on_error.run(format!("Weight: {e}.")),
-                            })
-                            custom_label=Signal::derive(move || match load.get() {
-                                Some(Load::Weight(g)) => off_list_text(g),
-                                _ => "No weight".to_string(),
-                            })
-                            inputmode="decimal"
-                        />
-                    </Stack>
-                }
-                .into_any()
-            }
-            Measure::Level => {
-                let labels: Vec<String> = (1..=LEVEL_MAX).map(|n| n.to_string()).collect();
-                view! {
-                    <Stack>
-                        <Text variant=TextVariant::Caption>"Level"</Text>
-                        <ValueField
-                            labels=Signal::derive(move || labels.clone())
-                            selected=Signal::derive(move || match load.get() {
-                                Some(Load::Level(l)) if (1..=LEVEL_MAX).contains(&l.get()) => {
-                                    Some(l.get() as usize - 1)
-                                }
-                                _ => None,
-                            })
-                            on_change=Callback::new(move |i: usize| {
-                                v.on_load.run(Load::Level(Level::new(i as u32 + 1)));
-                            })
-                            on_edit=Callback::new(move |text: String| match text.trim().parse::<u32>() {
-                                Ok(n) if n >= 1 => v.on_load.run(Load::Level(Level::new(n))),
-                                _ => v.on_error.run(
-                                    "Enter the level as a whole number from 1.".into(),
-                                ),
-                            })
-                            custom_label=Signal::derive(move || match load.get() {
-                                Some(Load::Level(l)) => l.get().to_string(),
-                                _ => "No level".to_string(),
-                            })
-                            inputmode="numeric"
-                        />
-                    </Stack>
-                }
-                .into_any()
-            }
-            Measure::Duration => ().into_any(),
-        }
     }
 
     /// One setting field of the machine, with the value that applies to this person now.
@@ -3168,7 +2888,27 @@ pub fn View() -> impl IntoView {
     };
     let fix_view = {
         let c = c.clone();
-        move || c.fix.get().map(|fix| c.fix_dialog(fix))
+        move || {
+            c.fix.get().map(|target| {
+                let (saved, close) = (c.clone(), c.clone());
+                view! {
+                    <FixSetDialog
+                        target=target
+                        on_saved=Callback::new(move |set| {
+                            saved
+                                .data
+                                .update(|d| {
+                                    if let Some(d) = d {
+                                        upsert(&mut d.sets, set);
+                                    }
+                                });
+                            saved.refresh_prefill();
+                        })
+                        on_close=Callback::new(move |()| close.fix.set(None))
+                    />
+                }
+            })
+        }
     };
     let stale_view = {
         let c = c.clone();
@@ -3225,6 +2965,7 @@ mod tests {
     use pumpen_core::record::{RecordMeta, Timestamp};
     use pumpen_core::settings::SettingSnapshot;
     use pumpen_core::testing::{FixedClock, SeqIdSource};
+    use pumpen_core::units::{Grams, Level};
 
     fn id(s: &str) -> RecordId {
         RecordId::new(s)
@@ -3461,22 +3202,6 @@ mod tests {
             ..base
         };
         assert_eq!(status_text(&up_next), "Up next: Leg press");
-    }
-
-    #[test]
-    fn reps_must_be_a_positive_whole_number() {
-        assert_eq!(parse_reps(" 12 "), Some(12));
-        assert_eq!(parse_reps("0"), None);
-        assert_eq!(parse_reps("-3"), None);
-        assert_eq!(parse_reps("many"), None);
-    }
-
-    #[test]
-    fn off_list_weights_are_marked() {
-        let list = WeightList::from_values(vec![Grams::new(5000), Grams::new(10_000)]).unwrap();
-        assert_eq!(weight_index(&list, Grams::new(10_000)), Some(1));
-        assert_eq!(weight_index(&list, Grams::new(61_250)), None);
-        assert_eq!(off_list_text(Grams::new(61_250)), "61.25 kg (off list)");
     }
 
     #[test]

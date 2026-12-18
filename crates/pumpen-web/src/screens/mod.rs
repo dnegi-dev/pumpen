@@ -6,6 +6,7 @@ pub mod exercises;
 pub mod first_start;
 pub mod gym;
 pub mod gyms;
+pub mod history;
 pub mod home;
 pub mod identify;
 pub mod legal;
