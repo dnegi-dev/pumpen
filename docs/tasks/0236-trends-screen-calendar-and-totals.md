@@ -50,4 +50,8 @@ History (`screens/history.rs`) lists workouts by month and has a person `Choice`
 
 ## Deviations
 
-none
+- The "Trends" row in History is hidden when the chosen filter has no finished workout (not only when there is none at all), as Trends would be empty for that person.
+- The list of workouts of a day with more than one is a `Dialog` of buttons "00:30 · 55 min" (time and duration), not `MenuRow`s: rows broke their title letter by letter at 200 %.
+- The bar summary sentence names the range and the lowest and highest bar; the selected period and its value are in the bar caption instead.
+- The people `Choice` lists only people who have a finished workout; Trends shows "No workouts yet" when nobody has.
+- Local days come from the phone's `Date` (`local_day` in `trends.rs`), so the core stays free of time zones.
