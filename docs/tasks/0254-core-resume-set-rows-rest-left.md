@@ -44,4 +44,6 @@ The core can tell the workout screen where a person was after a reload, which ro
 
 ## Deviations
 
-none
+- `prefill` for a changed load: when last time has no set `n + 1`, the reps of the set just done are kept (as the spec says); when the load changed and last time has set `n + 1`, its reps are used with the set just done's load.
+- The existing test `prefill_follows_last_time_by_set_number` was updated: with 62 kg done against last time's 60 kg set 2, the next set now keeps 62 kg (it used to jump to 55 kg).
+- No migration: the three new `AppSettings` fields are `#[serde(default)]`, so old stored data reads with `Off`, `KeepOn`, `Show` (tested).

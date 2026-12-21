@@ -219,6 +219,83 @@ pub fn current_step<'a>(
     })
 }
 
+/// Where a person was after a reload: with no running set, the step of the person's newest
+/// live set (by `started_at`) if it has fewer stopped live sets of the person than its
+/// `target_sets` and no live skip of the person. `None` means the caller falls back to
+/// [`current_step`].
+pub fn resume_step(
+    workout: &Workout,
+    person: &RecordId,
+    sets: &[Set],
+    skips: &[Skip],
+) -> Option<RecordId> {
+    if running_set(sets, &workout.meta.id, person).is_some() {
+        return None;
+    }
+    let newest = live_sets(sets, &workout.meta.id, person).max_by_key(|s| s.started_at)?;
+    let step = workout.steps.iter().find(|st| st.id == newest.step)?;
+    let done = live_sets(sets, &workout.meta.id, person)
+        .filter(|s| s.step == step.id && s.stopped_at.is_some())
+        .count() as u32;
+    let skipped = skips_of(skips, &workout.meta.id, person)
+        .iter()
+        .any(|k| k.step == step.id);
+    (done < step.target_sets && !skipped).then(|| step.id.clone())
+}
+
+/// What a row of the set table shows for today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowToday<'a> {
+    Done(&'a Set),
+    Running(&'a Set),
+    /// The set to do next.
+    Next,
+    Later,
+}
+
+/// One row of the set table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetRow<'a> {
+    /// From 1.
+    pub number: u32,
+    /// Last time's set with this number.
+    pub last: Option<&'a Set>,
+    pub today: RowToday<'a>,
+    /// Beyond the planned number of sets.
+    pub extra: bool,
+}
+
+/// The rows of the set table: as many as the target, the sets done and running, and last
+/// time's sets (at least 1). `done_now` is sorted by `stopped_at`; the running set follows
+/// them; the first row after them is `Next` (none while a set runs), then `Later`.
+pub fn set_rows<'a>(
+    target_sets: u32,
+    running: Option<&'a Set>,
+    done_now: &[&'a Set],
+    last_time: &[&'a Set],
+) -> Vec<SetRow<'a>> {
+    let done = done_now.len();
+    let used = done + usize::from(running.is_some());
+    let count = (target_sets as usize).max(used).max(last_time.len()).max(1);
+    (0..count)
+        .map(|i| {
+            let today = if i < done {
+                RowToday::Done(done_now[i])
+            } else if i == done {
+                running.map_or(RowToday::Next, RowToday::Running)
+            } else {
+                RowToday::Later
+            };
+            SetRow {
+                number: i as u32 + 1,
+                last: last_time.get(i).copied(),
+                today,
+                extra: i as u32 + 1 > target_sets,
+            }
+        })
+        .collect()
+}
+
 /// What `next_exercise` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NextOutcome {
@@ -400,6 +477,31 @@ pub fn rest_ready(rest_ms: i64, reminder: RestReminder) -> bool {
     reminder.millis().is_some_and(|target| rest_ms >= target)
 }
 
+/// Shortest rest target after the adjustment, in ms (assumption A6 of the 0253 design).
+pub const REST_MIN_MS: i64 = 15_000;
+/// Longest rest target after the adjustment, in ms (assumption A6 of the 0253 design).
+pub const REST_MAX_MS: i64 = 600_000;
+
+/// How far a rest is from its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestLeft {
+    /// This many ms of rest are left.
+    Left(i64),
+    /// The target was passed this many ms ago.
+    Over(i64),
+}
+
+/// The rest left against the reminder plus `adjust_ms`, the target clamped to
+/// [`REST_MIN_MS`]..=[`REST_MAX_MS`]; `None` when the reminder is off.
+pub fn rest_left(rest_ms: i64, reminder: RestReminder, adjust_ms: i64) -> Option<RestLeft> {
+    let target = (reminder.millis()? + adjust_ms).clamp(REST_MIN_MS, REST_MAX_MS);
+    Some(if rest_ms < target {
+        RestLeft::Left(target - rest_ms)
+    } else {
+        RestLeft::Over(rest_ms - target)
+    })
+}
+
 /// The live stopped sets of the person and exercise in the most recent other workout (by its
 /// newest `stopped_at`), in `stopped_at` order.
 pub fn last_time<'a>(
@@ -456,11 +558,24 @@ pub fn prefill(input: PrefillInput) -> (u32, Option<Load>) {
         return from(running);
     }
     let done = input.done_now.len();
-    if done > 0 {
-        let pick = input.last_time.get(done).or(input.done_now.last());
-        if let Some(set) = pick {
-            return from(set);
+    if let Some(prev) = input.done_now.last() {
+        // Follow last time's pattern only while the owner kept to it: if set `done` of last
+        // time had another load than the set just done, keep that load and take last time's
+        // reps for the next number.
+        let followed = input
+            .last_time
+            .get(done - 1)
+            .is_some_and(|l| load_of(l) == load_of(prev));
+        if followed {
+            return from(input.last_time.get(done).unwrap_or(prev));
         }
+        let reps = input
+            .last_time
+            .get(done)
+            .map_or(prev.reps, |l| l.reps)
+            .unwrap_or(input.target_reps)
+            .max(1);
+        return (reps, load_of(prev));
     }
     if let Some(set) = input.last_time.get(done).or_else(|| input.last_time.last()) {
         return from(set);
@@ -549,6 +664,33 @@ pub enum ColorMode {
     Light,
 }
 
+/// Whether a finished rest beeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestSound {
+    #[default]
+    Off,
+    Beep,
+}
+
+/// Whether the screen stays on during a workout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkoutScreen {
+    #[default]
+    KeepOn,
+    Normal,
+}
+
+/// Whether the workout shows suggestions for the next set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Suggestions {
+    #[default]
+    Show,
+    Hide,
+}
+
 /// The one phone-wide record: who is active after a set, and backup bookkeeping.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -576,6 +718,12 @@ pub struct AppSettings {
     pub rest_reminder: RestReminder,
     #[serde(default)]
     pub backup_reminder: BackupReminder,
+    #[serde(default)]
+    pub rest_sound: RestSound,
+    #[serde(default)]
+    pub screen: WorkoutScreen,
+    #[serde(default)]
+    pub suggestions: Suggestions,
 }
 
 impl Record for AppSettings {
@@ -605,6 +753,9 @@ impl AppSettings {
             nav_style: NavStyle::default(),
             rest_reminder: RestReminder::default(),
             backup_reminder: BackupReminder::default(),
+            rest_sound: RestSound::default(),
+            screen: WorkoutScreen::default(),
+            suggestions: Suggestions::default(),
         }
     }
 }
@@ -1050,7 +1201,7 @@ mod tests {
         );
         assert_eq!(
             prefill(input(&refs(&now), &last_refs)),
-            (8, Some(Load::Weight(Grams::new(55_000))))
+            (8, Some(Load::Weight(Grams::new(62_000))))
         );
         // Last time had fewer sets: repeat the one just done; with a third done set too.
         let short = refs(&last[..1]);
@@ -1199,5 +1350,175 @@ mod tests {
         assert!(!rest_ready(10_000_000, RestReminder::Off));
         assert_eq!(RestReminder::S60.millis(), Some(60_000));
         assert_eq!(RestReminder::S120.millis(), Some(120_000));
+    }
+
+    fn at(mut s: Set, started: i64) -> Set {
+        s.started_at = Timestamp(started);
+        s
+    }
+
+    #[test]
+    fn resume_step_stays_on_an_unfinished_step() {
+        let w = workout(&["a"], 3);
+        let sets = vec![done(&w, "a", 0, 20)];
+        assert_eq!(
+            resume_step(&w, &id("a"), &sets, &[]),
+            Some(w.steps[0].id.clone())
+        );
+        // 3 of 3 sets: done.
+        let full: Vec<Set> = (0..3).map(|i| done(&w, "a", 0, 20 + i)).collect();
+        assert_eq!(resume_step(&w, &id("a"), &full, &[]), None);
+        // A running set: the caller uses it.
+        let running = vec![start(&w, "a", 0, &[]).unwrap()];
+        assert_eq!(resume_step(&w, &id("a"), &running, &[]), None);
+        // A skip of the step.
+        let ids = SeqIdSource::new();
+        let clock = FixedClock::new(Timestamp(40));
+        let sk = skip(&w, &id("a"), &w.steps[0].id, &[], &ids, &clock).unwrap();
+        assert_eq!(resume_step(&w, &id("a"), &sets, &[sk]), None);
+        // Nothing logged, or another person.
+        assert_eq!(resume_step(&w, &id("a"), &[], &[]), None);
+        assert_eq!(resume_step(&w, &id("b"), &sets, &[]), None);
+    }
+
+    #[test]
+    fn resume_step_looks_at_the_newest_set_only() {
+        let w = workout(&["a"], 3);
+        let sets = vec![
+            at(done(&w, "a", 0, 20), 10),
+            at(done(&w, "a", 1, 40), 30),
+            at(done(&w, "a", 1, 60), 50),
+            at(done(&w, "a", 1, 80), 70),
+        ];
+        // Step 0 has 1 of 3, but the newest set is on step 1, which is complete.
+        assert_eq!(resume_step(&w, &id("a"), &sets, &[]), None);
+        let sets = vec![at(done(&w, "a", 0, 20), 10), at(done(&w, "a", 1, 40), 30)];
+        assert_eq!(
+            resume_step(&w, &id("a"), &sets, &[]),
+            Some(w.steps[1].id.clone())
+        );
+    }
+
+    #[test]
+    fn set_rows_follow_target_done_and_last_time() {
+        let w = workout(&["a"], 1);
+        let done_sets = vec![done(&w, "a", 0, 20), done(&w, "a", 0, 30)];
+        let last: Vec<Set> = (0..4)
+            .map(|i| {
+                mk(
+                    &format!("l{i}"),
+                    "old",
+                    "ex0",
+                    0,
+                    Some(1),
+                    Some(10),
+                    Some(60_000),
+                )
+            })
+            .collect();
+        let (d, l) = (refs(&done_sets), refs(&last));
+        let rows = set_rows(3, None, &d, &l);
+        assert_eq!(rows.len(), 4);
+        assert!(matches!(rows[0].today, RowToday::Done(_)));
+        assert!(matches!(rows[1].today, RowToday::Done(_)));
+        assert_eq!(rows[2].today, RowToday::Next);
+        assert_eq!(rows[3].today, RowToday::Later);
+        assert!(rows[3].extra && !rows[2].extra);
+        assert_eq!(rows[3].last.map(|s| s.meta.id.as_str()), Some("l3"));
+        assert_eq!(rows[0].number, 1);
+
+        let running = start(&w, "a", 0, &[]).unwrap();
+        let rows = set_rows(3, Some(&running), &d, &[]);
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(rows[2].today, RowToday::Running(_)));
+        assert!(rows.iter().all(|r| r.today != RowToday::Next));
+
+        let rows = set_rows(0, None, &[], &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].today, RowToday::Next);
+    }
+
+    #[test]
+    fn rest_left_counts_down_and_over() {
+        let r = RestReminder::S90;
+        assert_eq!(rest_left(60_000, r, 15_000), Some(RestLeft::Left(45_000)));
+        assert_eq!(rest_left(120_000, r, 0), Some(RestLeft::Over(30_000)));
+        assert_eq!(rest_left(10_000, r, -120_000), Some(RestLeft::Left(5_000)));
+        assert_eq!(rest_left(15_000, r, -120_000), Some(RestLeft::Over(0)));
+        assert_eq!(
+            rest_left(0, RestReminder::S180, 900_000),
+            Some(RestLeft::Left(REST_MAX_MS))
+        );
+        assert_eq!(rest_left(1, RestReminder::Off, 0), None);
+    }
+
+    #[test]
+    fn prefill_keeps_a_deliberate_load() {
+        let last: Vec<Set> = [60_000, 60_000, 60_000]
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                mk(
+                    &format!("l{i}"),
+                    "w",
+                    "press",
+                    0,
+                    Some(i as i64),
+                    Some(10),
+                    Some(*g),
+                )
+            })
+            .collect();
+        let now = vec![mk("n", "c", "press", 0, Some(1), Some(10), Some(62_500))];
+        assert_eq!(
+            prefill(input(&refs(&now), &refs(&last))),
+            (10, Some(Load::Weight(Grams::new(62_500))))
+        );
+        // The pattern of last time is followed: 60, 62.5, 65.
+        let pattern: Vec<Set> = [60_000, 62_500, 65_000]
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                mk(
+                    &format!("p{i}"),
+                    "w",
+                    "press",
+                    0,
+                    Some(i as i64),
+                    Some(10),
+                    Some(*g),
+                )
+            })
+            .collect();
+        let now = vec![mk("n", "c", "press", 0, Some(1), Some(10), Some(60_000))];
+        assert_eq!(
+            prefill(input(&refs(&now), &refs(&pattern))),
+            (10, Some(Load::Weight(Grams::new(62_500))))
+        );
+        // Changed load and no last-time set to take the reps from: keep the reps just done.
+        let now = vec![mk("n", "c", "press", 0, Some(1), Some(7), Some(62_500))];
+        let one = refs(&last[..1]);
+        assert_eq!(
+            prefill(input(&refs(&now), &one)),
+            (7, Some(Load::Weight(Grams::new(62_500))))
+        );
+    }
+
+    #[test]
+    fn new_settings_default_for_old_data() {
+        let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
+        assert_eq!(old.rest_sound, RestSound::Off);
+        assert_eq!(old.screen, WorkoutScreen::KeepOn);
+        assert_eq!(old.suggestions, Suggestions::Show);
+        let s: AppSettings = serde_json::from_str(
+            r#"{"id":"x","updated_at":1,"rest_sound":"beep","screen":"normal","suggestions":"hide"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (s.rest_sound, s.screen, s.suggestions),
+            (RestSound::Beep, WorkoutScreen::Normal, Suggestions::Hide)
+        );
+        let new = AppSettings::new(&SeqIdSource::new(), &FixedClock::new(Timestamp(1)));
+        assert_eq!(new.rest_sound, RestSound::Off);
     }
 }
