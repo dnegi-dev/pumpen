@@ -4,8 +4,12 @@
 //!
 //! The bar keeps clear of the home indicator with `env(safe-area-inset-bottom)` and sits below
 //! the `Dialog` layer. `Page` reserves its height through `--pu-bar-reserve` while a bar is shown.
+//! The buttons share one row while they fit; at large UI sizes the row wraps so that every label
+//! stays visible, and the bar reports its real height as `--pu-bar-reserve`.
 
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
+use leptos::wasm_bindgen::closure::Closure;
 
 /// CSS of this module, collected by `style::stylesheet`.
 pub const CSS: &str = r##"
@@ -18,22 +22,51 @@ pub const CSS: &str = r##"
   box-sizing: border-box;
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   gap: var(--pu-gap-m);
   padding: var(--pu-space-3) calc(var(--pu-pad) + env(safe-area-inset-right)) calc(var(--pu-space-3) + env(safe-area-inset-bottom, 0px)) calc(var(--pu-pad) + env(safe-area-inset-left));
   background: var(--pu-surface);
   box-shadow: 0 -1px 0 var(--pu-border);
 }
 .pu-bar-slot {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 5.5rem;
+  min-width: min(100%, var(--pu-touch));
   display: flex;
 }
-.pu-bar-button {
+.pu-bar .pu-bar-button {
   flex: 1 1 auto;
   min-height: 3.5rem;
   width: 100%;
+  padding: 0.25rem 0.5rem;
+  overflow-wrap: anywhere;
+  line-height: var(--pu-leading-body);
 }
 "##;
+
+/// The value of `--pu-bar-reserve` for a bar of `height` CSS px.
+fn reserve_value(height: i32) -> String {
+    format!("{height}px")
+}
+
+/// Keeps `--pu-bar-reserve` on the root element equal to the real height of `bar`, also while
+/// the bar wraps. Returns the observer and its callback; the property is removed on cleanup.
+fn watch_height(
+    bar: web_sys::HtmlElement,
+) -> Option<(web_sys::ResizeObserver, Closure<dyn FnMut()>)> {
+    let root = web_sys::window()?.document()?.document_element()?;
+    let root: web_sys::HtmlElement = root.dyn_into().ok()?;
+    let observed = bar.clone();
+    let update = move || {
+        let _ = root
+            .style()
+            .set_property("--pu-bar-reserve", &reserve_value(bar.offset_height()));
+    };
+    update();
+    let callback = Closure::<dyn FnMut()>::new(update);
+    let resize = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+    resize.observe(&observed);
+    Some((resize, callback))
+}
 
 /// One button of a `BottomBar`.
 #[derive(Clone)]
@@ -85,8 +118,33 @@ pub fn BottomBar(
     #[prop(optional, into)] middle: Signal<Option<BarAction>>,
     #[prop(into)] next: Signal<Option<BarAction>>,
 ) -> impl IntoView {
+    let node = NodeRef::<leptos::html::Nav>::new();
+    let watch = StoredValue::<
+        Option<(web_sys::ResizeObserver, Closure<dyn FnMut()>)>,
+        LocalStorage,
+    >::new_local(None);
+    Effect::new(move |_| {
+        if let Some(el) = node.get() {
+            let html: &web_sys::HtmlElement = &el;
+            watch.set_value(watch_height(html.clone()));
+        }
+    });
+    on_cleanup(move || {
+        watch.try_with_value(|w| {
+            if let Some((resize, _)) = w {
+                resize.disconnect();
+            }
+        });
+        if let Some(root) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = root.style().remove_property("--pu-bar-reserve");
+        }
+    });
     view! {
-        <nav class="pu-bar">
+        <nav class="pu-bar" node_ref=node>
             <div class="pu-bar-slot">
                 {move || slot(back.get(), "pu-button pu-button-plain pu-bar-button")}
             </div>
@@ -123,6 +181,20 @@ mod tests {
             .and_then(|s| s.trim().parse().ok())
             .expect("a z-index");
         assert!(z < 1000, "the dialog layer is 1000");
+    }
+
+    #[test]
+    fn css_wraps_the_row_so_labels_stay_visible() {
+        assert!(CSS.contains("flex-wrap: wrap"));
+        assert!(CSS.contains("flex: 1 1 5.5rem"));
+        assert!(CSS.contains("overflow-wrap: anywhere"));
+        assert!(CSS.contains("padding: 0.25rem 0.5rem"));
+        assert!(!CSS.contains("flex: 1 1 0"));
+    }
+
+    #[test]
+    fn reserve_follows_the_bar_height() {
+        assert_eq!(reserve_value(104), "104px");
     }
 
     #[test]
