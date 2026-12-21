@@ -667,6 +667,11 @@ fn DisplayPart(error: RwSignal<String>) -> impl IntoView {
                     "Makes text, buttons and spacing larger or smaller. The change shows at once."
                 </Text>
                 <Choice options=scale_labels selected=scale_selected on_select=pick_scale />
+                <Show when=move || ui_scale.get().percent() < 70>
+                    <Text variant=TextVariant::Caption>
+                        "The smallest sizes make buttons small to tap."
+                    </Text>
+                </Show>
             </Stack>
         </Section>
         <Section title="Motion">

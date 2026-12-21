@@ -37,4 +37,4 @@ The owner can make the whole interface smaller than today's smallest size, so mo
 
 ## Deviations
 
-none
+One `px` minimum was found and moved to `rem`: the icon grid column minimum in `pumpen-ui/src/icon.rs` (150 px, now 9.5 rem). Nothing else deviates.
