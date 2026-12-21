@@ -51,4 +51,7 @@ Pure functions, no I/O, integer values. Each threshold is a named `pub const` wi
 
 ## Deviations
 
-none
+- `Load` is `Load::Weight(Grams) | Load::Level(Level)`; the spec used the name without defining it.
+- A Weight exercise with no `list` never moves up or down (reported as `TopOfList` / `BottomOfList`).
+- `WARMUP_LIGHTER` is a `bool` constant (true) so the rule has a named switch.
+- `gain` on an equal load compares reps, so `MoreReps` also applies to Level; Duration `gain` needs both sets stopped.
