@@ -40,4 +40,7 @@ The History list answers two questions without a tap: how much the owner trained
 
 ## Deviations
 
-none
+- The time helper is `duration_text` of `trends.rs` (made `pub(super)`), reused as the spec allows; it uses no-break spaces, so the text is "7 h 50 min" with `\u{a0}`.
+- `history.rs` is not the only file: `screens/trends.rs` only changes the visibility of `duration_text`.
+- The "Trends" row of 0236 now carries its count in the title ("Trends · 2 this week") instead of a value, because at 200 % the value squeezed the title to "Trend/s".
+- The stars are computed in `load`, one `best_events` pass per person; the debug build logs its time as `history bests`. I did not measure a year of data, so the "second step" fallback was not needed or built.
