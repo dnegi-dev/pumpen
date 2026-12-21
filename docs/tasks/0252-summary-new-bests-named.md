@@ -50,4 +50,4 @@ Right after a workout, and in the detail of an old one, each person sees which e
 
 ## Deviations
 
-none
+- A best row is one title "★ Leg press · 80 kg × 8 · ↑ 2.5 kg" and not a title with a `value`: `MenuRow`'s value is a single line that is cut with an ellipsis (about 55 % of the row), which hid the step at 390 px. The title wraps instead. A wrapping value in `MenuRow` would be a change in `pumpen-ui`, outside this task.

@@ -16,7 +16,8 @@ use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
 use pumpen_core::stats::{
-    Change, Comparison, PersonSummary, Total, bests, compare, previous_workout, summarize,
+    Best, BestKind, Change, Comparison, PersonSummary, Total, best_value, bests, compare,
+    previous_best, previous_workout, summarize,
 };
 use pumpen_core::trends::{
     Day, Period, PeriodKind, muscle_split, position_in_period, totals, workout_facts,
@@ -219,6 +220,39 @@ fn change_text(change: Change, measure: Measure, since: &str) -> String {
         Change::Same => format!("\u{2192} same as {since}"),
     }
 }
+
+/// How much a best improved: `↑ 2.5 kg`, `↑ 1 level`, `↑ 0:20`.
+fn step_text(kind: BestKind, step: i64) -> String {
+    let size = match kind {
+        BestKind::HeaviestWeight | BestKind::BestE1rm => format!(
+            "{}{NBSP}kg",
+            format_kg_exact(Grams::new(step.clamp(0, i64::from(u32::MAX)) as u32))
+        ),
+        BestKind::HighestLevel => {
+            format!("{step}{NBSP}{}", if step == 1 { "level" } else { "levels" })
+        }
+        BestKind::LongestSet => clock_text(step),
+    };
+    format!("\u{2191} {size}")
+}
+
+/// The value of a new best row: the set and how much it beat the earlier best by.
+fn best_row_text(best: &Best, set: &LoggedSet, measure: Measure, previous: Option<i64>) -> String {
+    let shown = match best.kind {
+        BestKind::BestE1rm => format!(
+            "1RM {}",
+            volume_text(best_value(best.kind, set).unwrap_or(0).max(0) as u64)
+        ),
+        _ => set_text(set, measure),
+    };
+    match best_value(best.kind, set).zip(previous) {
+        Some((now, before)) => format!("{shown} \u{b7} {}", step_text(best.kind, now - before)),
+        None => shown,
+    }
+}
+
+/// Most new-best rows before "and N more".
+const BEST_ROWS: usize = 5;
 
 /// The headline of a person's summary: new bests, a first time, or nothing.
 fn headline_text(bests: usize, first_times: usize) -> Option<String> {
@@ -583,6 +617,14 @@ struct WeekView {
     text: Option<String>,
 }
 
+/// One new best of a person: the exercise and what the best was.
+#[derive(Clone)]
+struct BestRow {
+    exercise: RecordId,
+    name: String,
+    value: String,
+}
+
 /// Everything one person sees.
 #[derive(Clone)]
 struct PersonView {
@@ -591,6 +633,7 @@ struct PersonView {
     headline: Option<String>,
     volume: Option<String>,
     facts: String,
+    best_rows: Vec<BestRow>,
     muscles: Vec<BarItem>,
     cardio: Option<String>,
     week: WeekView,
@@ -862,6 +905,7 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 (split.cardio_ms > 0).then(|| format!("Cardio {}", hours_text(split.cardio_ms)));
             let week = week_view(data, &id);
             let mut new_bests = 0;
+            let mut best_rows: Vec<BestRow> = Vec::new();
             let mut first_times = 0;
             let exercises = summary
                 .lines
@@ -871,7 +915,15 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                     let has_earlier = earlier
                         .iter()
                         .any(|s| s.person == id && s.exercise == line.exercise);
-                    if !found.is_empty() {
+                    if let Some(best) = found.first() {
+                        if let Some(set) = this_sets.iter().find(|s| s.meta.id == best.set) {
+                            let before = previous_best(&id, &line.exercise, best.kind, &earlier);
+                            best_rows.push(BestRow {
+                                exercise: line.exercise.clone(),
+                                name: name_of(&line.exercise),
+                                value: best_row_text(best, set, line.measure, before),
+                            });
+                        }
                         new_bests += 1;
                     } else if !has_earlier {
                         first_times += 1;
@@ -939,6 +991,7 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 headline: headline_text(new_bests, first_times),
                 volume,
                 facts: facts_text(&summary),
+                best_rows,
                 muscles,
                 cardio,
                 week,
@@ -1260,6 +1313,35 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
         let volume = view
             .volume
             .map(|text| view! { <Text variant=TextVariant::Large>{text}</Text> });
+        let best_rows = view.best_rows.clone();
+        let hidden = best_rows.len().saturating_sub(BEST_ROWS);
+        let more = (hidden > 0).then(|| {
+            view! {
+                <MenuRow
+                    title=format!("and {hidden} more")
+                    chevron=false
+                    on_press=Callback::new(move |()| open.set(true))
+                />
+            }
+        });
+        let best_block = (!best_rows.is_empty()).then(|| {
+            let rows = best_rows
+                .into_iter()
+                .take(BEST_ROWS)
+                .map(|b| {
+                    let exercise = b.exercise;
+                    view! {
+                        <MenuRow
+                            title=format!("\u{2605} {} \u{b7} {}", b.name, b.value)
+                            on_press=Callback::new(move |()| {
+                                navigate(Screen::Exercise(exercise.clone()));
+                            })
+                        />
+                    }
+                })
+                .collect_view();
+            view! { <MenuGroup>{rows} {more}</MenuGroup> }
+        });
         let muscles = (!view.muscles.is_empty()).then(|| {
             let summary = view
                 .muscles
@@ -1283,7 +1365,7 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
             .collect();
         Some(view! {
             <Stack>
-                {headline} {volume} <Text>{view.facts}</Text> {muscles} {cardio}
+                {headline} {best_block} {volume} <Text>{view.facts}</Text> {muscles} {cardio}
                 <Stack>
                     <Text variant=TextVariant::Caption>{week.caption}</Text>
                     <CalendarGrid header=week_header cells=Signal::stored(week.cells) />
@@ -1551,6 +1633,20 @@ mod tests {
             week_text(2, 4, false, 185 * 60_000),
             "Workout 2 of 4 that week \u{b7} 3 h 5 min"
         );
+    }
+
+    #[test]
+    fn a_step_names_its_unit() {
+        assert_eq!(
+            step_text(BestKind::HeaviestWeight, 2500),
+            "\u{2191} 2.5\u{a0}kg"
+        );
+        assert_eq!(step_text(BestKind::BestE1rm, 1000), "\u{2191} 1\u{a0}kg");
+        assert_eq!(
+            step_text(BestKind::HighestLevel, 1),
+            "\u{2191} 1\u{a0}level"
+        );
+        assert_eq!(step_text(BestKind::LongestSet, 20_000), "\u{2191} 0:20");
     }
 
     #[test]
