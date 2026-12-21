@@ -37,7 +37,7 @@ use pumpen_core::settings::{
 };
 use pumpen_core::stats::bests;
 use pumpen_core::weights::format_kg_exact;
-use pumpen_core::workout::{Skip, Step, Workout, free_exercises, targets_from_last};
+use pumpen_core::workout::{Skip, Step, Workout, free_exercises, step_has_sets, targets_from_last};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::Card;
@@ -51,6 +51,7 @@ use pumpen_ui::input::{Toggle, ValueField};
 use pumpen_ui::layout::{Justify, Page, Row, Spacer, Stack};
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{MenuGroup, MenuRow};
+use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{
@@ -1219,6 +1220,10 @@ struct Ctx {
     pick_open: RwSignal<bool>,
     /// The dialog that lists the other open steps of the person.
     other_open: RwSignal<bool>,
+    /// The step a swipe in that list asked to remove; the dialog asks before it goes.
+    remove_ask: RwSignal<Option<RecordId>>,
+    /// Why a swipe in that list did nothing (the step has sets).
+    remove_note: RwSignal<Option<String>>,
     /// The dialog that lists the exercises that need no machine.
     free_open: RwSignal<bool>,
     /// The current time, updated every second while the page is visible.
@@ -1254,6 +1259,8 @@ impl Ctx {
             options_open: RwSignal::new(false),
             pick_open: RwSignal::new(false),
             other_open: RwSignal::new(false),
+            remove_ask: RwSignal::new(None),
+            remove_note: RwSignal::new(None),
             free_open: RwSignal::new(false),
             now: RwSignal::new(Timestamp(0)),
             fix: RwSignal::new(None),
@@ -3191,7 +3198,10 @@ impl Ctx {
                 <Button
                     label="Go to exercise"
                     variant=ButtonVariant::Plain
-                    on_press=Callback::new(move |()| this.other_open.set(true))
+                    on_press=Callback::new(move |()| {
+                        this.remove_note.set(None);
+                        this.other_open.set(true);
+                    })
                 />
             }
         });
@@ -3524,19 +3534,42 @@ impl Ctx {
         let row = |s: Step, value: Option<String>| {
             let (this, person, id) = (self.clone(), person.clone(), s.id.clone());
             let title = exercise_name(&snap.data, &s.exercise);
+            let has_sets = step_has_sets(&snap.data.sets, &wid, &s.id);
+            let (swipe, blocked, remove_id) = (self.clone(), self.clone(), s.id.clone());
+            let (assist, blocked_name) = (format!("Remove {title}"), title.clone());
             let on_press = Callback::new(move |()| {
                 this.other_open.set(false);
                 this.cursor.update(|c| {
                     c.insert(person.clone(), id.clone());
                 });
             });
-            match value {
+            let menu_row = match value {
                 Some(value) => view! {
                     <MenuRow title=title value=Signal::stored(value) chevron=false on_press=on_press />
                 }
                 .into_any(),
                 None => view! { <MenuRow title=title chevron=false on_press=on_press /> }.into_any(),
+            };
+            view! {
+                <SwipeRow
+                    label="Remove"
+                    assist_label=assist
+                    enabled=Signal::stored(!has_sets)
+                    on_swipe=Callback::new(move |()| {
+                        swipe.remove_note.set(None);
+                        swipe.other_open.set(false);
+                        swipe.remove_ask.set(Some(remove_id.clone()));
+                    })
+                    on_blocked=Callback::new(move |()| {
+                        blocked
+                            .remove_note
+                            .set(Some(format!("{blocked_name} has sets. Delete them first.")));
+                    })
+                >
+                    {menu_row}
+                </SwipeRow>
             }
+            .into_any()
         };
         let open: Vec<AnyView> = open_steps(&snap.data, &person)
             .into_iter()
@@ -3563,14 +3596,79 @@ impl Ctx {
             )
         };
         let add = self.add_group(false);
+        let note = self.remove_note;
         Some(
             view! {
                 <Dialog title="Go to exercise" actions=vec![cancel]>
-                    <Stack>{open_group}{done_group}{add}</Stack>
+                    <Stack>
+                        {move || note.get().map(|m| view! { <Banner message=m /> })}
+                        {open_group}{done_group}{add}
+                    </Stack>
                 </Dialog>
             }
             .into_any(),
         )
+    }
+
+    /// Asks before a step that a swipe picked is removed from the workout. Keeping it goes back
+    /// to the list. Removing it also moves the people who stood on it to their next step.
+    fn remove_dialog(&self, step_id: RecordId) -> Option<AnyView> {
+        let data = self.data.get()?;
+        let step = data.workout.steps.iter().find(|s| s.id == step_id)?;
+        let name = exercise_name(&data, &step.exercise);
+        let keep = {
+            let this = self.clone();
+            DialogAction::new(
+                "Keep",
+                ButtonVariant::Plain,
+                Callback::new(move |()| {
+                    this.remove_ask.set(None);
+                    this.other_open.set(true);
+                }),
+            )
+        };
+        let remove = {
+            let this = self.clone();
+            DialogAction::new(
+                "Remove",
+                ButtonVariant::Danger,
+                Callback::new(move |()| {
+                    this.remove_ask.set(None);
+                    this.remove_step(&step_id);
+                }),
+            )
+        };
+        let title = format!("Remove {name} from this workout?");
+        Some(
+            view! {
+                <Dialog title=title actions=vec![keep, remove]>
+                    <Text>"Its planned sets and reps are dropped. Nothing is logged for it."</Text>
+                </Dialog>
+            }
+            .into_any(),
+        )
+    }
+
+    /// Removes a step without sets. The people whose current step it was move on to the
+    /// first open step; the dialog with the list opens again.
+    fn remove_step(&self, id: &RecordId) {
+        self.message.set(None);
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let mut workout = data.workout;
+        if let Err(e) = workout.remove_step(id, &data.sets, &self.state.clock) {
+            self.say(e.to_string());
+            self.other_open.set(true);
+            return;
+        }
+        let (this, id) = (self.clone(), id.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            if this.put_workout(workout).await {
+                this.cursor.update(|c| c.retain(|_, step| step != &id));
+            }
+            this.other_open.set(true);
+        });
     }
 
     fn exercise_dialog(&self, choice: ExerciseChoice) -> AnyView {
@@ -3912,6 +4010,10 @@ pub fn View() -> impl IntoView {
         let c = c.clone();
         move || c.other_open.get().then(|| c.other_dialog()).flatten()
     };
+    let remove_view = {
+        let c = c.clone();
+        move || c.remove_ask.get().and_then(|id| c.remove_dialog(id))
+    };
     let status = {
         let c = c.clone();
         move || {
@@ -4013,6 +4115,7 @@ pub fn View() -> impl IntoView {
             {options_view}
             {pick_view}
             {other_view}
+            {remove_view}
             {free_view}
             {fix_view}
             {stale_view}
