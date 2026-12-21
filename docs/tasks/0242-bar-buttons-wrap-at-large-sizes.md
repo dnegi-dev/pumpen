@@ -33,4 +33,6 @@ At every UI size up to 200 % the labels of the bottom bar buttons (Back, Next, S
 
 ## Deviations
 
-none
+- Criterion 3 needed more than CSS: `--pu-bar-reserve` was a fixed `calc`, so a wrapped bar would cover content. `BottomBar` now watches its own height with a `ResizeObserver` and sets `--pu-bar-reserve` on the root element, and removes it when the bar goes away. No change to `layout.rs`, `lib.rs` or `style.rs`.
+- Criterion 1 says a label wraps inside the button; where two buttons cannot share a row at 200 % (basis 5.5rem each) they are stacked instead, full width, and the label then wraps inside the wide button.
+- The bar button gets a smaller side padding (0.5rem) and 0.25rem top and bottom padding so a two-line label is not cut mid-word and does not touch the edge. At 100 % a three-button bar with a two-line label is 8 px taller than before.
