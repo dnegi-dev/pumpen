@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Issue | — (design, no code) |
-| Related | [0193 design](0193-workout-flow-and-results-design.md), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0203](0203-exercise-progress-on-hub.md), [0198](0198-ui-line-chart-and-stat.md), [0140](0140-navigation-redesign.md), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0221](0221-backup-reminder-and-font-sizes.md), [0222](0222-scroll-hint-and-full-screen.md), [#218](https://github.com/dnegi-dev/pumpen/issues/218), [#227](https://github.com/dnegi-dev/pumpen/issues/227), [ADR 0005](../adr/0005-weights-as-integer-grams.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
+| Related | [0247 design](0247-past-workouts-and-results-design.md) (reviews this design after market research: a tap on a bar selects its period; tasks 0248 to 0252 add more), [0193 design](0193-workout-flow-and-results-design.md), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0203](0203-exercise-progress-on-hub.md), [0198](0198-ui-line-chart-and-stat.md), [0140](0140-navigation-redesign.md), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0221](0221-backup-reminder-and-font-sizes.md), [0222](0222-scroll-hint-and-full-screen.md), [#218](https://github.com/dnegi-dev/pumpen/issues/218), [#227](https://github.com/dnegi-dev/pumpen/issues/227), [ADR 0005](../adr/0005-weights-as-integer-grams.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal
 
