@@ -741,6 +741,110 @@ pub fn session_points(
     points
 }
 
+/// The value of a set for a kind of best, with the same key as [`bests`]: grams of weight,
+/// grams of est. 1RM, the level, or the set time in ms. `None` when the set has no such value.
+pub fn best_value(kind: BestKind, set: &Set) -> Option<i64> {
+    match kind {
+        BestKind::HeaviestWeight => set.weight.map(|w| i64::from(w.get())),
+        BestKind::BestE1rm => {
+            let (w, r) = (set.weight?, set.reps?);
+            e1rm(w, r).map(|g| i64::from(g.get()))
+        }
+        BestKind::HighestLevel => set.level.map(|l| i64::from(l.get())),
+        BestKind::LongestSet => Some(set_time_ms(set)),
+    }
+}
+
+/// The best value of `kind` among the person's live stopped sets of the exercise in `earlier`,
+/// or `None` without such a set. `best_value(new best) - previous_best` is always above 0.
+pub fn previous_best(
+    person: &RecordId,
+    exercise: &RecordId,
+    kind: BestKind,
+    earlier: &[Set],
+) -> Option<i64> {
+    earlier
+        .iter()
+        .filter(|s| &s.person == person && &s.exercise == exercise && is_live_stopped(s))
+        .filter_map(|s| best_value(kind, s))
+        .max()
+}
+
+/// The heaviest weight lifted at exactly this number of reps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepBest {
+    pub reps: u32,
+    pub weight: Grams,
+    /// The set's `started_at`.
+    pub at: Timestamp,
+    pub workout: RecordId,
+    pub set: RecordId,
+}
+
+/// For every rep count from 1 to `max_reps` the heaviest weight (the earliest set on a tie),
+/// without the rows that a row with more reps matches or beats in weight. Live stopped sets
+/// with a weight only, sorted by reps.
+pub fn rep_bests(
+    person: &RecordId,
+    exercise: &RecordId,
+    sets: &[Set],
+    max_reps: u32,
+) -> Vec<RepBest> {
+    let mut rows: Vec<RepBest> = Vec::new();
+    for s in sets
+        .iter()
+        .filter(|s| &s.person == person && &s.exercise == exercise && is_live_stopped(s))
+    {
+        let (Some(weight), Some(reps)) = (s.weight, s.reps) else {
+            continue;
+        };
+        if reps < 1 || reps > max_reps {
+            continue;
+        }
+        let row = RepBest {
+            reps,
+            weight,
+            at: s.started_at,
+            workout: s.workout.clone(),
+            set: s.meta.id.clone(),
+        };
+        match rows.iter_mut().find(|r| r.reps == reps) {
+            Some(old) => {
+                if (row.weight, std::cmp::Reverse(row.at)) > (old.weight, std::cmp::Reverse(old.at))
+                {
+                    *old = row;
+                }
+            }
+            None => rows.push(row),
+        }
+    }
+    rows.sort_by_key(|r| r.reps);
+    let kept: Vec<RepBest> = rows
+        .iter()
+        .filter(|r| !rows.iter().any(|o| o.reps > r.reps && o.weight >= r.weight))
+        .cloned()
+        .collect();
+    kept
+}
+
+/// The first range of `Months3`, `Year`, `All` in which the exercise has at least `min_sessions`
+/// sessions of the person; `All` when none does.
+pub fn range_with_data(
+    person: &RecordId,
+    exercise: &RecordId,
+    sets: &[Set],
+    now: Timestamp,
+    min_sessions: usize,
+) -> Range {
+    [Range::Months3, Range::Year]
+        .into_iter()
+        .find(|range| {
+            session_points(person, exercise, Metric::LongestSet, sets, range.since(now)).len()
+                >= min_sessions
+        })
+        .unwrap_or(Range::All)
+}
+
 /// ISO week number since the epoch: the Thursday of the week, in whole weeks.
 fn iso_week_key(at: Timestamp) -> i64 {
     let days = at.0.div_euclid(MS_PER_DAY);
@@ -1486,5 +1590,152 @@ mod tests {
         let got = best_events(&id("b"), &[old, new], &sets, &exercises());
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].set, id("b2"));
+    }
+
+    fn rset(sid: &str, w: &str, p: &str, grams: u32, reps: u32, started: i64) -> Set {
+        let mut s = wset(sid, w, p, 0, reps, started + 10);
+        s.weight = Some(Grams::new(grams));
+        s.started_at = Timestamp(started);
+        s
+    }
+
+    #[test]
+    fn previous_best_per_kind() {
+        let earlier = vec![
+            rset("1", "o", "a", 77_500, 8, 10),
+            rset("2", "o", "a", 75_000, 10, 20),
+        ];
+        let p = id("a");
+        let ex = id("press");
+        assert_eq!(
+            previous_best(&p, &ex, BestKind::HeaviestWeight, &earlier),
+            Some(77_500)
+        );
+        let e = |g, r| i64::from(e1rm(Grams::new(g), r).unwrap().get());
+        assert_eq!(
+            previous_best(&p, &ex, BestKind::BestE1rm, &earlier),
+            Some(e(77_500, 8).max(e(75_000, 10)))
+        );
+        assert_eq!(previous_best(&p, &ex, BestKind::HeaviestWeight, &[]), None);
+        assert_eq!(
+            previous_best(&id("b"), &ex, BestKind::HeaviestWeight, &earlier),
+            None
+        );
+        assert_eq!(
+            previous_best(&p, &id("bike"), BestKind::HighestLevel, &earlier),
+            None
+        );
+    }
+
+    #[test]
+    fn new_best_beats_previous_best() {
+        let earlier = vec![
+            rset("e", "old", "a", 80_000, 6, 10),
+            {
+                let mut b = set("eb", "old", "a", "s3", "bike", 0, Some(100));
+                b.level = Some(Level::new(6));
+                b
+            },
+            set("ep", "old", "a", "s2", "plank", 0, Some(60)),
+        ];
+        let mut nb = set("nb", "w", "a", "s3", "bike", 0, Some(100));
+        nb.level = Some(Level::new(7));
+        let now = vec![
+            rset("n1", "w", "a", 82_500, 3, 200),
+            rset("n2", "w", "a", 80_000, 8, 210),
+            nb,
+            set("np", "w", "a", "s2", "plank", 0, Some(90)),
+        ];
+        let mut checked = Vec::new();
+        for (ex, measure) in [
+            ("press", Measure::Weight),
+            ("bike", Measure::Level),
+            ("plank", Measure::Duration),
+        ] {
+            for b in bests(&id("a"), &id(ex), measure, &now, &earlier) {
+                let set = now.iter().find(|s| s.meta.id == b.set).unwrap();
+                let new = best_value(b.kind, set).unwrap();
+                let old = previous_best(&id("a"), &id(ex), b.kind, &earlier).unwrap();
+                assert!(new - old > 0, "{:?}", b.kind);
+                checked.push(b.kind);
+            }
+        }
+        for kind in [
+            BestKind::HeaviestWeight,
+            BestKind::BestE1rm,
+            BestKind::HighestLevel,
+            BestKind::LongestSet,
+        ] {
+            assert!(checked.contains(&kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn rep_bests_keep_the_useful_rows() {
+        let sets = vec![
+            rset("1", "w", "a", 100_000, 1, 10),
+            rset("2", "w", "a", 90_000, 5, 20),
+            rset("3", "w", "a", 85_000, 5, 30),
+            rset("4", "w", "a", 80_000, 8, 40),
+            rset("5", "w", "a", 80_000, 6, 50),
+            rset("6", "w", "a", 75_000, 10, 60),
+        ];
+        let rows = rep_bests(&id("a"), &id("press"), &sets, 12);
+        let got: Vec<(u32, u32)> = rows.iter().map(|r| (r.reps, r.weight.get())).collect();
+        assert_eq!(
+            got,
+            vec![(1, 100_000), (5, 90_000), (8, 80_000), (10, 75_000)]
+        );
+    }
+
+    #[test]
+    fn rep_bests_tie_goes_to_the_earlier_set() {
+        let sets = vec![
+            rset("late", "w2", "a", 90_000, 5, 500),
+            rset("early", "w1", "a", 90_000, 5, 100),
+        ];
+        let rows = rep_bests(&id("a"), &id("press"), &sets, 12);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].set, id("early"));
+        assert_eq!(rows[0].at, Timestamp(100));
+        assert_eq!(rows[0].workout, id("w1"));
+    }
+
+    #[test]
+    fn rep_bests_ignore_what_does_not_count() {
+        let mut removed = rset("rm", "w", "a", 120_000, 3, 10);
+        removed.meta.soft_delete(Timestamp(1));
+        let mut no_weight = rset("nw", "w", "a", 0, 4, 10);
+        no_weight.weight = None;
+        let sets = vec![
+            rset("ok", "w", "a", 50_000, 2, 10),
+            rset("many", "w", "a", 40_000, 15, 10),
+            removed,
+            rset("other", "w", "b", 120_000, 3, 10),
+            no_weight,
+            set("running", "w", "a", "s1", "press", 0, None),
+        ];
+        let rows = rep_bests(&id("a"), &id("press"), &sets, 12);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].set, id("ok"));
+    }
+
+    #[test]
+    fn range_with_data_widens() {
+        let day = MS_PER_DAY;
+        let now = Timestamp(1000 * day);
+        let ex = |name: &str, ago: i64| {
+            let mut s = set(name, name, "a", "s2", "plank", now.0 - ago * day, None);
+            s.stopped_at = Some(Timestamp(s.started_at.0 + 60));
+            s
+        };
+        let (p, e) = (id("a"), id("plank"));
+        let recent = vec![ex("a", 5), ex("b", 20)];
+        assert_eq!(range_with_data(&p, &e, &recent, now, 2), Range::Months3);
+        let older = vec![ex("a", 150), ex("b", 160)];
+        assert_eq!(range_with_data(&p, &e, &older, now, 2), Range::Year);
+        let far = vec![ex("a", 100), ex("b", 830)];
+        assert_eq!(range_with_data(&p, &e, &far, now, 2), Range::All);
+        assert_eq!(range_with_data(&p, &e, &[], now, 2), Range::All);
     }
 }

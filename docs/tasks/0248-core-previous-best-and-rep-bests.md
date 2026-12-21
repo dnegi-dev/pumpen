@@ -40,4 +40,5 @@ The core can say by how much a new best beats the old one, which weight a person
 
 ## Deviations
 
-none
+- `range_with_data` uses `Metric::LongestSet` for the session count, as the spec suggests; a running set does not count.
+- No storage change, so no migration.
