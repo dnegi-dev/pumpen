@@ -9,7 +9,8 @@ use pumpen_core::backup::BackupReminder;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
-    AppSettings, ColorMode, NavStyle, RestReminder, ScreenTransition, UiScale,
+    AppSettings, ColorMode, NavStyle, RestReminder, RestSound, ScreenTransition, UiScale,
+    WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::person::validate_name;
@@ -134,6 +135,50 @@ async fn save_rest_reminder(state: AppState, value: RestReminder) -> Result<(), 
         .put(&settings)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Saves the rest sound in the phone-wide record.
+async fn save_rest_sound(state: AppState, value: RestSound) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.rest_sound = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Saves whether the screen stays on during a workout in the phone-wide record.
+async fn save_workout_screen(state: AppState, value: WorkoutScreen) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.screen = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The rest sounds the owner can choose, in the order of the chips.
+const REST_SOUNDS: [RestSound; 2] = [RestSound::Off, RestSound::Beep];
+
+fn rest_sound_label(sound: RestSound) -> &'static str {
+    match sound {
+        RestSound::Off => "Off",
+        RestSound::Beep => "Beep",
+    }
+}
+
+/// The choices for the screen during a workout, in the order of the chips.
+const WORKOUT_SCREENS: [WorkoutScreen; 2] = [WorkoutScreen::KeepOn, WorkoutScreen::Normal];
+
+fn workout_screen_label(screen: WorkoutScreen) -> &'static str {
+    match screen {
+        WorkoutScreen::KeepOn => "Keep on",
+        WorkoutScreen::Normal => "Normal",
+    }
 }
 
 /// The reminders the owner can choose, in the order of the chips.
@@ -275,6 +320,11 @@ pub fn View() -> impl IntoView {
     let rest_reminder = RwSignal::new(RestReminder::default());
     let reminder_open = RwSignal::new(false);
     let reminder_error = RwSignal::new(String::new());
+    let rest_sound = RwSignal::new(RestSound::default());
+    let sound_open = RwSignal::new(false);
+    let workout_screen = RwSignal::new(WorkoutScreen::default());
+    let screen_open = RwSignal::new(false);
+    let workout_error = RwSignal::new(String::new());
     let backup_reminder = RwSignal::new(BackupReminder::default());
     let backup_open = RwSignal::new(false);
     let backup_error = RwSignal::new(String::new());
@@ -283,6 +333,8 @@ pub fn View() -> impl IntoView {
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(settings) = load_app_settings(&state).await {
                 rest_reminder.set(settings.rest_reminder);
+                rest_sound.set(settings.rest_sound);
+                workout_screen.set(settings.screen);
                 backup_reminder.set(settings.backup_reminder);
             }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
@@ -291,6 +343,54 @@ pub fn View() -> impl IntoView {
             own_muscles.set(muscle_groups::load(&state).await.len());
         });
     }
+    let sound_state = state.clone();
+    let sound_labels = Signal::stored(
+        REST_SOUNDS
+            .iter()
+            .map(|r| rest_sound_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let sound_selected = Signal::derive(move || {
+        REST_SOUNDS
+            .iter()
+            .position(|r| *r == rest_sound.get())
+            .unwrap_or(0)
+    });
+    let pick_sound = Callback::new(move |i: usize| {
+        let value = REST_SOUNDS[i];
+        rest_sound.set(value);
+        workout_error.set(String::new());
+        let state = sound_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_rest_sound(state, value).await {
+                workout_error.set(format!("The rest sound could not be saved: {e}"));
+            }
+        });
+    });
+    let screen_state = state.clone();
+    let screen_labels = Signal::stored(
+        WORKOUT_SCREENS
+            .iter()
+            .map(|r| workout_screen_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let screen_selected = Signal::derive(move || {
+        WORKOUT_SCREENS
+            .iter()
+            .position(|r| *r == workout_screen.get())
+            .unwrap_or(0)
+    });
+    let pick_screen = Callback::new(move |i: usize| {
+        let value = WORKOUT_SCREENS[i];
+        workout_screen.set(value);
+        workout_error.set(String::new());
+        let state = screen_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_workout_screen(state, value).await {
+                workout_error.set(format!("The screen setting could not be saved: {e}"));
+            }
+        });
+    });
     let reminder_state = state.clone();
     let reminder_labels = Signal::stored(
         REST_REMINDERS
@@ -402,6 +502,22 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(move |()| reminder_open.set(true))
                     />
                     <MenuRow
+                        title="Rest sound"
+                        icon=IconName::Timer
+                        value=Signal::derive(move || {
+                            rest_sound_label(rest_sound.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| sound_open.set(true))
+                    />
+                    <MenuRow
+                        title="Screen during a workout"
+                        icon=IconName::Timer
+                        value=Signal::derive(move || {
+                            workout_screen_label(workout_screen.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| screen_open.set(true))
+                    />
+                    <MenuRow
                         title="Workout types"
                         icon=IconName::Tag
                         value=Signal::derive(move || types_summary(own_count.get()))
@@ -464,7 +580,7 @@ pub fn View() -> impl IntoView {
                 >
                     <Stack>
                         <Text variant=TextVariant::Caption>
-                            "During the workout the line under the people says Ready once this much rest has passed. Android also vibrates."
+                            "During the workout the ring under the people counts this much rest down and says Ready at zero. Android also vibrates."
                         </Text>
                         <Choice
                             options=reminder_labels
@@ -473,6 +589,60 @@ pub fn View() -> impl IntoView {
                         />
                         {move || {
                             let e = reminder_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
+            <Show when=move || sound_open.get()>
+                <Dialog
+                    title="Rest sound"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| sound_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Plays only while the screen is on; the phone's silent mode may mute it"
+                        </Text>
+                        <Choice
+                            options=sound_labels
+                            selected=sound_selected
+                            on_select=pick_sound
+                        />
+                        {move || {
+                            let e = workout_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
+            <Show when=move || screen_open.get()>
+                <Dialog
+                    title="Screen during a workout"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| screen_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Keeps the screen on if the phone allows it"
+                        </Text>
+                        <Choice
+                            options=screen_labels
+                            selected=screen_selected
+                            on_select=pick_screen
+                        />
+                        {move || {
+                            let e = workout_error.get();
                             (!e.is_empty()).then(|| view! { <Banner message=e /> })
                         }}
                     </Stack>

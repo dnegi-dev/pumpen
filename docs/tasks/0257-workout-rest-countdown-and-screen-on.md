@@ -50,4 +50,10 @@ During a rest the owner sees at a glance how long it still lasts, can stretch or
 
 ## Deviations
 
-none
+- While a set runs the status line says "Set 3 running" without the clock, because the ring shows the time. The old "Rest 1:24 · Ready" wording is gone when the reminder is on; the ring and the carousel caption carry it.
+- With the reminder on, a rest before the first set of a step keeps "Up next: Leg press" (as before), and "Set 2 of 3 done · next: set 3" shows from the second set on.
+- "Exercise 2 of 5" and the bar count the steps the person sees (`seen_by`), not all steps of the workout.
+- The reminder moment (vibration, beep) follows the rest target after the ±15 s change.
+- The finish question ("Hold the magic button to the right to finish.") now fits the navigation style: "Swipe …" for the instant button, "Tap Finish workout to finish." for the bar (asked by the owner, not in the spec).
+- The text of the Rest reminder dialog now says that the ring counts the rest down.
+- The beep has a gain of 0.2 so it does not click or startle.
