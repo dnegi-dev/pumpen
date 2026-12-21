@@ -19,6 +19,7 @@ pub mod muscle;
 pub mod person;
 pub mod plan;
 pub mod ports;
+pub mod progression;
 pub mod qr;
 pub mod record;
 pub mod settings;
