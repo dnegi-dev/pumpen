@@ -85,6 +85,8 @@ pub enum Screen {
     Summary(RecordId),
     /// The finished workouts by month, newest first, optionally of one person.
     History,
+    /// One person's weeks and months: calendar, totals and bars.
+    Trends,
     /// One finished workout: its summary, with sets that can be fixed and a way to remove it.
     WorkoutDetail(RecordId),
     /// The saved plans: open one or start a new one.

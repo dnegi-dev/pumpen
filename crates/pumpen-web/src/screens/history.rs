@@ -13,6 +13,7 @@ use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
 use pumpen_core::stats::{HistoryRow, history_rows};
+use pumpen_core::trends::{Period, PeriodKind};
 use pumpen_core::workout::Workout;
 use pumpen_ui::card::EmptyState;
 use pumpen_ui::input::Choice;
@@ -21,6 +22,7 @@ use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{PageTitle, Text};
 
 use super::summary::{WorkoutSummary, date_text, minutes_text};
+use super::trends::local_day;
 use crate::nav::{Nav, Screen, navigate};
 use crate::state::AppState;
 
@@ -42,6 +44,17 @@ const MONTHS: [&str; 12] = [
 thread_local! {
     /// The person History is filtered to, for the detail to open with them.
     static CHOSEN: RefCell<Option<RecordId>> = const { RefCell::new(None) };
+}
+
+/// The person History is filtered to, for Trends to open with them.
+pub(super) fn chosen_person() -> Option<RecordId> {
+    CHOSEN.with(|c| c.borrow().clone())
+}
+
+/// Opens the detail of a finished workout for `person`.
+pub(super) fn open_detail(person: Option<RecordId>, workout: RecordId) {
+    CHOSEN.with(|c| *c.borrow_mut() = person);
+    navigate(Screen::WorkoutDetail(workout));
 }
 
 /// The month of a moment in the phone's time zone as `(year, month index from 0)`.
@@ -66,6 +79,15 @@ const MONTHS_SHOWN: i64 = 3;
 /// Whether a workout of `month` is shown at first, `now_month` being the current month.
 fn is_recent(month: i64, now_month: i64) -> bool {
     month > now_month - MONTHS_SHOWN
+}
+
+/// `3 this week`, `1 this week`, `None this week`.
+fn week_count_text(count: usize) -> String {
+    if count == 0 {
+        "None this week".to_string()
+    } else {
+        format!("{count} this week")
+    }
 }
 
 /// What History reads once.
@@ -247,6 +269,26 @@ pub fn View() -> impl IntoView {
                 </MenuGroup>
             }
         });
+        let trends_row = (!rows.is_empty()).then(|| {
+            let week = Period::of(PeriodKind::Week, local_day(now));
+            let count = rows
+                .iter()
+                .filter(|r| week.contains(local_day(r.started_at)))
+                .count();
+            let filter_person = chosen_id.clone();
+            view! {
+                <MenuGroup>
+                    <MenuRow
+                        title="Trends"
+                        value=Signal::stored(week_count_text(count))
+                        on_press=Callback::new(move |()| {
+                            CHOSEN.with(|c| *c.borrow_mut() = filter_person.clone());
+                            navigate(Screen::Trends);
+                        })
+                    />
+                </MenuGroup>
+            }
+        });
         let body = if rows.is_empty() && running.is_none() {
             match chosen {
                 Some(person) => view! {
@@ -277,7 +319,7 @@ pub fn View() -> impl IntoView {
         };
         view! {
             <Stack gap=Gap::Large>
-                {chooser} {now_row} {body}
+                {chooser} {trends_row} {now_row} {body}
             </Stack>
         }
         .into_any()
@@ -310,6 +352,13 @@ pub fn Detail() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_week_count_reads_as_a_sentence() {
+        assert_eq!(week_count_text(0), "None this week");
+        assert_eq!(week_count_text(1), "1 this week");
+        assert_eq!(week_count_text(3), "3 this week");
+    }
 
     #[test]
     fn months_count_up_across_years() {
