@@ -45,4 +45,6 @@ Per chosen person, after the facts line and before the "Exercises" `Disclosure`,
 
 ## Deviations
 
-none
+- "Trained today" counts "Not set" as a row of its own before the five-row limit, so with six groups the fifth row is "Other".
+- The set table reflows to blocks in a container narrower than 22 em (the `Table` component's rule), so at 100 % on 390 px, inside the exercise card, it shows as stacked rows; at 50 % it shows as a table.
+- The week strip ring and the mark share one cell for this workout's day (marked and ringed).
