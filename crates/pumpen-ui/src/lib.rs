@@ -18,5 +18,6 @@ pub mod magic_button;
 pub mod menu;
 pub mod motion;
 pub mod style;
+pub mod swipe_row;
 pub mod text;
 pub mod wizard;

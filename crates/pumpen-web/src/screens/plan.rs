@@ -23,6 +23,7 @@ use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 use pumpen_ui::wizard::StepView;
 
@@ -779,6 +780,8 @@ fn pending_view(
 
 fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
     let clock = state.clock;
+    // The step a swipe asked to remove; nothing is removed before the dialog is confirmed.
+    let removing = RwSignal::new(None::<usize>);
     let rows = move || {
         let d = draft.get();
         let last = d.plan.steps.len().saturating_sub(1);
@@ -795,10 +798,16 @@ fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
                         })
                     })
                 };
+                let title = format!("{}. {}", i + 1, exercise_name(&d, s));
+                let subtitle = step_subtitle(&d, s);
                 view! {
+                    <SwipeRow
+                        label="Remove"
+                        on_swipe=Callback::new(move |()| removing.set(Some(i)))
+                    >
                     <ListItem
-                        title=format!("{}. {}", i + 1, exercise_name(&d, s))
-                        subtitle=step_subtitle(&d, s)
+                        title=title
+                        subtitle=subtitle
                         on_press=Callback::new(|()| {})
                     >
                         <Row gap=Gap::Small>
@@ -825,10 +834,36 @@ fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
                             />
                         </Row>
                     </ListItem>
+                    </SwipeRow>
                 }
             })
             .collect_view();
         view! { <List>{rows}</List> }
+    };
+    let remove_dialog = move || {
+        let i = removing.get()?;
+        let name = draft.with_untracked(|d| d.plan.steps.get(i).map(|s| exercise_name(d, s)))?;
+        let confirm = Callback::new(move |()| {
+            removing.set(None);
+            draft.update(|d| {
+                let _ = remove_step(&mut d.plan, i, &clock);
+            });
+        });
+        Some(view! {
+            <Dialog
+                title="Remove exercise?"
+                actions=vec![
+                    DialogAction::new(
+                        "Keep",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| removing.set(None)),
+                    ),
+                    DialogAction::new("Remove", ButtonVariant::Danger, confirm),
+                ]
+            >
+                <Text>{format!("{name} will be removed from the plan.")}</Text>
+            </Dialog>
+        })
     };
     view! {
         <Stack>
@@ -836,6 +871,7 @@ fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
                 "Move exercises up or down, or remove one. Tap Next to review."
             </Text>
             {rows}
+            {remove_dialog}
         </Stack>
     }
     .into_any()
