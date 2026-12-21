@@ -20,9 +20,9 @@ use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
     AppSettings, Load, NavStyle, NextOutcome, PrefillInput, REST_MAX_MS, REST_MIN_MS, RestLeft,
-    RestReminder, RestSound, Set as LoggedSet, WorkoutScreen, current_step, elapsed_ms,
-    finish_running, last_time, next_active, next_exercise, prefill, rest_left, rest_ms,
-    running_set, start_set, stop_set, update_values,
+    RestReminder, RestSound, RowToday, Set as LoggedSet, SetRow, WorkoutScreen, current_step,
+    elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill, rest_left, rest_ms,
+    resume_step, running_set, set_rows, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -39,6 +39,7 @@ use pumpen_core::workout::{Skip, Step, Workout};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
+use pumpen_ui::display::{Table, TableColumn};
 use pumpen_ui::feedback::{
     Banner, Dialog, DialogAction, ProgressRing, Segment, SegmentBar, SegmentState,
 };
@@ -366,7 +367,8 @@ fn seen_by(workout: &Workout, person: &RecordId, sets: &[LoggedSet], skips: &[Sk
 }
 
 /// The step `person` is on: the one of their running set, else the one they stay on after
-/// logging a set (`cursor`), else the first step they have neither logged nor skipped.
+/// logging a set (`cursor`), else the one they were in the middle of (`resume_step`, so a
+/// reload keeps the place), else the first step they have neither logged nor skipped.
 fn displayed_step(
     workout: &Workout,
     person: &RecordId,
@@ -381,6 +383,9 @@ fn displayed_step(
         && workout.steps.iter().any(|s| &s.id == cursor)
     {
         return Some(cursor.clone());
+    }
+    if let Some(step) = resume_step(workout, person, sets, skips) {
+        return Some(step);
     }
     let seen = seen_by(workout, person, sets, skips);
     current_step(&seen, person, sets, skips).map(|s| s.id.clone())
@@ -432,6 +437,16 @@ fn open_steps(d: &Data, person: &RecordId) -> Vec<Step> {
                     && k.step == step.id
             })
         })
+        .collect()
+}
+
+/// The steps `person` has a stopped set on, in workout order as they see it, without `except`.
+fn done_steps(d: &Data, person: &RecordId, except: &RecordId) -> Vec<Step> {
+    let wid = &d.workout.meta.id;
+    seen_by(&d.workout, person, &d.sets, &d.skips)
+        .steps
+        .into_iter()
+        .filter(|step| &step.id != except && !logged_on(&d.sets, wid, person, &step.id).is_empty())
         .collect()
 }
 
@@ -756,48 +771,6 @@ fn set_text(set: &LoggedSet, measure: Measure) -> String {
     }
 }
 
-/// The caption of last time: sets with the same load are joined (`60 kg × 10, 10, 8`),
-/// different loads are separated by `; `. A duration lists the times.
-fn last_time_text(sets: &[&LoggedSet], measure: Measure, date: Option<String>) -> String {
-    if sets.is_empty() {
-        return "First time".to_string();
-    }
-    let body = if measure == Measure::Duration {
-        sets.iter()
-            .map(|s| clock_text(elapsed_ms(s, Timestamp(0))))
-            .collect::<Vec<_>>()
-            .join(", ")
-    } else {
-        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        for set in sets {
-            let text = set_text(set, measure);
-            let (load, reps) = match text.split_once(" \u{d7} ") {
-                Some((load, reps)) => (load.to_string(), reps.to_string()),
-                None => (String::new(), text),
-            };
-            match groups.last_mut() {
-                Some((last, list)) if *last == load => list.push(reps),
-                _ => groups.push((load, vec![reps])),
-            }
-        }
-        groups
-            .into_iter()
-            .map(|(load, reps)| {
-                if load.is_empty() {
-                    reps.join(", ")
-                } else {
-                    format!("{load} \u{d7} {}", reps.join(", "))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
-    match date {
-        Some(date) => format!("Last time: {body} \u{b7} {date}"),
-        None => format!("Last time: {body}"),
-    }
-}
-
 /// What the status line under the carousel knows.
 struct Status<'a> {
     /// The number of the set that runs, if one runs.
@@ -854,15 +827,20 @@ fn finish_hint(style: NavStyle) -> &'static str {
 /// The one line that says what is going on: running, resting, or what comes next.
 fn status_text(s: &Status) -> String {
     if let Some(number) = s.running {
-        return format!("Set {number} running");
+        let extra = if number > s.target as usize {
+            " \u{b7} extra"
+        } else {
+            ""
+        };
+        return format!("Set {number}{extra} running");
     }
     if s.done > 0 && s.done >= s.target as usize {
-        let mut line = format!(
-            "{} of {} done \u{b7} {}",
-            s.done,
-            s.target,
-            more_hint(s.style)
-        );
+        let count = if s.done == s.target as usize {
+            format!("{} of {} done", s.done, s.target)
+        } else {
+            format!("{} sets done", s.done)
+        };
+        let mut line = format!("{count} \u{b7} {}", more_hint(s.style));
         if let Some(next) = s.next {
             line.push_str(" \u{b7} ");
             line.push_str(&next_hint(s.style, next));
@@ -911,6 +889,8 @@ fn rest_caption(ms: i64, reminder: RestReminder, adjust_ms: i64) -> String {
 
 /// What the ring under the carousel needs to know.
 struct RingInput {
+    /// The sets the step plans, to tell an extra set.
+    target: u32,
     /// Whether the person has a set in this workout; before the first there is no ring.
     has_sets: bool,
     /// How long the running set has run, with its number.
@@ -966,7 +946,11 @@ fn ring_spec(i: &RingInput) -> Option<RingSpec> {
                 fraction: None,
                 label: format!("Set {number}, {}", spoken_text(elapsed)),
                 value,
-                caption: format!("set {number}"),
+                caption: if number > i.target as usize {
+                    format!("set {number} \u{b7} extra")
+                } else {
+                    format!("set {number}")
+                },
                 done: false,
                 adjustable: false,
             },
@@ -1041,6 +1025,33 @@ fn segment_bar(
         segments,
         format!("Exercise {number} of {}, {done} done", steps.len()),
     )
+}
+
+/// The text of one cell of the Today column.
+fn today_text(today: &RowToday, measure: Measure, now: Timestamp) -> String {
+    match today {
+        RowToday::Done(set) => format!("{} \u{2713}", set_text(set, measure)),
+        RowToday::Running(set) => format!("running {}", clock_text(elapsed_ms(set, now))),
+        RowToday::Next => "next".to_string(),
+        RowToday::Later => "\u{2014}".to_string(),
+    }
+}
+
+/// The cells of the set table: Set, Last time, Today.
+fn table_cells(rows: &[SetRow], measure: Measure, now: Timestamp) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|row| {
+            let number = if row.extra {
+                format!("{} \u{b7} extra", row.number)
+            } else {
+                row.number.to_string()
+            };
+            let last = row
+                .last
+                .map_or_else(|| "\u{2014}".to_string(), |set| set_text(set, measure));
+            vec![number, last, today_text(&row.today, measure, now)]
+        })
+        .collect()
 }
 
 /// A setting value in words; a choice shows the name of its option.
@@ -1682,6 +1693,25 @@ impl Ctx {
     }
 
     /// Right: the next exercise for the selected person; a skip if they logged nothing here.
+    /// Puts the person on the first step they have neither logged nor skipped. The cursor is
+    /// set rather than cleared, because without one `resume_step` would bring them back to an
+    /// exercise they left before its target.
+    fn go_to_open(&self, person: &RecordId) {
+        let target = self.data.with_untracked(|d| {
+            let d = d.as_ref()?;
+            let seen = seen_by(&d.workout, person, &d.sets, &d.skips);
+            current_step(&seen, person, &d.sets, &d.skips).map(|s| s.id.clone())
+        });
+        self.cursor.update(|c| match target {
+            Some(id) => {
+                c.insert(person.clone(), id);
+            }
+            None => {
+                c.remove(person);
+            }
+        });
+    }
+
     fn next(&self) {
         self.message.set(None);
         if self.busy.get_untracked() {
@@ -1712,18 +1742,14 @@ impl Ctx {
                 self.say("That was the last exercise. Add a machine or finish the workout.");
                 return;
             }
-            self.cursor.update(|c| {
-                c.remove(&person);
-            });
+            self.go_to_open(&person);
             return;
         }
         let seen = seen_by(&data.workout, &person, &data.sets, &data.skips);
         // A step picked with "Do another first" is left without a skip: Next goes back to
         // the first open step.
         if current_step(&seen, &person, &data.sets, &data.skips).map(|s| &s.id) != Some(&step.id) {
-            self.cursor.update(|c| {
-                c.remove(&person);
-            });
+            self.go_to_open(&person);
             return;
         }
         let outcome = next_exercise(
@@ -1746,9 +1772,7 @@ impl Ctx {
                                     upsert(&mut d.skips, skip);
                                 }
                             });
-                            this.cursor.update(|c| {
-                                c.remove(&person);
-                            });
+                            this.go_to_open(&person);
                         }
                         Err(e) => this.say(format!("The skip could not be saved: {e}")),
                     }
@@ -1756,9 +1780,7 @@ impl Ctx {
                 });
             }
             NextOutcome::Moved => {
-                self.cursor.update(|c| {
-                    c.remove(&person);
-                });
+                self.go_to_open(&person);
             }
             NextOutcome::Finished => {
                 self.say("There is no exercise left. Add a machine or finish the workout.");
@@ -2695,6 +2717,7 @@ impl Ctx {
                 None
             };
             ring_spec(&RingInput {
+                target: step.target_sets,
                 has_sets: d
                     .sets
                     .iter()
@@ -2838,50 +2861,87 @@ impl Ctx {
         let load_field = load_field(measure, &weights, self.values());
         let (wid, person) = (&snap.data.workout.meta.id, snap.person.meta.id.clone());
         let last = last_time(&person, &step.exercise, wid, &snap.data.earlier_sets);
-        let date = last
+        // Last time sits in the table, its date in the table caption; the line under the name
+        // only says when there is none.
+        let last_date = last
             .iter()
             .filter_map(|s| s.stopped_at)
             .max()
-            .map(|t| date_text(t, self.state.clock.now()));
-        let last_text = last_time_text(&last, measure, date);
-        let others =
-            (snap.running.is_none() && open_steps(&snap.data, &person).len() > 1).then(|| {
-                let this = self.clone();
-                view! {
-                    <Button
-                        label="Do another first"
-                        variant=ButtonVariant::Plain
-                        on_press=Callback::new(move |()| this.other_open.set(true))
-                    />
+            .map(|t| format!("Last time: {}", date_text(t, self.state.clock.now())));
+        let first_time = last.is_empty().then(|| {
+            view! { <Text variant=TextVariant::Caption>"First time"</Text> }
+        });
+        let others = (snap.running.is_none()
+            && (open_steps(&snap.data, &person).len() > 1
+                || !done_steps(&snap.data, &person, &step.id).is_empty()))
+        .then(|| {
+            let this = self.clone();
+            view! {
+                <Button
+                    label="Go to exercise"
+                    variant=ButtonVariant::Plain
+                    on_press=Callback::new(move |()| this.other_open.set(true))
+                />
+            }
+        });
+        let table = {
+            let this = self.clone();
+            let (rows_c, step_id) = (self.clone(), step.id.clone());
+            let (person_rows, person_click) = (person.clone(), person.clone());
+            let columns = vec![
+                TableColumn {
+                    title: "Set".to_string(),
+                    numeric: false,
+                },
+                TableColumn {
+                    title: "Last time".to_string(),
+                    numeric: true,
+                },
+                TableColumn {
+                    title: "Today".to_string(),
+                    numeric: true,
+                },
+            ];
+            let step_click = step_id.clone();
+            let rows = Signal::derive(move || {
+                let now = rows_c.now.get();
+                rows_c.data.with(|d| {
+                    let Some(d) = d else {
+                        return Vec::new();
+                    };
+                    let wid = &d.workout.meta.id;
+                    let mut done = logged_on(&d.sets, wid, &person_rows, &step_id);
+                    done.sort_by_key(|s| s.stopped_at);
+                    let running =
+                        running_set(&d.sets, wid, &person_rows).filter(|s| s.step == step_id);
+                    let last = last_time(&person_rows, &step.exercise, wid, &d.earlier_sets);
+                    let target = d
+                        .workout
+                        .steps
+                        .iter()
+                        .find(|s| s.id == step_id)
+                        .map_or(0, |s| s.target_sets);
+                    table_cells(&set_rows(target, running, &done, &last), measure, now)
+                })
+            });
+            let on_row = Callback::new(move |index: usize| {
+                let id = this.data.with_untracked(|d| {
+                    let d = d.as_ref()?;
+                    let mut done =
+                        logged_on(&d.sets, &d.workout.meta.id, &person_click, &step_click);
+                    done.sort_by_key(|s| s.stopped_at);
+                    done.get(index).map(|s| s.meta.id.clone())
+                });
+                if let Some(id) = id {
+                    this.open_fix(&id, index + 1);
                 }
             });
-        let logged = {
-            let (this, step_id) = (self.clone(), step.id.clone());
-            move || {
-                this.data.with(|d| {
-                    let d = d.as_ref()?;
-                    let mut sets = logged_on(&d.sets, &d.workout.meta.id, &person, &step_id);
-                    sets.sort_by_key(|s| s.stopped_at);
-                    if sets.is_empty() {
-                        return None;
-                    }
-                    let rows = sets
-                        .iter()
-                        .enumerate()
-                        .map(|(i, set)| {
-                            let (open, id) = (this.clone(), set.meta.id.clone());
-                            view! {
-                                <MenuRow
-                                    title=(i + 1).to_string()
-                                    value=Signal::stored(set_text(set, measure))
-                                    chevron=false
-                                    on_press=Callback::new(move |()| open.open_fix(&id, i + 1))
-                                />
-                            }
-                        })
-                        .collect_view();
-                    Some(view! { <MenuGroup header="Logged">{rows}</MenuGroup> })
-                })
+            match last_date {
+                Some(date) => {
+                    view! { <Table columns=columns rows=rows caption=date on_row=on_row /> }
+                        .into_any()
+                }
+                None => view! { <Table columns=columns rows=rows on_row=on_row /> }.into_any(),
             }
         };
         view! {
@@ -2890,13 +2950,13 @@ impl Ctx {
                 <Text variant=TextVariant::Caption>{progress}</Text>
                 {instead}
                 <SegmentBar segments=segments label=segments_label />
-                <Text variant=TextVariant::Caption>{last_text}</Text>
+                {first_time}
                 {options}
                 {reps_field}
                 {load_field}
                 {fields}
+                {table}
                 {others}
-                {logged}
             </Stack>
         }
         .into_any()
@@ -3142,31 +3202,46 @@ impl Ctx {
         .into_any()
     }
 
-    /// The dialog that lists the other open steps of the selected person. Choosing one makes
-    /// it the person's current step; nothing is saved.
+    /// The dialog that lists the other open steps of the selected person, then the done ones.
+    /// Choosing one makes it the person's current step; nothing is saved.
     fn other_dialog(&self) -> Option<AnyView> {
         let snap = self.snap(false)?;
         let step = snap.step.clone()?;
         let person = snap.person.meta.id.clone();
-        let rows = open_steps(&snap.data, &person)
+        let wid = snap.data.workout.meta.id.clone();
+        let row = |s: Step, value: Option<String>| {
+            let (this, person, id) = (self.clone(), person.clone(), s.id.clone());
+            let title = exercise_name(&snap.data, &s.exercise);
+            let on_press = Callback::new(move |()| {
+                this.other_open.set(false);
+                this.cursor.update(|c| {
+                    c.insert(person.clone(), id.clone());
+                });
+            });
+            match value {
+                Some(value) => view! {
+                    <MenuRow title=title value=Signal::stored(value) chevron=false on_press=on_press />
+                }
+                .into_any(),
+                None => view! { <MenuRow title=title chevron=false on_press=on_press /> }.into_any(),
+            }
+        };
+        let open: Vec<AnyView> = open_steps(&snap.data, &person)
             .into_iter()
             .filter(|s| s.id != step.id)
+            .map(|s| row(s, None))
+            .collect();
+        let done: Vec<AnyView> = done_steps(&snap.data, &person, &step.id)
+            .into_iter()
             .map(|s| {
-                let (this, person, id) = (self.clone(), person.clone(), s.id.clone());
-                view! {
-                    <MenuRow
-                        title=exercise_name(&snap.data, &s.exercise)
-                        chevron=false
-                        on_press=Callback::new(move |()| {
-                            this.other_open.set(false);
-                            this.cursor.update(|c| {
-                                c.insert(person.clone(), id.clone());
-                            });
-                        })
-                    />
-                }
+                let count = logged_on(&snap.data.sets, &wid, &person, &s.id).len();
+                let value = format!("{count} of {}", s.target_sets);
+                row(s, Some(value))
             })
-            .collect_view();
+            .collect();
+        let open_group = (!open.is_empty()).then(|| view! { <MenuGroup>{open}</MenuGroup> });
+        let done_group =
+            (!done.is_empty()).then(|| view! { <MenuGroup header="Done">{done}</MenuGroup> });
         let cancel = {
             let this = self.clone();
             DialogAction::new(
@@ -3177,8 +3252,8 @@ impl Ctx {
         };
         Some(
             view! {
-                <Dialog title="Do another first" actions=vec![cancel]>
-                    <MenuGroup>{rows}</MenuGroup>
+                <Dialog title="Go to exercise" actions=vec![cancel]>
+                    <Stack>{open_group}{done_group}</Stack>
                 </Dialog>
             }
             .into_any(),
@@ -3682,7 +3757,8 @@ mod tests {
 
     #[test]
     fn a_person_stays_on_the_step_they_logged_until_they_move_on() {
-        let w = workout(&["a"], 2);
+        let mut w = workout(&["a"], 2);
+        w.steps[0].target_sets = 1;
         let sets = vec![set(&w, "a", 0, 10, Some(20))];
         let at = displayed_step(&w, &id("a"), &sets, &[], None);
         assert_eq!(at, Some(w.steps[1].id.clone()));
@@ -3690,6 +3766,28 @@ mod tests {
         assert_eq!(
             displayed_step(&w, &id("a"), &sets, &[], Some(&stay)),
             Some(stay)
+        );
+    }
+
+    #[test]
+    fn a_reload_brings_the_person_back_to_an_unfinished_exercise() {
+        let w = workout(&["a"], 2);
+        let sets = vec![set(&w, "a", 0, 10, Some(20))];
+        // 1 of 3 sets done and no cursor: the same exercise again.
+        assert_eq!(
+            displayed_step(&w, &id("a"), &sets, &[], None),
+            Some(w.steps[0].id.clone())
+        );
+        // A skip of the exercise ends that.
+        let skip = Skip {
+            meta: RecordMeta::new(id("skip"), Timestamp(30)),
+            workout: w.meta.id.clone(),
+            person: id("a"),
+            step: w.steps[0].id.clone(),
+        };
+        assert_eq!(
+            displayed_step(&w, &id("a"), &sets, &[skip], None),
+            Some(w.steps[1].id.clone())
         );
     }
 
@@ -3716,6 +3814,8 @@ mod tests {
     #[test]
     fn a_late_joiner_starts_where_the_others_are() {
         let mut w = workout(&["a"], 3);
+        w.steps[0].target_sets = 1;
+        w.steps[1].target_sets = 1;
         let sets = vec![set(&w, "a", 0, 10, Some(20)), set(&w, "a", 1, 30, Some(40))];
         w.join(id("c"), &FixedClock::new(Timestamp(50))).unwrap();
         // The third person is not forced through the two exercises done before they came.
@@ -3795,46 +3895,42 @@ mod tests {
     }
 
     #[test]
-    fn last_time_joins_sets_with_the_same_load() {
-        let sets = [
+    fn the_set_table_puts_last_time_next_to_today() {
+        let last = [
             done_set(10, Some(60_000), None, 1),
             done_set(10, Some(60_000), None, 2),
             done_set(8, Some(60_000), None, 3),
         ];
-        let refs: Vec<&LoggedSet> = sets.iter().collect();
+        let last: Vec<&LoggedSet> = last.iter().collect();
+        let today = [done_set(10, Some(62_500), None, 1)];
+        let today: Vec<&LoggedSet> = today.iter().collect();
+        let rows = set_rows(3, None, &today, &last);
         assert_eq!(
-            last_time_text(&refs, Measure::Weight, Some("12 Dec".into())),
-            "Last time: 60 kg \u{d7} 10, 10, 8 \u{b7} 12 Dec"
+            table_cells(&rows, Measure::Weight, Timestamp(0)),
+            vec![
+                vec!["1", "60 kg \u{d7} 10", "62.5 kg \u{d7} 10 \u{2713}"],
+                vec!["2", "60 kg \u{d7} 10", "next"],
+                vec!["3", "60 kg \u{d7} 8", "\u{2014}"],
+            ]
         );
-        let mixed = [
-            done_set(10, Some(60_000), None, 1),
-            done_set(8, Some(62_500), None, 2),
+        let more = [
+            done_set(10, Some(62_500), None, 1),
+            done_set(10, Some(62_500), None, 2),
+            done_set(9, Some(62_500), None, 3),
+            done_set(8, Some(62_500), None, 4),
         ];
-        let refs: Vec<&LoggedSet> = mixed.iter().collect();
+        let more: Vec<&LoggedSet> = more.iter().collect();
+        let rows = set_rows(3, None, &more, &last);
+        let cells = table_cells(&rows, Measure::Weight, Timestamp(0));
         assert_eq!(
-            last_time_text(&refs, Measure::Weight, None),
-            "Last time: 60 kg \u{d7} 10; 62.5 kg \u{d7} 8"
+            cells[3],
+            vec!["4 \u{b7} extra", "\u{2014}", "62.5 kg \u{d7} 8 \u{2713}"]
         );
-    }
-
-    #[test]
-    fn last_time_of_levels_durations_and_nothing() {
-        let level = [done_set(12, None, Some(8), 1)];
-        let refs: Vec<&LoggedSet> = level.iter().collect();
-        assert_eq!(
-            last_time_text(&refs, Measure::Level, None),
-            "Last time: Level 8 \u{d7} 12"
-        );
-        let timed = [
-            done_set(1, None, None, 90_000),
-            done_set(1, None, None, 75_000),
-        ];
-        let refs: Vec<&LoggedSet> = timed.iter().collect();
-        assert_eq!(
-            last_time_text(&refs, Measure::Duration, None),
-            "Last time: 1:30, 1:15"
-        );
-        assert_eq!(last_time_text(&[], Measure::Weight, None), "First time");
+        let timed = [done_set(1, None, None, 90_000)];
+        let timed: Vec<&LoggedSet> = timed.iter().collect();
+        let rows = set_rows(2, None, &[], &timed);
+        let cells = table_cells(&rows, Measure::Duration, Timestamp(0));
+        assert_eq!(cells[0], vec!["1", "1:30", "next"]);
     }
 
     #[test]
@@ -3856,6 +3952,12 @@ mod tests {
             ..base
         };
         assert_eq!(status_text(&running), "Set 2 running");
+        let extra = Status {
+            running: Some(4),
+            done: 3,
+            ..base
+        };
+        assert_eq!(status_text(&extra), "Set 4 \u{b7} extra running");
         let rest = Status {
             done: 2,
             rest_ms: Some(84_000),
@@ -3897,6 +3999,11 @@ mod tests {
             ..bar
         };
         assert_eq!(status_text(&instant), "Swipe \u{2191} to start");
+        let more = Status { done: 4, ..bar };
+        assert_eq!(
+            status_text(&more),
+            "4 sets done \u{b7} Start set adds one more \u{b7} Next exercise: Curl"
+        );
         let done = Status { done: 3, ..bar };
         assert_eq!(
             status_text(&done),
@@ -3922,6 +4029,7 @@ mod tests {
 
     fn input() -> RingInput {
         RingInput {
+            target: 3,
             has_sets: true,
             running: None,
             last_ms: None,
@@ -3997,6 +4105,13 @@ mod tests {
             (off.value.as_str(), off.caption.as_str()),
             ("0:42", "set 3")
         );
+        let extra = ring_spec(&RingInput {
+            running: Some((42_000, 4)),
+            rest_ms: None,
+            ..input()
+        })
+        .unwrap();
+        assert_eq!(extra.caption, "set 4 \u{b7} extra");
         assert_eq!(off.fraction, None);
         assert!(!off.adjustable);
     }
