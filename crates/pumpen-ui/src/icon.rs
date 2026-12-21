@@ -19,7 +19,7 @@ pub const CSS: &str = r##"
 .pu-icon-large { width: 3rem; height: 3rem; }
 .pu-tile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
   flex: 1 1 auto;
   gap: var(--pu-space-3);
   margin: 0;
