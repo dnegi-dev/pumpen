@@ -37,4 +37,4 @@ The core lists every personal best a person set, oldest first, so the Trends scr
 
 ## Deviations
 
-none
+- Sets of removed workouts are ignored as well (they neither create nor block an event); a running workout counts as a live workout.

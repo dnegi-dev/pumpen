@@ -323,6 +323,142 @@ pub fn bests(
     out
 }
 
+/// A personal best in the history: the set that beat the person's earlier sets of an exercise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BestEvent {
+    pub workout: RecordId,
+    /// The workout's `started_at`.
+    pub at: Timestamp,
+    pub exercise: RecordId,
+    pub kind: BestKind,
+    pub set: RecordId,
+}
+
+/// Running maxima of the sets stopped so far, for one exercise.
+#[derive(Default)]
+struct Maxima {
+    count: usize,
+    weight: Option<i64>,
+    e1rm: Option<i64>,
+    level: Option<i64>,
+    longest: i64,
+}
+
+impl Maxima {
+    fn add(&mut self, set: &Set) {
+        self.count += 1;
+        self.weight = self.weight.max(set.weight.map(|w| i64::from(w.get())));
+        let e = set
+            .weight
+            .zip(set.reps)
+            .and_then(|(w, r)| e1rm(w, r))
+            .map(|g| i64::from(g.get()));
+        self.e1rm = self.e1rm.max(e);
+        self.level = self.level.max(set.level.map(|l| i64::from(l.get())));
+        self.longest = self.longest.max(set_time_ms(set));
+    }
+}
+
+/// Every personal best of `person`, oldest workout first, at most one per workout and exercise
+/// with the summary's priority (heaviest weight before est. 1RM). "Earlier" are the live
+/// stopped sets of live workouts stopped before the workout started; the first workout with an
+/// exercise has no event. One pass per exercise over its sets sorted by time.
+pub fn best_events(
+    person: &RecordId,
+    workouts: &[Workout],
+    sets: &[Set],
+    exercises: &[Exercise],
+) -> Vec<BestEvent> {
+    let started = |id: &RecordId| {
+        workouts
+            .iter()
+            .find(|w| &w.meta.id == id && !w.meta.is_deleted())
+            .map(|w| w.started_at)
+    };
+    let mut by_exercise: Vec<(&RecordId, Vec<&Set>)> = Vec::new();
+    for s in sets
+        .iter()
+        .filter(|s| &s.person == person && is_live_stopped(s) && started(&s.workout).is_some())
+    {
+        match by_exercise.iter_mut().find(|(e, _)| *e == &s.exercise) {
+            Some((_, group)) => group.push(s),
+            None => by_exercise.push((&s.exercise, vec![s])),
+        }
+    }
+
+    let mut events = Vec::new();
+    for (exercise, mut group) in by_exercise {
+        let measure = exercises
+            .iter()
+            .find(|e| &e.meta.id == exercise)
+            .map_or(Measure::Weight, |e| e.measure);
+        group.sort_by_key(|s| s.stopped_at);
+        let mut sessions: Vec<(Timestamp, &RecordId)> = Vec::new();
+        for s in &group {
+            let at = started(&s.workout).unwrap_or_default();
+            if !sessions.iter().any(|(_, w)| *w == &s.workout) {
+                sessions.push((at, &s.workout));
+            }
+        }
+        sessions.sort();
+        let mut seen = Maxima::default();
+        let mut next = 0;
+        for (at, workout) in sessions {
+            while next < group.len() && group[next].stopped_at.is_some_and(|t| t < at) {
+                seen.add(group[next]);
+                next += 1;
+            }
+            if seen.count == 0 {
+                continue;
+            }
+            let now: Vec<&Set> = group
+                .iter()
+                .copied()
+                .filter(|s| &s.workout == workout)
+                .collect();
+            // The best of `now` by `key`, if its key is strictly above `old`.
+            let beat = |old: Option<i64>, key: &dyn Fn(&Set) -> Option<i64>| -> Option<RecordId> {
+                let top = now.iter().filter_map(|s| key(s)).max()?;
+                if old.is_some_and(|o| top <= o) {
+                    return None;
+                }
+                let tied: Vec<&Set> = now
+                    .iter()
+                    .copied()
+                    .filter(|s| key(s) == Some(top))
+                    .collect();
+                best_of(measure, &tied).map(|s| s.meta.id.clone())
+            };
+            let found = match measure {
+                Measure::Weight => beat(seen.weight, &|s| s.weight.map(|w| i64::from(w.get())))
+                    .map(|set| (BestKind::HeaviestWeight, set))
+                    .or_else(|| {
+                        beat(seen.e1rm, &|s| {
+                            let (w, r) = (s.weight?, s.reps?);
+                            e1rm(w, r).map(|g| i64::from(g.get()))
+                        })
+                        .map(|set| (BestKind::BestE1rm, set))
+                    }),
+                Measure::Level => beat(seen.level, &|s| s.level.map(|l| i64::from(l.get())))
+                    .map(|set| (BestKind::HighestLevel, set)),
+                Measure::Duration => beat(Some(seen.longest), &|s| Some(set_time_ms(s)))
+                    .map(|set| (BestKind::LongestSet, set)),
+            };
+            if let Some((kind, set)) = found {
+                events.push(BestEvent {
+                    workout: workout.clone(),
+                    at,
+                    exercise: exercise.clone(),
+                    kind,
+                    set,
+                });
+            }
+        }
+    }
+    events.sort_by(|a, b| (a.at, &a.workout, &a.exercise).cmp(&(b.at, &b.workout, &b.exercise)));
+    events
+}
+
 /// The most recent live ended workout with the same plan, started before this one, in which the
 /// person has a live stopped set. A workout without a plan has none.
 pub fn previous_workout<'a>(
@@ -1193,5 +1329,162 @@ mod tests {
             metrics_for(Measure::Duration),
             [Metric::LongestSet, Metric::TotalTime]
         );
+    }
+
+    fn event_fixture() -> (Vec<Workout>, Vec<Set>) {
+        let mut workouts = Vec::new();
+        let mut sets = Vec::new();
+        let mut seed: u64 = 12345;
+        let mut rnd = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for i in 0..10i64 {
+            let start = i * 10_000;
+            let wid = format!("w{i}");
+            workouts.push(workout(&wid, None, start, Some(start + 9000), &["a", "b"]));
+            for j in 0..4i64 {
+                let at = start + 100 + j * 1000;
+                let mut press = wset(
+                    &format!("p{i}{j}"),
+                    &wid,
+                    "a",
+                    (500 + rnd(6) * 25 + i as u64 * 10) as u32,
+                    1 + rnd(12) as u32,
+                    at,
+                );
+                if rnd(5) == 0 {
+                    press.meta.soft_delete(Timestamp(1));
+                }
+                sets.push(press);
+                let mut bike = set(
+                    &format!("b{i}{j}"),
+                    &wid,
+                    "a",
+                    "s3",
+                    "bike",
+                    at,
+                    Some(at + 50),
+                );
+                bike.level = Some(Level::new(3 + rnd(3) as u32 + i as u32 / 3));
+                sets.push(bike);
+                sets.push(set(
+                    &format!("k{i}{j}"),
+                    &wid,
+                    "a",
+                    "s2",
+                    "plank",
+                    at,
+                    Some(at + 20 + rnd(60) as i64 + i * 4),
+                ));
+                sets.push(wset(&format!("o{i}{j}"), &wid, "b", 900, 5, at));
+            }
+        }
+        (workouts, sets)
+    }
+
+    #[test]
+    fn best_events_agree_with_bests() {
+        let (workouts, sets) = event_fixture();
+        let got = best_events(&id("a"), &workouts, &sets, &exercises());
+        let mut expected = Vec::new();
+        for w in &workouts {
+            for ex in exercises() {
+                let this: Vec<Set> = sets
+                    .iter()
+                    .filter(|s| s.workout == w.meta.id && s.exercise == ex.meta.id)
+                    .cloned()
+                    .collect();
+                let earlier: Vec<Set> = sets
+                    .iter()
+                    .filter(|s| s.stopped_at.is_some_and(|t| t < w.started_at))
+                    .cloned()
+                    .collect();
+                if let Some(b) = bests(&id("a"), &ex.meta.id, ex.measure, &this, &earlier).first() {
+                    expected.push(BestEvent {
+                        workout: w.meta.id.clone(),
+                        at: w.started_at,
+                        exercise: ex.meta.id.clone(),
+                        kind: b.kind,
+                        set: b.set.clone(),
+                    });
+                }
+            }
+        }
+        assert!(expected.len() > 8, "{}", expected.len());
+        for kind in [
+            BestKind::HeaviestWeight,
+            BestKind::HighestLevel,
+            BestKind::LongestSet,
+        ] {
+            assert!(expected.iter().any(|e| e.kind == kind), "{kind:?}");
+        }
+        let key = |e: &BestEvent| (e.at, e.exercise.clone());
+        expected.sort_by_key(key);
+        let mut got_sorted = got.clone();
+        got_sorted.sort_by_key(key);
+        assert_eq!(got_sorted, expected);
+        assert!(got.windows(2).all(|p| p[0].at <= p[1].at));
+    }
+
+    #[test]
+    fn best_events_none_for_a_single_session() {
+        let w = workout("w", None, 0, Some(1000), &["a"]);
+        let sets = vec![wset("1", "w", "a", 800, 8, 100)];
+        assert!(best_events(&id("a"), &[w], &sets, &exercises()).is_empty());
+    }
+
+    #[test]
+    fn best_events_weight_beats_e1rm() {
+        let old = workout("old", None, 0, Some(1000), &["a"]);
+        let new = workout("new", None, 2000, Some(3000), &["a"]);
+        let sets = vec![
+            wset("e", "old", "a", 800, 6, 100),
+            wset("1", "new", "a", 825, 3, 2100),
+            wset("2", "new", "a", 800, 12, 2200),
+        ];
+        let got = best_events(&id("a"), &[old, new], &sets, &exercises());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, BestKind::HeaviestWeight);
+        assert_eq!(got[0].set, id("1"));
+        assert_eq!(got[0].at, Timestamp(2000));
+    }
+
+    #[test]
+    fn best_events_ignore_removed_records() {
+        let old = workout("old", None, 0, Some(1000), &["a"]);
+        let mut gone = workout("gone", None, 1500, Some(1800), &["a"]);
+        gone.meta.soft_delete(Timestamp(5));
+        let new = workout("new", None, 2000, Some(3000), &["a"]);
+        let mut removed_set = wset("x", "old", "a", 1000, 5, 100);
+        removed_set.meta.soft_delete(Timestamp(5));
+        let sets = vec![
+            wset("e", "old", "a", 800, 6, 200),
+            removed_set,
+            // A huge set in a removed workout must not block the new best.
+            wset("g", "gone", "a", 2000, 5, 1600),
+            wset("1", "new", "a", 825, 3, 2100),
+        ];
+        let got = best_events(&id("a"), &[old, gone, new], &sets, &exercises());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].workout, id("new"));
+    }
+
+    #[test]
+    fn best_events_ignore_other_people() {
+        let old = workout("old", None, 0, Some(1000), &["a", "b"]);
+        let new = workout("new", None, 2000, Some(3000), &["a", "b"]);
+        let sets = vec![
+            wset("e", "old", "a", 800, 6, 100),
+            wset("b1", "old", "b", 500, 6, 100),
+            wset("1", "new", "a", 700, 3, 2100),
+            wset("b2", "new", "b", 900, 3, 2100),
+        ];
+        assert!(best_events(&id("a"), &[old.clone(), new.clone()], &sets, &exercises()).is_empty());
+        let got = best_events(&id("b"), &[old, new], &sets, &exercises());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].set, id("b2"));
     }
 }
