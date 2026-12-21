@@ -40,4 +40,6 @@ Screens can show a month or week as a grid of days with marks, a small data tabl
 
 ## Deviations
 
-none
+- The day number of `CalendarGrid` shrinks with the grid width (`min(body size, 6.5cqw)`) and the day circle is capped at the cell width, so seven columns fit at 200 % on 390 px.
+- `StepNav` puts the label on its own line above the buttons in a container narrower than 22 em.
+- Calendar cells without `on_press` get `role="img"` so their `aria-label` is valid.

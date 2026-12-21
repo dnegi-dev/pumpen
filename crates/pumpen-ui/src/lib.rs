@@ -8,6 +8,7 @@ pub mod camera;
 pub mod card;
 pub mod carousel;
 pub mod chart;
+pub mod display;
 pub mod feedback;
 pub mod gesture;
 pub mod icon;
