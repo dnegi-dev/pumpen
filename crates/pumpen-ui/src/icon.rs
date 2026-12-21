@@ -74,6 +74,10 @@ pub const CSS: &str = r##"
   color: var(--pu-primary-fg);
   font-size: var(--pu-text-large);
   line-height: var(--pu-leading-large);
+  text-align: center;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-wrap: balance;
 }
 .pu-tile-wide .pu-icon {
   color: var(--pu-primary-fg);
@@ -301,5 +305,19 @@ mod tests {
     #[test]
     fn tiles_are_at_least_6rem_high() {
         assert!(CSS.contains("min-height: 6rem"));
+    }
+
+    #[test]
+    fn wide_tile_label_wraps_by_whole_words_and_stays_centred() {
+        let rule = CSS
+            .split(".pu-tile-wide {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(rule.contains("text-align: center"));
+        assert!(rule.contains("overflow-wrap: normal"));
+        assert!(rule.contains("word-break: normal"));
     }
 }

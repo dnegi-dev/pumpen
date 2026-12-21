@@ -79,7 +79,7 @@ pub(crate) fn PhotoField(
     });
     view! {
         <FileInput
-            label="Take or choose a photo (optional)"
+            label="Add a photo (optional)"
             accept="image/*"
             capture="user"
             on_file=on_file

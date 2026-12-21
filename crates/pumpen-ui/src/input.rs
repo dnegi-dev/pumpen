@@ -265,6 +265,7 @@ pub const CSS: &str = r##"
 }
 .pu-file {
   position: relative;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -281,6 +282,13 @@ pub const CSS: &str = r##"
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
+  padding-top: var(--pu-gap-s);
+  padding-bottom: var(--pu-gap-s);
+  text-align: center;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-wrap: balance;
 }
 "##;
 
@@ -635,7 +643,7 @@ pub fn FileInput(
 
 #[cfg(test)]
 mod tests {
-    use super::step_index;
+    use super::{CSS, step_index};
 
     #[test]
     fn steps_by_one() {
@@ -661,5 +669,18 @@ mod tests {
     fn an_empty_list_never_steps() {
         assert_eq!(step_index(None, 0, true), None);
         assert_eq!(step_index(Some(0), 0, false), None);
+    }
+
+    #[test]
+    fn file_label_is_centred_and_never_wider_than_the_page() {
+        let rule = CSS
+            .split(".pu-file-label {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(rule.contains("text-align: center"));
+        assert!(rule.contains("max-width: 100%"));
     }
 }

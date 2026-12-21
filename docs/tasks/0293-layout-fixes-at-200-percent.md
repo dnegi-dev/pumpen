@@ -38,4 +38,5 @@ Found by workers while checking other tasks, each in Chromium at 390 x 844:
 
 ## Deviations
 
-none
+- Criterion 3: at 200 % the label "Take or choose a photo (optional)" needs four lines at the button's font size, so two lines are not reachable by CSS alone. The label text in `PhotoField` is now "Add a photo (optional)" (two lines, centred, whole words). The button still offers the camera and the gallery.
+- Criterion 4: at 200 % the three buttons do not fit two per line (Up 119, Down 175, Remove 220 px against about 294 px of row), so they stack right-aligned on three lines inside the row. All are fully visible and the page does not scroll sideways. The fix is in `text.rs` (`.pu-list-item` and `.pu-list-trailing` wrap, and a `Row` inside the trailing area wraps).

@@ -105,8 +105,9 @@ h1.pu-heading {
 }
 .pu-list-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--pu-gap-m);
+  gap: var(--pu-gap-s) var(--pu-gap-m);
   min-width: 0;
   padding-right: var(--pu-pad);
   border-radius: var(--pu-radius-m);
@@ -115,7 +116,7 @@ h1.pu-heading {
 }
 .pu-list-main {
   box-sizing: border-box;
-  flex: 1 1 auto;
+  flex: 1 1 8rem;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -143,9 +144,19 @@ h1.pu-heading {
   font-variant-numeric: tabular-nums;
 }
 .pu-list-trailing {
-  flex: none;
+  flex: 0 1 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  gap: var(--pu-gap-s);
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.pu-list-trailing > .pu-row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 "##;
 
@@ -285,5 +296,32 @@ pub fn ListItem(
             </button>
             {trailing_view}
         </li>
+    }
+}
+
+#[cfg(test)]
+mod css_tests {
+    use super::CSS;
+
+    #[test]
+    fn list_row_wraps_its_trailing_buttons_inside_the_row() {
+        let item = CSS
+            .split(".pu-list-item {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(item.contains("flex-wrap: wrap"));
+        let trailing = CSS
+            .split(".pu-list-trailing {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(trailing.contains("flex-wrap: wrap"));
+        assert!(trailing.contains("margin-left: auto"));
+        assert!(CSS.contains(".pu-list-trailing > .pu-row {"));
     }
 }

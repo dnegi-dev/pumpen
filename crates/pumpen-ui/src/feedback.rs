@@ -13,15 +13,16 @@ pub const CSS: &str = r##"
 .pu-banner {
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--pu-gap-m);
+  gap: var(--pu-gap-s) var(--pu-gap-m);
   padding: var(--pu-gap-s) var(--pu-pad);
   border-radius: var(--pu-radius-m);
   background: var(--pu-surface-raised);
   box-shadow: inset 4px 0 0 var(--pu-accent), inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
 }
 .pu-banner-message {
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 .pu-dialog-layer {
@@ -488,5 +489,17 @@ mod tests {
         assert_eq!(SegmentState::Skipped.glyph(), "\u{2013}");
         assert_eq!(SegmentState::Open.glyph(), "");
         assert_eq!(SegmentState::Current.glyph(), "");
+    }
+
+    #[test]
+    fn banner_wraps_its_action_under_the_message() {
+        let rule = CSS
+            .split(".pu-banner {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(rule.contains("flex-wrap: wrap"));
     }
 }

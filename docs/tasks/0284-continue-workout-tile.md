@@ -34,6 +34,7 @@ While a workout is running, the hero tile on Home reads "Continue workout" and t
 
 ## Deviations
 
+- Criterion 7 was changed by task 0293: the tile label may use two lines at 200 % UI size, centred, whole words together and not clipped.
 - Criterion 7 is not met at 200 % UI size on 390 px: "Continue workout" wraps to two lines in the label. The label style lives in the shared `Tile` in `pumpen-ui` (`icon.rs`), which this task does not own, so it is left for a follow-up or a decision on the label.
 - `AppState` holds only the running workout's id, so `home.rs` reads the stored workouts (the read Home already makes for the history line) and takes the start time of the running one. `state.rs` is unchanged.
 - The clock time uses a small local helper in `home.rs`, as `workout.rs` and `trends.rs` do; their helpers are private, so they are not shared.
