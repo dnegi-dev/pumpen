@@ -30,19 +30,30 @@ pub const CSS: &str = r##"
   stroke: var(--pu-accent);
   stroke-width: 2;
 }
-.pu-chart-text {
-  fill: var(--pu-muted);
-  font-family: var(--pu-font);
-  font-size: var(--pu-text-caption);
+.pu-line-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pu-space-1);
 }
-.pu-chart-point-label {
-  fill: var(--pu-fg);
-  font-family: var(--pu-font);
+.pu-chart-label {
   font-size: var(--pu-text-caption);
-  font-weight: 700;
-  paint-order: stroke;
-  stroke: var(--pu-surface);
-  stroke-width: 3px;
+  line-height: var(--pu-leading-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--pu-muted);
+  overflow-wrap: anywhere;
+}
+.pu-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--pu-gap-s);
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--pu-muted);
+}
+.pu-chart-axis > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pu-stat {
   display: flex;
@@ -189,8 +200,6 @@ pub const CSS: &str = r##"
 
 /// Width of the chart's drawing box in SVG units; the svg scales to its container.
 const VIEW_WIDTH: f64 = 358.0;
-/// Space under the plot for the x labels.
-const LABEL_BAND: f64 = 24.0;
 /// Sideways padding so dots and their rings are not cut.
 const PAD_X: f64 = 8.0;
 
@@ -266,23 +275,21 @@ fn change_class(trend: Option<Trend>) -> &'static str {
     }
 }
 
-/// Where an emphasised label goes: anchor and position, kept inside the box.
-fn label_spot(x: f64, y: f64, plot_height: f64) -> (&'static str, f64, f64) {
-    let (anchor, lx) = if x > VIEW_WIDTH / 2.0 {
-        ("end", x - 10.0)
-    } else {
-        ("start", x + 10.0)
-    };
-    let ly = if y < 24.0 {
-        (y + 22.0).min(plot_height)
-    } else {
-        y - 10.0
-    };
-    (anchor, lx, ly)
+/// The labels of the emphasised points in the order of the points, joined by " · ". Points
+/// without a label are left out.
+fn emphasis_line(points: &[ChartPoint]) -> String {
+    points
+        .iter()
+        .filter(|p| p.emphasis && !p.label.is_empty())
+        .map(|p| p.label.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
-/// A line chart. `summary` is the text alternative (read aloud, the marks are hidden from it).
-/// `x_labels` are (first, last) under the plot, `y_labels` are (low, high) on the two grid lines.
+/// A line chart. `summary` is the text alternative (read aloud once; the label text is hidden from
+/// screen readers). The svg draws only marks: grid lines, line, dots and rings. All text is page
+/// text that wraps at any UI size: the high y label above the svg, the low y label, the x labels
+/// (first left, last right) and the labels of emphasised points (joined by " · ") below it.
 /// A single point is a dot without a line; no points draw nothing.
 #[component]
 pub fn LineChart(
@@ -292,9 +299,8 @@ pub fn LineChart(
     #[prop(into)] y_labels: Signal<(String, String)>,
     #[prop(default = 180)] height: u32,
 ) -> impl IntoView {
-    let total = height as f64;
-    let plot = (total - LABEL_BAND).max(40.0);
-    let view_box = format!("0 0 {VIEW_WIDTH} {height}");
+    let plot = (height as f64).max(40.0);
+    let view_box = format!("0 0 {VIEW_WIDTH} {plot}");
     let content = move || {
         let pts = points.get();
         if pts.is_empty() {
@@ -316,13 +322,9 @@ pub fn LineChart(
             .zip(spots.iter())
             .map(|(p, &(x, y))| {
                 if p.emphasis {
-                    let (anchor, lx, ly) = label_spot(x, y, plot);
                     view! {
                         <circle class="pu-chart-dot" cx=x cy=y r="6" />
                         <circle class="pu-chart-ring" cx=x cy=y r="9" />
-                        <text class="pu-chart-point-label" x=lx y=ly text-anchor=anchor>
-                            {p.label.clone()}
-                        </text>
                     }
                     .into_any()
                 } else {
@@ -330,32 +332,51 @@ pub fn LineChart(
                 }
             })
             .collect_view();
-        let (x_first, x_last) = x_labels.get();
-        let (y_low, y_high) = y_labels.get();
         Some(view! {
             <g aria-hidden="true">
                 <line class="pu-chart-grid" x1="0" x2=VIEW_WIDTH y1=top y2=top />
                 <line class="pu-chart-grid" x1="0" x2=VIEW_WIDTH y1=bottom y2=bottom />
-                <text class="pu-chart-text" x="0" y=top - 4.0>{y_high}</text>
-                <text class="pu-chart-text" x="0" y=bottom - 4.0>{y_low}</text>
-                <text class="pu-chart-text" x="0" y=total - 4.0>{x_first}</text>
-                <text class="pu-chart-text" x=VIEW_WIDTH y=total - 4.0 text-anchor="end">
-                    {x_last}
-                </text>
                 {line}
                 {marks}
             </g>
         })
     };
+    let labels_above = move || {
+        (!points.get().is_empty()).then(|| {
+            view! { <div class="pu-chart-label" aria-hidden="true">{y_labels.get().1}</div> }
+        })
+    };
+    let labels_below = move || {
+        let pts = points.get();
+        if pts.is_empty() {
+            return None;
+        }
+        let (x_first, x_last) = x_labels.get();
+        let emphasised = emphasis_line(&pts);
+        let emphasised = (!emphasised.is_empty())
+            .then(|| view! { <div class="pu-chart-label">{emphasised}</div> });
+        Some(view! {
+            <div class="pu-chart-label" aria-hidden="true">{y_labels.get().0}</div>
+            <div class="pu-chart-axis" aria-hidden="true">
+                <span>{x_first}</span>
+                <span>{x_last}</span>
+            </div>
+            <div aria-hidden="true">{emphasised}</div>
+        })
+    };
     view! {
-        <svg
-            class="pu-chart"
-            viewBox=view_box
-            role="img"
-            aria-label=move || summary.get()
-        >
-            {content}
-        </svg>
+        <div class="pu-line-chart">
+            {labels_above}
+            <svg
+                class="pu-chart"
+                viewBox=view_box
+                role="img"
+                aria-label=move || summary.get()
+            >
+                {content}
+            </svg>
+            {labels_below}
+        </div>
     }
 }
 
@@ -647,13 +668,29 @@ mod tests {
     }
 
     #[test]
-    fn emphasis_label_stays_inside_the_box() {
-        let (anchor, x, _) = label_spot(340.0, 100.0, 156.0);
-        assert_eq!(anchor, "end");
-        assert!(x < 340.0);
-        let (anchor, x, y) = label_spot(10.0, 5.0, 156.0);
-        assert_eq!(anchor, "start");
-        assert!(x > 10.0 && y > 5.0 && y <= 156.0);
+    fn emphasised_labels_are_joined_in_point_order() {
+        let mut best = pt(1.0, 80.0);
+        best.emphasis = true;
+        best.label = "Best 80 kg".into();
+        let mut newest = pt(3.0, 77.5);
+        newest.emphasis = true;
+        newest.label = "77.5 kg".into();
+        let plain = pt(2.0, 60.0);
+        assert_eq!(
+            emphasis_line(&[best.clone(), plain, newest]),
+            "Best 80 kg · 77.5 kg"
+        );
+        assert_eq!(emphasis_line(&[pt(1.0, 1.0)]), "");
+        assert_eq!(emphasis_line(&[]), "");
+    }
+
+    #[test]
+    fn line_chart_svg_has_no_text_element() {
+        let source = include_str!("chart.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains(concat!("<te", "xt")));
+        assert!(!CSS.contains(".pu-chart-text"));
+        assert!(!CSS.contains(".pu-chart-point-label"));
     }
 
     #[test]
