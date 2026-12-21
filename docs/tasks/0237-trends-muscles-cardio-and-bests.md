@@ -42,4 +42,7 @@ Per the design's sketch, for the chosen person and period:
 
 ## Deviations
 
-none
+- `set_text` is copied into `trends.rs` (it is private in `summary.rs`, which another task owns), with its `clock_text`.
+- The cardio change reads "Cardio 20 min · ↓ 20 min vs week before" in one line, with the same wording as the stats.
+- A muscle key that is neither built-in nor an own group is shown as its key.
+- `best_events` runs once per person in `load`, and `Loaded` also keeps all sets and exercises so period changes recompute from memory.

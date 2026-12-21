@@ -7,20 +7,26 @@ use std::rc::Rc;
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
+use pumpen_core::kinds::Measure;
 use pumpen_core::logging::Set as LoggedSet;
+use pumpen_core::muscle::{MuscleGroup, muscle_name};
 use pumpen_core::person::Person;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
+use pumpen_core::stats::{BestEvent, best_events};
 use pumpen_core::trends::{
-    Day, Period, PeriodKind, PeriodTotal, WorkoutFacts, periods_back, totals, workout_facts,
+    Day, Period, PeriodKind, PeriodTotal, WorkoutFacts, muscle_split, not_trained, periods_back,
+    totals, workout_facts,
 };
+use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::Workout;
 use pumpen_ui::card::EmptyState;
-use pumpen_ui::chart::{Bar, BarChart, Stat, Trend};
-use pumpen_ui::display::{CalendarCell, CalendarGrid, StepNav};
+use pumpen_ui::chart::{Bar, BarChart, BarItem, BarList, Stat, Trend};
+use pumpen_ui::display::{CalendarCell, CalendarGrid, StepNav, Table, TableColumn};
 use pumpen_ui::feedback::{Dialog, DialogAction};
 use pumpen_ui::input::Choice;
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
+use pumpen_ui::menu::Disclosure;
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
 use super::history::{chosen_person, open_detail};
@@ -146,6 +152,62 @@ fn workouts_text(n: u32) -> String {
     format!("{n} {}", if n == 1 { "workout" } else { "workouts" })
 }
 
+/// Milliseconds as `m:ss`.
+fn clock_text(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+/// One set as the owner reads it: `82.5 kg \u{d7} 3`, `Level 8 \u{d7} 12` or `1:30`.
+fn set_text(set: &LoggedSet, measure: Measure) -> String {
+    let reps = set.reps.map(|r| r.to_string());
+    let load = match measure {
+        Measure::Weight => set
+            .weight
+            .map(|w| format!("{}{NBSP}kg", format_kg_exact(w))),
+        Measure::Level => set.level.map(|l| format!("Level {}", l.get())),
+        Measure::Duration => {
+            let ms = set.stopped_at.map_or(0, |end| end.0 - set.started_at.0);
+            return clock_text(ms);
+        }
+    };
+    match (load, reps) {
+        (Some(load), Some(reps)) => format!("{load} \u{d7} {reps}"),
+        (Some(load), None) => load,
+        (None, Some(reps)) => format!("{reps} reps"),
+        (None, None) => String::new(),
+    }
+}
+
+/// `Cardio 1 h 20 min`, with the change against the period before for a past period:
+/// `Cardio 1 h 20 min \u{b7} \u{2191} 15 min vs week before`.
+fn cardio_line(current_ms: i64, previous_ms: i64, kind: PeriodKind, past: bool) -> String {
+    let mut line = format!("Cardio {}", duration_text(current_ms));
+    if past {
+        let (trend, size) = compare(current_ms / 60_000, previous_ms / 60_000);
+        let arrow = match trend {
+            Trend::Up => "\u{2191} ",
+            Trend::Down => "\u{2193} ",
+            Trend::Flat => "\u{2192} ",
+        };
+        line.push_str(&format!(
+            " \u{b7} {arrow}{}",
+            change_line(trend, duration_text(size * 60_000), kind)
+        ));
+    }
+    line
+}
+
+/// `Not trained: Calves, Hamstrings`.
+fn not_trained_line(names: &[String]) -> String {
+    format!("Not trained: {}", names.join(", "))
+}
+
+/// The name of a muscle key: built-in or own group, else the key.
+fn muscle_label(key: &str, own: &[MuscleGroup]) -> String {
+    muscle_name(key, own).map_or_else(|| key.to_string(), str::to_string)
+}
+
 /// What the bars show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Metric {
@@ -250,11 +312,16 @@ fn window_end(end: Period, selected: Period) -> Period {
 struct PersonFacts {
     person: Person,
     facts: Vec<WorkoutFacts>,
+    /// Every new best of the person, oldest first.
+    events: Vec<BestEvent>,
 }
 
 /// What Trends reads once.
 struct Loaded {
     people: Vec<PersonFacts>,
+    sets: Vec<LoggedSet>,
+    exercises: Vec<Exercise>,
+    own_muscles: Vec<MuscleGroup>,
 }
 
 async fn load(state: &AppState) -> Loaded {
@@ -273,15 +340,30 @@ async fn load(state: &AppState) -> Loaded {
         .list()
         .await
         .unwrap_or_default();
+    let own_muscles: Vec<MuscleGroup> = state
+        .repository::<MuscleGroup>()
+        .list()
+        .await
+        .unwrap_or_default();
     let people = state.people().list().await.unwrap_or_default();
     let people = people
         .into_iter()
         .filter_map(|person| {
             let facts = workout_facts(&person.meta.id, &workouts, &sets, &exercises, &local_day);
-            (!facts.is_empty()).then_some(PersonFacts { person, facts })
+            let events = best_events(&person.meta.id, &workouts, &sets, &exercises);
+            (!facts.is_empty()).then_some(PersonFacts {
+                person,
+                facts,
+                events,
+            })
         })
         .collect();
-    Loaded { people }
+    Loaded {
+        people,
+        sets,
+        exercises,
+        own_muscles,
+    }
 }
 
 /// The calendar cells of `period`.
@@ -331,6 +413,7 @@ pub fn View() -> impl IntoView {
     let end = RwSignal::new(Period::of(PeriodKind::Week, today));
     let metric = RwSignal::new(Metric::Workouts);
     let open_day: RwSignal<Option<Day>> = RwSignal::new(None);
+    let bests_open = RwSignal::new(false);
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -481,6 +564,76 @@ pub fn View() -> impl IntoView {
                 </Text>
             }
         });
+        // Cardio.
+        let cardio = (total.cardio_ms > 0).then(|| {
+            view! {
+                <Text>
+                    {cardio_line(total.cardio_ms, previous.cardio_ms, kind_now, !is_current)}
+                </Text>
+            }
+        });
+        // Muscles and what was left out.
+        let person_sets: Vec<LoggedSet> = data
+            .sets
+            .iter()
+            .filter(|s| s.person == person_id && sel.contains(local_day(s.started_at)))
+            .cloned()
+            .collect();
+        let split = muscle_split(&person_sets, &data.exercises);
+        let mut muscle_items: Vec<BarItem> = split
+            .groups
+            .iter()
+            .map(|(key, count)| BarItem {
+                label: muscle_label(key, &data.own_muscles),
+                value: f64::from(*count),
+                value_label: format!("{count} {}", if *count == 1 { "set" } else { "sets" }),
+            })
+            .collect();
+        if split.not_set > 0 {
+            muscle_items.push(BarItem {
+                label: "Not set".to_string(),
+                value: f64::from(split.not_set),
+                value_label: format!(
+                    "{} {}",
+                    split.not_set,
+                    if split.not_set == 1 { "set" } else { "sets" }
+                ),
+            });
+        }
+        let muscle_summary = format!(
+            "Sets per muscle group: {}",
+            muscle_items
+                .iter()
+                .map(|i| format!("{} {}", i.label, i.value_label))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let muscles = (!muscle_items.is_empty()).then(|| {
+            view! {
+                <Stack gap=Gap::Small>
+                    <Text variant=TextVariant::Caption>"Muscles"</Text>
+                    <BarList items=Signal::stored(muscle_items) summary=muscle_summary />
+                </Stack>
+            }
+        });
+        let left_out = if is_current {
+            Vec::new()
+        } else {
+            let own_sets: Vec<LoggedSet> = data
+                .sets
+                .iter()
+                .filter(|s| s.person == person_id)
+                .cloned()
+                .collect();
+            not_trained(&person_id, &own_sets, &data.exercises, sel, &local_day, 4)
+        };
+        let not_trained_view = (!left_out.is_empty()).then(|| {
+            let names: Vec<String> = left_out
+                .iter()
+                .map(|k| muscle_label(k, &data.own_muscles))
+                .collect();
+            view! { <Text>{not_trained_line(&names)}</Text> }
+        });
         // Bars.
         let periods = periods_back(window_end(end.get(), sel), BARS);
         let totals_all: Vec<PeriodTotal> = periods.iter().map(|p| totals(facts, *p)).collect();
@@ -531,6 +684,56 @@ pub fn View() -> impl IntoView {
             />
         };
         let bar_periods = periods.clone();
+        // New bests of the period.
+        let bests: Vec<&BestEvent> = entry
+            .events
+            .iter()
+            .filter(|e| sel.contains(local_day(e.at)))
+            .collect();
+        let bests_view = (!bests.is_empty()).then(|| {
+            let rows: Vec<Vec<String>> = bests
+                .iter()
+                .map(|e| {
+                    let exercise = data.exercises.iter().find(|x| x.meta.id == e.exercise);
+                    let best = exercise
+                        .zip(data.sets.iter().find(|s| s.meta.id == e.set))
+                        .map(|(x, set)| format!("\u{2605} {}", set_text(set, x.measure)))
+                        .unwrap_or_default();
+                    vec![
+                        day_text(local_day(e.at), false),
+                        exercise.map_or_else(String::new, |x| x.name.clone()),
+                        best,
+                    ]
+                })
+                .collect();
+            let workouts: Vec<RecordId> = bests.iter().map(|e| e.workout.clone()).collect();
+            let who = person_id.clone();
+            let label = format!("New bests ({})", bests.len());
+            view! {
+                <Disclosure label=label open=bests_open>
+                    {
+                        let rows = rows.clone();
+                        let workouts = workouts.clone();
+                        let who = who.clone();
+                        view! {
+                            <Table
+                                columns=vec![
+                                    TableColumn { title: "Date".to_string(), numeric: false },
+                                    TableColumn { title: "Exercise".to_string(), numeric: false },
+                                    TableColumn { title: "Best".to_string(), numeric: false },
+                                ]
+                                rows=Signal::stored(rows)
+                                on_row=Callback::new(move |i: usize| {
+                                    if let Some(id) = workouts.get(i) {
+                                        open_detail(Some(who.clone()), id.clone());
+                                    }
+                                })
+                            />
+                        }
+                    }
+                </Disclosure>
+            }
+        });
         let chart = view! {
             <Stack gap=Gap::Small>
                 <Text variant=TextVariant::Caption>
@@ -594,8 +797,7 @@ pub fn View() -> impl IntoView {
                 <PageTitle title="Trends" overline=overline />
                 {chooser} {kind_chooser} {nav}
                 <CalendarGrid header=header cells=Signal::stored(cells) />
-                {headline} {empty} {chart}
-                // 0237: the sections for muscles, cardio and bests go here.
+                {headline} {empty} {cardio} {muscles} {not_trained_view} {chart} {bests_view}
                 {dialog}
             </Stack>
         }
@@ -669,6 +871,31 @@ mod tests {
         assert_eq!(window_end(end, inside), end);
         let outside = periods_back(end, BARS + 1)[0];
         assert_eq!(window_end(end, outside), outside);
+    }
+
+    #[test]
+    fn the_cardio_line_compares_only_past_periods() {
+        let min = 60_000;
+        assert_eq!(
+            cardio_line(80 * min, 65 * min, PeriodKind::Week, false),
+            "Cardio 1\u{a0}h 20\u{a0}min"
+        );
+        assert_eq!(
+            cardio_line(80 * min, 65 * min, PeriodKind::Week, true),
+            "Cardio 1\u{a0}h 20\u{a0}min \u{b7} \u{2191} 15\u{a0}min vs week before"
+        );
+        assert_eq!(
+            cardio_line(20 * min, 20 * min, PeriodKind::Month, true),
+            "Cardio 20\u{a0}min \u{b7} \u{2192} same as month before"
+        );
+    }
+
+    #[test]
+    fn left_out_muscles_are_listed() {
+        let names = vec!["Calves".to_string(), "Hamstrings".to_string()];
+        assert_eq!(not_trained_line(&names), "Not trained: Calves, Hamstrings");
+        assert_eq!(muscle_label("chest", &[]), "Chest");
+        assert_eq!(muscle_label("gone", &[]), "gone");
     }
 
     #[test]
