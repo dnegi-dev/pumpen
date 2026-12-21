@@ -24,6 +24,7 @@ pub mod record;
 pub mod settings;
 pub mod stats;
 pub mod testing;
+pub mod trends;
 pub mod units;
 pub mod week_template;
 pub mod weights;

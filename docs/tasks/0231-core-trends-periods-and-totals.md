@@ -49,4 +49,7 @@ As the design's table "Pure functions in `pumpen-core`", without `best_events` (
 
 ## Deviations
 
-none
+- `WorkoutFacts` also carries `started_at` (used to order workouts of one day and for `position_in_period`).
+- `position_in_period` returns `Option<(u32, u32)>`: `None` when the workout is not in the period.
+- `not_trained` counts every muscle of an exercise (primary and secondary) as trained.
+- `workout_facts` and `muscle_split` take all sets and filter live and stopped themselves; `muscle_split` does not filter by person or period, the caller passes the sets it wants.
