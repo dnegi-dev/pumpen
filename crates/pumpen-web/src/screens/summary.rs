@@ -8,8 +8,9 @@ use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::Measure;
-use pumpen_core::logging::{Load, Set as LoggedSet, edit_stopped, remove_set};
+use pumpen_core::logging::{Load, Set as LoggedSet, edit_stopped, last_time, remove_set};
 use pumpen_core::machine::Machine;
+use pumpen_core::muscle::{MuscleGroup, muscle_name};
 use pumpen_core::person::Person;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
@@ -17,11 +18,15 @@ use pumpen_core::record::{RecordId, Timestamp};
 use pumpen_core::stats::{
     Change, Comparison, PersonSummary, Total, bests, compare, previous_workout, summarize,
 };
+use pumpen_core::trends::{
+    Day, Period, PeriodKind, muscle_split, position_in_period, totals, workout_facts,
+};
 use pumpen_core::units::{Grams, Level};
 use pumpen_core::weights::{WeightList, default_weights, format_kg, format_kg_exact, parse_kg};
 use pumpen_core::workout::{Skip, Workout};
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::chart::Stat;
+use pumpen_ui::chart::{BarItem, BarList, Stat};
+use pumpen_ui::display::{CalendarCell, CalendarGrid, Table, TableColumn};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::input::{Choice, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
@@ -92,6 +97,66 @@ fn clock_text(ms: i64) -> String {
 /// How long a workout or a person's part took: `52 min`.
 pub(crate) fn minutes_text(ms: i64) -> String {
     format!("{} min", ms.max(0) / 60_000)
+}
+
+/// A longer time: `1 h 40 min` above 59 minutes, else `40 min`.
+fn hours_text(ms: i64) -> String {
+    let minutes = ms.max(0) / 60_000;
+    if minutes > 59 {
+        format!("{} h {} min", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+/// The local calendar day of a moment in the phone's time zone.
+fn local_day(at: Timestamp) -> Day {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at.0 as f64));
+    Day::from_ymd(
+        date.get_full_year() as i32,
+        date.get_month() + 1,
+        date.get_date(),
+    )
+}
+
+/// Most rows of the muscle list; the rest is summed as "Other".
+const MUSCLE_ROWS: usize = 5;
+
+/// The rows of "Trained today": at most five, the rest summed as "Other". Empty with fewer than
+/// two groups. `rows` are (name, sets), most sets first.
+fn muscle_items(rows: Vec<(String, u32)>) -> Vec<BarItem> {
+    if rows.len() < 2 {
+        return Vec::new();
+    }
+    let item = |name: String, sets: u32| BarItem {
+        label: name,
+        value: f64::from(sets),
+        value_label: count_text(sets as usize, "set", "sets"),
+    };
+    let rest: u32 = rows.iter().skip(MUSCLE_ROWS).map(|r| r.1).sum();
+    let mut items: Vec<BarItem> = if rest > 0 {
+        rows.iter().take(MUSCLE_ROWS - 1)
+    } else {
+        rows.iter().take(MUSCLE_ROWS)
+    }
+    .map(|(name, sets)| item(name.clone(), *sets))
+    .collect();
+    if rest > 0 {
+        let other: u32 = rows.iter().skip(MUSCLE_ROWS - 1).map(|r| r.1).sum();
+        items.push(item("Other".to_string(), other));
+    }
+    items
+}
+
+/// The line under the week strip: `Workout 2 this week · 1 h 40 min` or, for an older week,
+/// `Workout 2 of 4 that week · 3 h 5 min`.
+fn week_text(position: u32, count: u32, current: bool, duration_ms: i64) -> String {
+    let time = hours_text(duration_ms);
+    if current {
+        format!("Workout {position} this week \u{b7} {time}")
+    } else {
+        format!("Workout {position} of {count} that week \u{b7} {time}")
+    }
 }
 
 /// `1 set`, `18 sets`.
@@ -498,6 +563,24 @@ struct ExerciseView {
     total: String,
     /// The change against last time, when there is a comparison.
     change: Option<String>,
+    /// Today's sets next to the compared ones.
+    table: SetTable,
+}
+
+/// The sets of an exercise today and in the compared workout.
+#[derive(Clone)]
+struct SetTable {
+    columns: Vec<TableColumn>,
+    rows: Vec<Vec<String>>,
+    caption: Option<String>,
+}
+
+/// The week strip and its line.
+#[derive(Clone)]
+struct WeekView {
+    caption: &'static str,
+    cells: Vec<CalendarCell>,
+    text: Option<String>,
 }
 
 /// Everything one person sees.
@@ -508,6 +591,9 @@ struct PersonView {
     headline: Option<String>,
     volume: Option<String>,
     facts: String,
+    muscles: Vec<BarItem>,
+    cardio: Option<String>,
+    week: WeekView,
     exercises: Vec<ExerciseView>,
 }
 
@@ -523,6 +609,8 @@ struct Loaded {
     sets: Vec<LoggedSet>,
     skips: Vec<Skip>,
     workouts: Vec<Workout>,
+    own_muscles: Vec<MuscleGroup>,
+    now: Timestamp,
 }
 
 async fn load(state: &AppState, id: &RecordId) -> Result<Loaded, String> {
@@ -570,10 +658,145 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Loaded, String> {
             .list()
             .await
             .unwrap_or_default(),
+        own_muscles: super::muscle_groups::load(state).await,
+        now: state.clock.now(),
         workout,
         plan,
         gym_name,
     })
+}
+
+/// The sets of `line` today next to the compared ones: those of `previous`, else last time.
+fn set_table(
+    data: &Loaded,
+    person: &RecordId,
+    line: &pumpen_core::stats::ExerciseLine,
+    today: &[&LoggedSet],
+    best: Option<&RecordId>,
+    previous: Option<&Workout>,
+    earlier: &[LoggedSet],
+) -> SetTable {
+    let wid = &data.workout.meta.id;
+    let from_previous: Vec<&LoggedSet> = previous.map_or_else(Vec::new, |w| {
+        let mut sets: Vec<&LoggedSet> = data
+            .sets
+            .iter()
+            .filter(|s| {
+                s.workout == w.meta.id
+                    && !s.meta.is_deleted()
+                    && s.stopped_at.is_some()
+                    && &s.person == person
+                    && s.exercise == line.exercise
+            })
+            .collect();
+        sets.sort_by_key(|s| s.stopped_at);
+        sets
+    });
+    let (compared, date) = if from_previous.is_empty() {
+        let sets = last_time(person, &line.exercise, wid, earlier);
+        let at = sets.first().map(|s| {
+            data.workouts
+                .iter()
+                .find(|w| w.meta.id == s.workout)
+                .map_or(s.started_at, |w| w.started_at)
+        });
+        (sets, at)
+    } else {
+        (from_previous, previous.map(|w| w.started_at))
+    };
+    let column = |title: String| TableColumn {
+        title,
+        numeric: false,
+    };
+    let (Some(date), false) = (date, compared.is_empty()) else {
+        return SetTable {
+            columns: vec![column("Set".into()), column("Today".into())],
+            rows: today
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    vec![
+                        set_number(i, Some(&s.meta.id) == best),
+                        set_text(s, line.measure),
+                    ]
+                })
+                .collect(),
+            caption: Some("First time".into()),
+        };
+    };
+    let rows = (0..today.len().max(compared.len()))
+        .map(|i| {
+            let side = |sets: &[&LoggedSet]| {
+                sets.get(i)
+                    .map_or_else(|| "\u{2013}".to_string(), |s| set_text(s, line.measure))
+            };
+            let starred = today.get(i).is_some_and(|s| Some(&s.meta.id) == best);
+            vec![set_number(i, starred), side(today), side(&compared)]
+        })
+        .collect();
+    SetTable {
+        columns: vec![
+            column("Set".into()),
+            column("Today".into()),
+            column(date_text(date, false)),
+        ],
+        rows,
+        caption: None,
+    }
+}
+
+/// The set number, with a star before it for the best set.
+fn set_number(index: usize, best: bool) -> String {
+    if best {
+        format!("\u{2605} {}", index + 1)
+    } else {
+        (index + 1).to_string()
+    }
+}
+
+/// The week of the workout with a mark on each day the person trained.
+fn week_view(data: &Loaded, person: &RecordId) -> WeekView {
+    let day = local_day(data.workout.started_at);
+    let week = Period::of(PeriodKind::Week, day);
+    let facts = workout_facts(
+        person,
+        &data.workouts,
+        &data.sets,
+        &data.exercises,
+        &local_day,
+    );
+    let current = week.contains(local_day(data.now));
+    let cells = (0..7)
+        .map(|i| {
+            let d = Day(week.first.0 + i);
+            let (_, month, date) = d.ymd();
+            let trained = facts.iter().any(|f| f.day == d);
+            let this = d == day;
+            let name = WEEKDAYS[(d.weekday() as usize + 1) % 7];
+            let mut label = format!("{name} {date} {}", MONTHS[(month as usize + 11) % 12]);
+            if this {
+                label.push_str(", this workout");
+            } else if trained {
+                label.push_str(", workout");
+            }
+            CalendarCell {
+                text: date.to_string(),
+                marked: trained,
+                ring: this,
+                muted: !trained && !this,
+                label,
+                on_press: None,
+            }
+        })
+        .collect();
+    let text = position_in_period(&facts, &data.workout.meta.id, week).map(|(position, count)| {
+        week_text(position, count, current, totals(&facts, week).duration_ms)
+    });
+    WeekView {
+        caption: if current { "This week" } else { "That week" },
+        cells,
+        text,
+    }
 }
 
 /// The summaries of all participants, in join order, as the owner reads them.
@@ -610,6 +833,34 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                     .find(|s| s.person == id)?;
                 Some(compare(&summary, &before, &data.sets))
             });
+            let split = muscle_split(
+                &this_sets
+                    .iter()
+                    .filter(|s| s.person == id)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                &data.exercises,
+            );
+            let mut muscle_rows: Vec<(String, u32)> = split
+                .groups
+                .iter()
+                .map(|(key, n)| {
+                    (
+                        muscle_name(key, &data.own_muscles)
+                            .unwrap_or(key)
+                            .to_string(),
+                        *n,
+                    )
+                })
+                .collect();
+            if split.not_set > 0 {
+                muscle_rows.push(("Not set".to_string(), split.not_set));
+                muscle_rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+            }
+            let muscles = muscle_items(muscle_rows);
+            let cardio =
+                (split.cardio_ms > 0).then(|| format!("Cardio {}", hours_text(split.cardio_ms)));
+            let week = week_view(data, &id);
             let mut new_bests = 0;
             let mut first_times = 0;
             let exercises = summary
@@ -631,6 +882,16 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                         .or_else(|| found.first().map(|b| &b.set))
                         .and_then(|set| this_sets.iter().find(|s| &s.meta.id == set));
                     let text = shown.map_or_else(String::new, |s| set_text(s, line.measure));
+                    let today = sets_of(data, &id, &line.exercise);
+                    let table = set_table(
+                        data,
+                        &id,
+                        line,
+                        &today,
+                        shown.map(|s| &s.meta.id),
+                        previous,
+                        &earlier,
+                    );
                     let change =
                         comparison
                             .as_ref()
@@ -651,6 +912,7 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                         },
                         total: total_text(line.total),
                         change,
+                        table,
                     }
                 })
                 .collect();
@@ -677,6 +939,9 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 headline: headline_text(new_bests, first_times),
                 volume,
                 facts: facts_text(&summary),
+                muscles,
+                cardio,
+                week,
                 exercises,
             };
             (id, view)
@@ -995,9 +1260,35 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
         let volume = view
             .volume
             .map(|text| view! { <Text variant=TextVariant::Large>{text}</Text> });
+        let muscles = (!view.muscles.is_empty()).then(|| {
+            let summary = view
+                .muscles
+                .iter()
+                .map(|m| format!("{} {}", m.label, m.value_label))
+                .collect::<Vec<_>>()
+                .join(", ");
+            view! {
+                <Stack>
+                    <Text variant=TextVariant::Caption>"Trained today"</Text>
+                    <BarList items=Signal::stored(view.muscles.clone()) summary=summary />
+                </Stack>
+            }
+        });
+        let cardio = view.cardio.map(|text| view! { <Text>{text}</Text> });
+        let week = view.week;
+        let week_line = week.text.map(|text| view! { <Text>{text}</Text> });
+        let week_header: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            .iter()
+            .map(|d| d.to_string())
+            .collect();
         Some(view! {
             <Stack>
-                {headline} {volume} <Text>{view.facts}</Text>
+                {headline} {volume} <Text>{view.facts}</Text> {muscles} {cardio}
+                <Stack>
+                    <Text variant=TextVariant::Caption>{week.caption}</Text>
+                    <CalendarGrid header=week_header cells=Signal::stored(week.cells) />
+                    {week_line}
+                </Stack>
                 <Disclosure label="Exercises" open=open>
                     {exercises
                         .iter()
@@ -1026,6 +1317,23 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
                                         })
                                     />
                                     {change}
+                                    {match e.table.caption {
+                                        Some(caption) => view! {
+                                            <Table
+                                                columns=e.table.columns
+                                                rows=Signal::stored(e.table.rows)
+                                                caption=caption
+                                            />
+                                        }
+                                        .into_any(),
+                                        None => view! {
+                                            <Table
+                                                columns=e.table.columns
+                                                rows=Signal::stored(e.table.rows)
+                                            />
+                                        }
+                                        .into_any(),
+                                    }}
                                 </MenuGroup>
                             }
                         })
@@ -1200,5 +1508,54 @@ mod tests {
             facts_text(&summary),
             "5 of 6 exercises \u{b7} 18 sets \u{b7} 48 min, 1 skipped"
         );
+    }
+
+    #[test]
+    fn long_times_say_hours_above_59_minutes() {
+        assert_eq!(hours_text(40 * 60_000), "40 min");
+        assert_eq!(hours_text(59 * 60_000), "59 min");
+        assert_eq!(hours_text(60 * 60_000), "1 h 0 min");
+        assert_eq!(hours_text(100 * 60_000), "1 h 40 min");
+        assert_eq!(hours_text(-5), "0 min");
+    }
+
+    #[test]
+    fn the_muscle_list_shows_five_rows_and_sums_the_rest() {
+        let row = |name: &str, n: u32| (name.to_string(), n);
+        assert!(muscle_items(vec![row("Chest", 8)]).is_empty());
+        let items = muscle_items(vec![row("Chest", 8), row("Triceps", 1)]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].value_label, "8 sets");
+        assert_eq!(items[1].value_label, "1 set");
+        let many = muscle_items(
+            (0..7)
+                .map(|i| row(&format!("M{i}"), 10 - i))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(many.len(), 5);
+        assert_eq!(many[4].label, "Other");
+        // 7 rows: 10,9,8,7,6,5,4 -> first four kept, the last three summed.
+        assert_eq!(many[4].value_label, "15 sets");
+        let five = muscle_items((0..5).map(|i| row("M", 5 - i)).collect());
+        assert_eq!(five.len(), 5);
+        assert_ne!(five[4].label, "Other");
+    }
+
+    #[test]
+    fn the_week_line_names_the_position() {
+        assert_eq!(
+            week_text(2, 3, true, 100 * 60_000),
+            "Workout 2 this week \u{b7} 1 h 40 min"
+        );
+        assert_eq!(
+            week_text(2, 4, false, 185 * 60_000),
+            "Workout 2 of 4 that week \u{b7} 3 h 5 min"
+        );
+    }
+
+    #[test]
+    fn the_best_set_number_has_a_star() {
+        assert_eq!(set_number(1, false), "2");
+        assert_eq!(set_number(1, true), "\u{2605} 2");
     }
 }
