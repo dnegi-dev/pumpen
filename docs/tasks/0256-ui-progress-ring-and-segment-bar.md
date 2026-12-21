@@ -40,4 +40,5 @@ Screens can show how much of a time is used up as a ring with words in its centr
 
 ## Deviations
 
-none
+- The ring's text sizes are capped by the ring width (`min(token, 20cqw)` / `min(token, 11cqw)`) so the value and caption stay inside the ring at 200 %.
+- Segments have no 0.75 rem minimum width: with 15 segments at 200 % on 390 px they shrink to about 14 px so they stay in one row (at 100 % they are 20 px).

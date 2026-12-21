@@ -93,6 +93,95 @@ pub const CSS: &str = r##"
     transition-delay: 0s;
   }
 }
+.pu-ring {
+  position: relative;
+  width: min(9rem, 60vw);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  container-type: inline-size;
+  color: var(--pu-fg);
+}
+.pu-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.pu-ring-track {
+  fill: none;
+  stroke: var(--pu-border);
+  stroke-width: 9;
+}
+.pu-ring-arc {
+  fill: none;
+  stroke: var(--pu-accent);
+  stroke-width: 9;
+  stroke-linecap: butt;
+  transition: stroke-dasharray 300ms linear;
+}
+.pu-ring-text {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16%;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+.pu-ring-value {
+  font-size: min(var(--pu-text-large), 20cqw);
+  line-height: var(--pu-leading-large);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pu-ring-caption {
+  font-size: min(var(--pu-text-caption), 11cqw);
+  line-height: var(--pu-leading-caption);
+  color: var(--pu-muted);
+}
+.pu-segments-wrap {
+  container-type: inline-size;
+  width: 100%;
+  padding-top: 0.25rem;
+}
+.pu-segments {
+  display: flex;
+  gap: 0.25rem;
+  width: 100%;
+}
+.pu-segment {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 0.375rem;
+  border: 1px solid var(--pu-muted);
+  font-size: min(0.875rem, 4.5cqw);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--pu-fg);
+}
+.pu-segment-done {
+  background: var(--pu-accent);
+  border-color: var(--pu-accent);
+  color: var(--pu-accent-fg);
+}
+.pu-segment-current {
+  border: 3px solid var(--pu-accent);
+  transform: translateY(-0.25rem);
+}
+.pu-segment-skipped {
+  border-style: dashed;
+  color: var(--pu-muted);
+}
 "##;
 
 /// A message with an optional action button. Its `on_action` runs when the action is tapped.
@@ -216,9 +305,127 @@ pub fn Toast(
     }
 }
 
+/// Circumference of the ring's circle (radius 45 in a 100 x 100 box).
+const RING_LENGTH: f64 = 2.0 * std::f64::consts::PI * 45.0;
+/// Above this many segments the glyphs inside them are hidden.
+const MAX_GLYPH_SEGMENTS: usize = 12;
+
+/// Dash and gap of the ring's arc for a fraction. The fraction is clamped to 0.0 ..= 1.0; `None`
+/// (or an invalid number) gives no arc.
+pub fn ring_dash(fraction: Option<f64>) -> (f64, f64) {
+    let f = fraction
+        .filter(|f| f.is_finite())
+        .map_or(0.0, |f| f.clamp(0.0, 1.0));
+    let dash = f * RING_LENGTH;
+    (dash, RING_LENGTH - dash)
+}
+
+/// A ring that fills clockwise from 12 o'clock with words in its centre. `fraction` `None` shows
+/// only the track; `done` shows a full ring and a check mark before the value. `label` is read by
+/// assistive technology (the ring is an image, not a live region).
+#[component]
+pub fn ProgressRing(
+    #[prop(into)] fraction: Signal<Option<f64>>,
+    #[prop(into)] value: Signal<String>,
+    #[prop(into)] caption: Signal<String>,
+    #[prop(into)] done: Signal<bool>,
+    #[prop(into)] label: Signal<String>,
+) -> impl IntoView {
+    let dash = move || {
+        let (dash, gap) = ring_dash(if done.get() {
+            Some(1.0)
+        } else {
+            fraction.get()
+        });
+        format!("{dash:.2} {gap:.2}")
+    };
+    view! {
+        <div class="pu-ring" role="img" aria-label=move || label.get()>
+            <svg class="pu-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="pu-ring-track" cx="50" cy="50" r="45" />
+                <circle class="pu-ring-arc" cx="50" cy="50" r="45" stroke-dasharray=dash />
+            </svg>
+            <div class="pu-ring-text" aria-hidden="true">
+                <div class="pu-ring-value">
+                    {move || if done.get() { format!("\u{2713} {}", value.get()) } else { value.get() }}
+                </div>
+                <div class="pu-ring-caption">{move || caption.get()}</div>
+            </div>
+        </div>
+    }
+}
+
+/// State of one segment of a `SegmentBar`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SegmentState {
+    /// Finished: filled, with a check mark.
+    Done,
+    /// The one in progress: thick outline, raised.
+    Current,
+    /// Not reached yet: thin outline.
+    Open,
+    /// Left out: dashed outline with a dash.
+    Skipped,
+}
+
+impl SegmentState {
+    fn class(self) -> &'static str {
+        match self {
+            SegmentState::Done => "pu-segment pu-segment-done",
+            SegmentState::Current => "pu-segment pu-segment-current",
+            SegmentState::Open => "pu-segment pu-segment-open",
+            SegmentState::Skipped => "pu-segment pu-segment-skipped",
+        }
+    }
+
+    /// The glyph inside a segment of this state, if any.
+    fn glyph(self) -> &'static str {
+        match self {
+            SegmentState::Done => "\u{2713}",
+            SegmentState::Skipped => "\u{2013}",
+            _ => "",
+        }
+    }
+}
+
+/// One segment of a `SegmentBar`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub state: SegmentState,
+}
+
+/// Whether segments show their glyphs: only up to 12 segments.
+fn shows_glyphs(count: usize) -> bool {
+    count <= MAX_GLYPH_SEGMENTS
+}
+
+/// A row of equal segments that shows how far through a list of steps someone is. The segments
+/// are hidden from assistive technology; the bar is one image with the `label`.
+#[component]
+pub fn SegmentBar(
+    #[prop(into)] segments: Signal<Vec<Segment>>,
+    #[prop(into)] label: Signal<String>,
+) -> impl IntoView {
+    let items = move || {
+        let list = segments.get();
+        let glyphs = shows_glyphs(list.len());
+        list.into_iter()
+            .map(|segment| {
+                let glyph = if glyphs { segment.state.glyph() } else { "" };
+                view! { <div class=segment.state.class() aria-hidden="true">{glyph}</div> }
+            })
+            .collect_view()
+    };
+    view! {
+        <div class="pu-segments-wrap">
+            <div class="pu-segments" role="img" aria-label=move || label.get()>{items}</div>
+        </div>
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CSS;
+    use super::*;
 
     fn z_index_of(selector: &str) -> u32 {
         CSS.split(selector)
@@ -259,5 +466,27 @@ mod tests {
         for word in ["workout", "machine", "plan", "gym", "exercise", "backup"] {
             assert!(!code.contains(word), "domain word: {word}");
         }
+    }
+
+    #[test]
+    fn ring_dash_is_a_share_of_the_circumference() {
+        let (dash, gap) = ring_dash(Some(0.25));
+        assert!((dash - RING_LENGTH / 4.0).abs() < 1e-9);
+        assert!((dash + gap - RING_LENGTH).abs() < 1e-9);
+        assert_eq!(ring_dash(None).0, 0.0);
+        let (full, rest) = ring_dash(Some(1.4));
+        assert!((full - RING_LENGTH).abs() < 1e-9 && rest.abs() < 1e-9);
+        assert_eq!(ring_dash(Some(-1.0)).0, 0.0);
+        assert_eq!(ring_dash(Some(f64::NAN)).0, 0.0);
+    }
+
+    #[test]
+    fn segments_show_glyphs_only_up_to_twelve() {
+        assert!(shows_glyphs(12));
+        assert!(!shows_glyphs(13));
+        assert_eq!(SegmentState::Done.glyph(), "\u{2713}");
+        assert_eq!(SegmentState::Skipped.glyph(), "\u{2013}");
+        assert_eq!(SegmentState::Open.glyph(), "");
+        assert_eq!(SegmentState::Current.glyph(), "");
     }
 }
