@@ -5,6 +5,9 @@
 //! step is left; going back and returning edits the same record. The tap bar's Next and Back
 //! move between the steps (ADR 0012).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use leptos::prelude::*;
 use pumpen_core::geocode::{GeocodeError, may_request};
 use pumpen_core::gym::{GeoPoint, Gym};
@@ -96,6 +99,10 @@ struct Wizard {
     last_lookup: RwSignal<Option<u64>>,
     message: RwSignal<Option<String>>,
     busy: RwSignal<bool>,
+    /// Set once `finish` opened Home. The screen is then unmounted or about to be, so `run` must
+    /// not write `busy`: that write queues the bar's effects, which then run against signals the
+    /// unmount has disposed.
+    left: Arc<AtomicBool>,
 }
 
 impl Wizard {
@@ -119,6 +126,7 @@ impl Wizard {
             last_lookup: RwSignal::new(None),
             message: RwSignal::new(None),
             busy: RwSignal::new(false),
+            left: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -323,6 +331,7 @@ impl Wizard {
             None => None,
         };
         self.state.set_active_person(first);
+        self.left.store(true, Ordering::Relaxed);
         replace(Screen::Home);
     }
 
@@ -379,7 +388,9 @@ impl Wizard {
         let wizard = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
             action(wizard.clone()).await;
-            wizard.busy.set(false);
+            if !wizard.left.load(Ordering::Relaxed) {
+                wizard.busy.set(false);
+            }
         });
     }
 }
