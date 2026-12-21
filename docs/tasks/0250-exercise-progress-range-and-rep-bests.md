@@ -40,4 +40,6 @@ The Progress group of an exercise never opens on an empty chart after a pause, a
 
 ## Deviations
 
-none
+- `prog_range` became `RwSignal<Option<usize>>`: `None` until the owner picks a range, then `Some(index)`; this is how "once the owner picks" is kept while the hub is open.
+- The ★ marks the row whose workout is the person's newest session of the exercise (the last `session_points` entry).
+- No new unit test: the logic is in `range_with_data` and `rep_bests` (tested in 0248); the screen only maps and formats.

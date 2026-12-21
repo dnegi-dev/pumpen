@@ -18,12 +18,16 @@ use pumpen_core::person::{Person, validate_name};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
-use pumpen_core::stats::{Change, Metric, Range, headline, metrics_for, session_points, thin};
+use pumpen_core::stats::{
+    Change, Metric, Range, RepBest, headline, metrics_for, range_with_data, rep_bests,
+    session_points, thin,
+};
 use pumpen_core::units::Grams;
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout_type::{self, WorkoutType};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::chart::{ChartPoint, LineChart, Stat, Trend};
+use pumpen_ui::display::{Table, TableColumn};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, TextField};
@@ -141,7 +145,7 @@ pub fn View() -> impl IntoView {
     let prog_sets: RwSignal<Option<Vec<LoggedSet>>> = RwSignal::new(None);
     let prog_people: RwSignal<Vec<Person>> = RwSignal::new(Vec::new());
     let prog_person: RwSignal<Option<RecordId>> = RwSignal::new(None);
-    let prog_range = RwSignal::new(0_usize);
+    let prog_range: RwSignal<Option<usize>> = RwSignal::new(None);
     let prog_metric = RwSignal::new(0_usize);
 
     {
@@ -1092,11 +1096,12 @@ fn Progress(
     sets: RwSignal<Option<Vec<LoggedSet>>>,
     people: RwSignal<Vec<Person>>,
     person: RwSignal<Option<RecordId>>,
-    range: RwSignal<usize>,
+    range: RwSignal<Option<usize>>,
     metric: RwSignal<usize>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let sessions_open = RwSignal::new(false);
+    let reps_open = RwSignal::new(false);
     let content = move || {
         let sets = sets.get()?;
         let measure = exercise.measure;
@@ -1141,11 +1146,20 @@ fn Progress(
         let sessions = session_points(&chosen, &exercise.meta.id, metrics[0], &sets, None);
         let single = sessions.len() < 2;
         let chosen_metric = metrics[metric.get().min(metrics.len() - 1)];
-        let (_, range_name, since_text) = RANGES[if single { 2 } else { range.get().min(2) }];
+        // Until the owner picks a range, the first one that holds two sessions.
+        let range_idx = range.get().map_or_else(
+            || match range_with_data(&chosen, &exercise.meta.id, &sets, now, 2) {
+                Range::Months3 => 0,
+                Range::Year => 1,
+                Range::All => 2,
+            },
+            |i| i.min(2),
+        );
+        let (_, range_name, since_text) = RANGES[if single { 2 } else { range_idx }];
         let since = if single {
             None
         } else {
-            RANGES[range.get().min(2)].0.since(now)
+            RANGES[range_idx].0.since(now)
         };
         let in_range: Vec<&LoggedSet> = mine
             .iter()
@@ -1198,12 +1212,12 @@ fn Progress(
                     }
                 };
                 Some(view! {
-                    <div>
+                    <Stack gap=Gap::Small>
                         {stat}
                         <Text variant=TextVariant::Caption>
                             "estimated one-rep max (Epley)"
                         </Text>
-                    </div>
+                    </Stack>
                 })
             })
             .flatten();
@@ -1286,12 +1300,12 @@ fn Progress(
             .map(|m| metric_name(*m).to_string())
             .collect();
         let metric_at = metrics.iter().position(|m| *m == chosen_metric);
-        let range_at = range.get().min(2);
+        let range_at = range_idx;
         let choices = view! {
             <Choice
                 options=Signal::stored(range_options)
                 selected=Signal::stored(Some(range_at))
-                on_select=Callback::new(move |i: usize| range.set(i))
+                on_select=Callback::new(move |i: usize| range.set(Some(i)))
             />
             <Choice
                 options=Signal::stored(metric_options)
@@ -1299,6 +1313,55 @@ fn Progress(
                 on_select=Callback::new(move |i: usize| metric.set(i))
             />
         };
+
+        // The best weight per rep count, for a weight exercise with two or more rep counts.
+        let newest_workout = sessions.last().map(|p| p.workout.clone());
+        let rep_rows: Vec<RepBest> = if measure == Measure::Weight {
+            rep_bests(&chosen, &exercise.meta.id, &sets, 12)
+        } else {
+            Vec::new()
+        };
+        let reps_view = (rep_rows.len() >= 2).then(|| {
+            let cells: Vec<Vec<String>> = rep_rows
+                .iter()
+                .map(|r| {
+                    let star = if Some(&r.workout) == newest_workout.as_ref() {
+                        " \u{2605}"
+                    } else {
+                        ""
+                    };
+                    vec![
+                        r.reps.to_string(),
+                        format!("{}{star}", kg_text(i64::from(r.weight.get()))),
+                        date_text(r.at, false),
+                    ]
+                })
+                .collect();
+            let workouts: Vec<RecordId> = rep_rows.iter().map(|r| r.workout.clone()).collect();
+            view! {
+                <Disclosure label="Best by reps" open=reps_open>
+                    {
+                        let cells = cells.clone();
+                        let workouts = workouts.clone();
+                        view! {
+                            <Table
+                                columns=vec![
+                                    TableColumn { title: "Reps".to_string(), numeric: true },
+                                    TableColumn { title: "Best".to_string(), numeric: true },
+                                    TableColumn { title: "Date".to_string(), numeric: false },
+                                ]
+                                rows=Signal::stored(cells)
+                                on_row=Callback::new(move |i: usize| {
+                                    if let Some(id) = workouts.get(i) {
+                                        navigate(Screen::WorkoutDetail(id.clone()));
+                                    }
+                                })
+                            />
+                        }
+                    }
+                </Disclosure>
+            }
+        });
 
         // Every session, newest first.
         let rows: Vec<(String, RecordId)> = sessions
@@ -1324,7 +1387,7 @@ fn Progress(
         Some(
             view! {
                 <Stack>
-                    {chooser} {headline_view} {chart} {empty} {choices}
+                    {chooser} {headline_view} {chart} {empty} {choices} {reps_view}
                     <Disclosure label=label open=sessions_open>
                         <MenuGroup>
                             {rows.with_value(|rows| {
