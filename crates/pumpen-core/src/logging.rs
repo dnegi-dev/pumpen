@@ -283,12 +283,12 @@ pub struct UiScale(u16);
 
 impl UiScale {
     /// The allowed percentages, smallest first.
-    pub const STEPS: [u16; 8] = [70, 85, 100, 115, 130, 150, 175, 200];
+    pub const STEPS: [u16; 10] = [50, 60, 70, 85, 100, 115, 130, 150, 175, 200];
     /// The default, 100 %.
     pub const DEFAULT_PERCENT: u16 = 100;
 
     /// The steps, smallest first.
-    pub fn steps() -> [UiScale; 8] {
+    pub fn steps() -> [UiScale; 10] {
         Self::STEPS.map(UiScale)
     }
 
@@ -308,7 +308,11 @@ impl UiScale {
 
     /// Position in [`UiScale::steps`].
     pub fn step_index(self) -> usize {
-        Self::STEPS.iter().position(|s| *s == self.0).unwrap_or(2)
+        Self::STEPS
+            .iter()
+            .position(|s| *s == self.0)
+            .or_else(|| Self::STEPS.iter().position(|s| *s == Self::DEFAULT_PERCENT))
+            .unwrap_or(0)
     }
 }
 
@@ -895,9 +899,11 @@ mod tests {
     #[test]
     fn ui_scale_steps_percent_and_clamped() {
         let steps: Vec<u16> = UiScale::steps().iter().map(|s| s.percent()).collect();
-        assert_eq!(steps, [70, 85, 100, 115, 130, 150, 175, 200]);
+        assert_eq!(steps, [50, 60, 70, 85, 100, 115, 130, 150, 175, 200]);
         assert_eq!(UiScale::default().percent(), 100);
-        assert_eq!(UiScale::clamped(0).percent(), 70);
+        assert_eq!(UiScale::clamped(0).percent(), 50);
+        assert_eq!(UiScale::clamped(55).percent(), 50);
+        assert_eq!(UiScale::clamped(65).percent(), 60);
         assert_eq!(UiScale::clamped(77).percent(), 70);
         assert_eq!(UiScale::clamped(78).percent(), 85);
         assert_eq!(UiScale::clamped(92).percent(), 85);
@@ -905,8 +911,8 @@ mod tests {
         assert_eq!(UiScale::clamped(120).percent(), 115);
         assert_eq!(UiScale::clamped(999).percent(), 200);
         assert_eq!(UiScale::clamped(160).percent(), 150);
-        assert_eq!(UiScale::default().step_index(), 2);
-        assert_eq!(UiScale::clamped(130).step_index(), 4);
+        assert_eq!(UiScale::default().step_index(), 4);
+        assert_eq!(UiScale::clamped(130).step_index(), 6);
         let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
         assert_eq!(old.backup_reminder, BackupReminder::Days7);
         let s: AppSettings =

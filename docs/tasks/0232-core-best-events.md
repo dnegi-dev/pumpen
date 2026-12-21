@@ -1,8 +1,8 @@
-# 0231 – Core: every new best over time
+# 0232 – Core: every new best over time
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
+| Issue | #232 |
 | Related | [0229 design](0229-tables-and-charts-design.md#b-trends-weeks-and-months), [0195](0195-core-workout-summary-and-bests.md), [0193 personal bests](0193-workout-flow-and-results-design.md#personal-bests) |
 
 ## Goal

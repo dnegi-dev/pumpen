@@ -1,8 +1,8 @@
-# 0233 – UI: calendar grid, table and step navigation
+# 0234 – UI: calendar grid, table and step navigation
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD |
+| Issue | #234 |
 | Related | [0229 design](0229-tables-and-charts-design.md#components-in-pumpen-ui), [0221](0221-backup-reminder-and-font-sizes.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md) |
 
 ## Goal

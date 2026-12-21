@@ -2,12 +2,12 @@
 
 | Field | Value |
 | --- | --- |
-| Issue | #TBD (design, no code) |
-| Related | [0193 design](0193-workout-flow-and-results-design.md), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0203](0203-exercise-progress-on-hub.md), [0198](0198-ui-line-chart-and-stat.md), [0140](0140-navigation-redesign.md), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0221](0221-backup-reminder-and-font-sizes.md), [0222](0222-scroll-hint-and-full-screen.md), [#218](https://github.com/dnegi-dev/pumpen/issues/218), [#227](https://github.com/dnegi-dev/pumpen/issues/227), [ADR 0005](../adr/0005-weights-as-integer-grams.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
+| Issue | — (design, no code) |
+| Related | [0247 design](0247-past-workouts-and-results-design.md) (reviews this design after market research: a tap on a bar selects its period; tasks 0248 to 0252 add more), [0193 design](0193-workout-flow-and-results-design.md), [0201](0201-workout-summary-screen.md), [0202](0202-history-list-and-detail.md), [0203](0203-exercise-progress-on-hub.md), [0198](0198-ui-line-chart-and-stat.md), [0140](0140-navigation-redesign.md), [0171](0171-core-muscle-groups-and-exercise-attributes.md), [0221](0221-backup-reminder-and-font-sizes.md), [0222](0222-scroll-hint-and-full-screen.md), [#218](https://github.com/dnegi-dev/pumpen/issues/218), [#227](https://github.com/dnegi-dev/pumpen/issues/227), [ADR 0005](../adr/0005-weights-as-integer-grams.md), [ADR 0010](../adr/0010-generic-ui-components-in-pumpen-ui.md), [ADR 0012](../adr/0012-tap-bar-outside-the-workout.md) |
 
 ## Goal
 
-The owner asked for "a few tables and charts for the end of every workout, and to see days, weeks and months". After this design is built he sees, at the end of a workout, what he trained today and where the workout sits in his week; and from History he opens one calm page that answers "how was this week (or month), and how does it compare to the weeks before". Nothing is added to Home. This task is the design only; tasks 0230 to 0236 implement it.
+The owner asked for "a few tables and charts for the end of every workout, and to see days, weeks and months". After this design is built he sees, at the end of a workout, what he trained today and where the workout sits in his week; and from History he opens one calm page that answers "how was this week (or month), and how does it compare to the weeks before". Nothing is added to Home. This task is the design only; tasks 0231 to 0237 implement it.
 
 ## What exists
 
@@ -165,15 +165,15 @@ All generic, no domain words ([ADR 0010](../adr/0010-generic-ui-components-in-pu
 
 | Component | Props | Module | Task |
 | --- | --- | --- | --- |
-| `BarList` | `items: Signal<Vec<BarItem>>` with `BarItem { label, value: f64, value_label }`; `summary: String` (text alternative) | `chart.rs` | 0232 |
-| `BarChart` | `bars: Signal<Vec<Bar>>` with `Bar { value: f64, selected: bool, partial: bool }`; `caption: Signal<String>`; `x_labels: Signal<(String, String)>`; `summary: Signal<String>`; `height: u32` (default 120) | `chart.rs` | 0232 |
-| `CalendarGrid` | `header: Vec<String>` (7 weekday letters); `cells: Signal<Vec<CalendarCell>>` with `CalendarCell { text, marked, ring, muted, label (aria), on_press: Option<Callback<()>> }` | `display.rs` (new) | 0233 |
-| `Table` | `columns: Vec<TableColumn>` with `TableColumn { title, numeric: bool }`; `rows: Signal<Vec<Vec<String>>>`; `caption: Option<String>`; `on_row: Option<Callback<usize>>` (the first cell becomes a button) | `display.rs` | 0233 |
-| `StepNav` | `label: Signal<String>`; `on_prev`, `on_next: Callback<()>`; `can_prev`, `can_next: Signal<bool>` (buttons at least 44 px, disabled when false) | `display.rs` | 0233 |
+| `BarList` | `items: Signal<Vec<BarItem>>` with `BarItem { label, value: f64, value_label }`; `summary: String` (text alternative) | `chart.rs` | 0233 |
+| `BarChart` | `bars: Signal<Vec<Bar>>` with `Bar { value: f64, selected: bool, partial: bool }`; `caption: Signal<String>`; `x_labels: Signal<(String, String)>`; `summary: Signal<String>`; `height: u32` (default 120) | `chart.rs` | 0233 |
+| `CalendarGrid` | `header: Vec<String>` (7 weekday letters); `cells: Signal<Vec<CalendarCell>>` with `CalendarCell { text, marked, ring, muted, label (aria), on_press: Option<Callback<()>> }` | `display.rs` (new) | 0234 |
+| `Table` | `columns: Vec<TableColumn>` with `TableColumn { title, numeric: bool }`; `rows: Signal<Vec<Vec<String>>>`; `caption: Option<String>`; `on_row: Option<Callback<usize>>` (the first cell becomes a button) | `display.rs` | 0234 |
+| `StepNav` | `label: Signal<String>`; `on_prev`, `on_next: Callback<()>`; `can_prev`, `can_next: Signal<bool>` (buttons at least 44 px, disabled when false) | `display.rs` | 0234 |
 
 ## Pure functions in `pumpen-core`
 
-New module `trends.rs` (task 0230) and one function in `stats.rs` (task 0231). Integer arithmetic (ADR 0005), no I/O, no browser.
+New module `trends.rs` (task 0231) and one function in `stats.rs` (task 0232). Integer arithmetic (ADR 0005), no I/O, no browser.
 
 **Local days.** The core works in UTC; weeks and months must follow the phone's clock. The web side passes a function `day_of: &dyn Fn(Timestamp) -> Day`, built from `js_sys::Date` (the local date of each timestamp, so daylight saving is right). Tests pass a UTC function and one with an offset.
 
@@ -214,20 +214,20 @@ Issue numbers are given when the owner creates the issues; the lead renumbers th
 
 | # | Title | Depends on | Files touched | Model |
 | --- | --- | --- | --- | --- |
-| [0230](0230-core-trends-periods-and-totals.md) | Core: local days, weeks, months and their totals | — | `pumpen-core/src/{trends.rs (new), lib.rs}` | Sonnet |
-| [0231](0231-core-best-events.md) | Core: every new best over time | — | `pumpen-core/src/stats.rs` | Sonnet |
-| [0232](0232-ui-bar-list-and-bar-chart.md) | UI: bar list and bar chart | — | `pumpen-ui/src/chart.rs` | Sonnet |
-| [0233](0233-ui-calendar-grid-table-and-step-nav.md) | UI: calendar grid, table and step navigation | — | `pumpen-ui/src/{display.rs (new), lib.rs, style.rs}` | Sonnet |
-| [0234](0234-summary-muscles-week-and-set-table.md) | Summary: trained today, this week, sets vs last time | 0230, 0232, 0233 | `pumpen-web/src/screens/summary.rs` | Sonnet |
-| [0235](0235-trends-screen-calendar-and-totals.md) | Trends screen: periods, calendar, totals and bars | 0230, 0232, 0233 | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/trends.rs (new), screens/history.rs}` | Sonnet |
-| [0236](0236-trends-muscles-cardio-and-bests.md) | Trends: muscles, cardio and new bests | 0235, 0231 | `pumpen-web/src/screens/trends.rs` | Sonnet |
+| [0231](0231-core-trends-periods-and-totals.md) | Core: local days, weeks, months and their totals | — | `pumpen-core/src/{trends.rs (new), lib.rs}` | Sonnet |
+| [0232](0232-core-best-events.md) | Core: every new best over time | — | `pumpen-core/src/stats.rs` | Sonnet |
+| [0233](0233-ui-bar-list-and-bar-chart.md) | UI: bar list and bar chart | — | `pumpen-ui/src/chart.rs` | Sonnet |
+| [0234](0234-ui-calendar-grid-table-and-step-nav.md) | UI: calendar grid, table and step navigation | — | `pumpen-ui/src/{display.rs (new), lib.rs, style.rs}` | Sonnet |
+| [0235](0235-summary-muscles-week-and-set-table.md) | Summary: trained today, this week, sets vs last time | 0231, 0233, 0234 | `pumpen-web/src/screens/summary.rs` | Sonnet |
+| [0236](0236-trends-screen-calendar-and-totals.md) | Trends screen: periods, calendar, totals and bars | 0231, 0233, 0234 | `pumpen-web/src/{nav.rs, app.rs, screens/mod.rs, screens/trends.rs (new), screens/history.rs}` | Sonnet |
+| [0237](0237-trends-muscles-cardio-and-bests.md) | Trends: muscles, cardio and new bests | 0236, 0232 | `pumpen-web/src/screens/trends.rs` | Sonnet |
 
 Order:
 
-- **Wave 1, in parallel:** 0230, 0231, 0232, 0233 (no shared file).
-- **Wave 2, in parallel:** 0234 and 0235 (no shared file; 0235 only reads `summary.rs`'s helpers).
-- **Wave 3:** 0236 after 0235 (same file `trends.rs`) and 0231.
-- Outside this set: `history.rs` is also named by [#218](https://github.com/dnegi-dev/pumpen/issues/218) if that is made a task; run it before or after 0235, not beside it. `summary.rs` is not touched by #221, #222, #226 or #227.
+- **Wave 1, in parallel:** 0231, 0232, 0233, 0234 (no shared file).
+- **Wave 2, in parallel:** 0235 and 0236 (no shared file; 0236 only reads `summary.rs`'s helpers).
+- **Wave 3:** 0237 after 0236 (same file `trends.rs`) and 0232.
+- Outside this set: `history.rs` is also named by [#218](https://github.com/dnegi-dev/pumpen/issues/218) if that is made a task; run it before or after 0236, not beside it. `summary.rs` is not touched by #221, #222, #226 or #227.
 
 ## Open questions
 
