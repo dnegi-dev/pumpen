@@ -43,4 +43,8 @@ Each set of an exercise is a row: last time's value next to today's, the next se
 
 ## Deviations
 
-none
+- **Next exercise sets the cursor instead of clearing it.** With `resume_step` in `displayed_step`, clearing the cursor after Next exercise (or after a skip) would bring the person back to an exercise left before its target. `go_to_open` puts the cursor on the first open step instead.
+- The date of last time moved from the removed "Last time: …" caption to the caption of the table ("Last time: Fri 18"); the line under the name says "First time" only when there is no last time.
+- Wording beyond the spec: the ring caption and the status line say "set 4 · extra" while an extra set runs, and "4 sets done" (not "4 of 3 done") once the target is passed.
+- The "Go to exercise" list keeps the open steps in an unnamed group above the group "Done".
+- Two existing tests (`a_person_stays_on_the_step_they_logged_until_they_move_on`, `a_late_joiner_starts_where_the_others_are`) now use a target of 1 set, because with `resume_step` an exercise below its target is shown again; a new test covers the reload case.
