@@ -202,7 +202,7 @@ pub fn suggest(input: SuggestInput<'_>) -> Option<Suggestion> {
     }
 
     let reps_of = |s: &&Set| s.reps.unwrap_or(0);
-    if working.len() as u32 >= target_sets && working.iter().all(|s| reps_of(&s) >= target_reps) {
+    if working.len() as u32 >= target_sets && working.iter().all(|s| reps_of(s) >= target_reps) {
         return Some(match step(working_load, true, list) {
             Some(load) => Suggestion {
                 load,
