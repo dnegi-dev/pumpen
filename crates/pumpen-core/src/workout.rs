@@ -24,6 +24,8 @@ pub enum WorkoutError {
     UnknownStep(RecordId),
     /// A target is below 1.
     ZeroTarget,
+    /// The step has live sets, so it cannot be removed.
+    StepHasSets(RecordId),
 }
 
 impl std::fmt::Display for WorkoutError {
@@ -43,6 +45,9 @@ impl std::fmt::Display for WorkoutError {
                 write!(f, "step {} is not part of this workout", s.as_str())
             }
             WorkoutError::ZeroTarget => f.write_str("targets must be at least 1"),
+            WorkoutError::StepHasSets(s) => {
+                write!(f, "step {} has sets and cannot be removed", s.as_str())
+            }
         }
     }
 }
@@ -180,6 +185,29 @@ impl Workout {
             target_reps: step.target_reps,
             replaces: None,
         });
+        self.meta.touch(clock.now());
+        Ok(())
+    }
+
+    /// Removes a step; the other steps keep their order. `sets` are the sets of the workout
+    /// (sets of other workouts and deleted sets are ignored). Errors if the workout has ended,
+    /// the step is not part of it, or the step has a live set.
+    pub fn remove_step(
+        &mut self,
+        step: &RecordId,
+        sets: &[Set],
+        clock: &dyn Clock,
+    ) -> Result<(), WorkoutError> {
+        self.ensure_running()?;
+        let index = self
+            .steps
+            .iter()
+            .position(|s| &s.id == step)
+            .ok_or_else(|| WorkoutError::UnknownStep(step.clone()))?;
+        if step_has_sets(sets, &self.meta.id, step) {
+            return Err(WorkoutError::StepHasSets(step.clone()));
+        }
+        self.steps.remove(index);
         self.meta.touch(clock.now());
         Ok(())
     }
@@ -342,6 +370,12 @@ pub fn skip(
         person: person.clone(),
         step: step.clone(),
     })
+}
+
+/// Whether `step` of `workout` has a live (not deleted) set in `sets`.
+pub fn step_has_sets(sets: &[Set], workout: &RecordId, step: &RecordId) -> bool {
+    sets.iter()
+        .any(|s| !s.meta.is_deleted() && &s.workout == workout && &s.step == step)
 }
 
 fn ensure_running(workout: &Workout) -> Result<(), WorkoutError> {
@@ -760,5 +794,74 @@ mod tests {
             .end_at(Timestamp(5), &FixedClock::new(Timestamp(7)))
             .unwrap();
         assert_eq!(early.ended_at, Some(Timestamp(100)));
+    }
+
+    fn set_of(workout: &str, step: &str, deleted: bool) -> Set {
+        let mut meta = RecordMeta::new(id("set-x"), Timestamp(5));
+        if deleted {
+            meta.deleted_at = Some(Timestamp(6));
+        }
+        Set {
+            meta,
+            workout: id(workout),
+            person: id("p"),
+            step: id(step),
+            exercise: id("e"),
+            machine: None,
+            reps: None,
+            weight: None,
+            level: None,
+            settings: Default::default(),
+            started_at: Timestamp(5),
+            stopped_at: None,
+        }
+    }
+
+    #[test]
+    fn remove_step_keeps_the_order_of_the_others() {
+        let plan = plan_with(vec![plan_step("a"), plan_step("b"), plan_step("c")]);
+        let (mut w, _) = start_with_group(Some(&plan), &[]);
+        let (b, clock) = (w.steps[1].id.clone(), FixedClock::new(Timestamp(200)));
+        w.remove_step(&b, &[], &clock).unwrap();
+        let names: Vec<_> = w.steps.iter().map(|s| s.exercise.as_str()).collect();
+        assert_eq!(names, ["a", "c"]);
+        assert_eq!(w.meta.updated_at, Timestamp(200));
+    }
+
+    #[test]
+    fn remove_step_refuses_unknown_steps_and_ended_workouts() {
+        let plan = plan_with(vec![plan_step("a")]);
+        let (mut w, _) = start_with_group(Some(&plan), &[]);
+        let clock = FixedClock::new(Timestamp(200));
+        assert_eq!(
+            w.remove_step(&id("nope"), &[], &clock),
+            Err(WorkoutError::UnknownStep(id("nope")))
+        );
+        let first = w.steps[0].id.clone();
+        w.end(&clock).unwrap();
+        assert_eq!(w.remove_step(&first, &[], &clock), Err(WorkoutError::Ended));
+        assert_eq!(w.steps.len(), 1);
+    }
+
+    #[test]
+    fn remove_step_refuses_a_step_with_live_sets_only() {
+        let plan = plan_with(vec![plan_step("a"), plan_step("b")]);
+        let (mut w, _) = start_with_group(Some(&plan), &[]);
+        let clock = FixedClock::new(Timestamp(200));
+        let (a, b) = (w.steps[0].id.clone(), w.steps[1].id.clone());
+        let wid = w.meta.id.as_str().to_string();
+        let sets = [
+            set_of(&wid, a.as_str(), false),
+            set_of(&wid, b.as_str(), true),
+            set_of("other-workout", b.as_str(), false),
+        ];
+        assert_eq!(
+            w.remove_step(&a, &sets, &clock),
+            Err(WorkoutError::StepHasSets(a.clone()))
+        );
+        assert!(step_has_sets(&sets, &w.meta.id, &a));
+        assert!(!step_has_sets(&sets, &w.meta.id, &b));
+        w.remove_step(&b, &sets, &clock).unwrap();
+        assert_eq!(w.steps.len(), 1);
     }
 }

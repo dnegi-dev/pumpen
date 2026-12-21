@@ -5,19 +5,20 @@
 
 use leptos::prelude::*;
 use pumpen_core::plan::Plan;
-use pumpen_core::ports::Repository;
+use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::week_template::TEMPLATES;
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::EmptyState;
-use pumpen_ui::feedback::Banner;
+use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
-use pumpen_ui::text::{PageTitle, Text};
+use pumpen_ui::swipe_row::SwipeRow;
+use pumpen_ui::text::{ButtonVariant, PageTitle, Text};
 
 use super::{plan, workout_types};
-use crate::nav::{Screen, history_back, navigate, use_bar};
+use crate::nav::{Screen, history_back, navigate, show_toast, use_bar};
 use crate::state::AppState;
 
 /// "1 exercise" or "5 exercises".
@@ -50,12 +51,15 @@ pub fn View() -> impl IntoView {
     let plans: RwSignal<Option<Vec<Plan>>> = RwSignal::new(None);
     let error = RwSignal::new(None::<String>);
     let own_types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
+    // The plan a swipe asked to delete; nothing is deleted before the dialog is confirmed.
+    let deleting = RwSignal::new(None::<Plan>);
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             own_types.set(workout_types::load(&state).await);
         });
     }
+    let delete_state = state.clone();
     wasm_bindgen_futures::spawn_local(async move {
         match state.repository::<Plan>().list().await {
             Ok(list) => plans.set(Some(sorted(list))),
@@ -73,6 +77,46 @@ pub fn View() -> impl IntoView {
         Signal::derive(|| Some(history_back())),
         Signal::derive(move || Some(BarAction::new("New plan", new_plan))),
     );
+    let delete_dialog = move || {
+        let target = deleting.get()?;
+        let confirm = {
+            let state = delete_state.clone();
+            let target = target.clone();
+            Callback::new(move |()| {
+                deleting.set(None);
+                let (state, id) = (state.clone(), target.meta.id.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let now = state.clock.now();
+                    match state.repository::<Plan>().soft_delete(&id, now).await {
+                        Ok(()) => {
+                            plans.update(|list| {
+                                if let Some(list) = list {
+                                    list.retain(|p| p.meta.id != id);
+                                }
+                            });
+                            show_toast("Plan deleted");
+                        }
+                        Err(e) => error.set(Some(format!("Could not delete: {e}"))),
+                    }
+                });
+            })
+        };
+        Some(view! {
+            <Dialog
+                title="Delete plan?"
+                actions=vec![
+                    DialogAction::new(
+                        "Keep",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| deleting.set(None)),
+                    ),
+                    DialogAction::new("Delete", ButtonVariant::Danger, confirm),
+                ]
+            >
+                <Text>{format!("{} will be removed from the plan list.", target.name)}</Text>
+            </Dialog>
+        })
+    };
     view! {
         <Page scroll=true>
             <Stack gap=Gap::Large>
@@ -107,21 +151,32 @@ pub fn View() -> impl IntoView {
                                     row_summary(saved.steps.len(), name)
                                 });
                                 let title = saved.name.clone();
+                                let assist = format!("Delete plan {}", saved.name);
+                                let to_delete = saved.clone();
                                 view! {
-                                    <MenuRow
-                                        title=title
-                                        value=Signal::stored(value)
-                                        on_press=Callback::new(move |()| {
-                                            plan::start_with(saved.clone());
-                                            navigate(Screen::PlanWizard);
+                                    <SwipeRow
+                                        label="Delete"
+                                        assist_label=assist
+                                        on_swipe=Callback::new(move |()| {
+                                            deleting.set(Some(to_delete.clone()))
                                         })
-                                    />
+                                    >
+                                        <MenuRow
+                                            title=title
+                                            value=Signal::stored(value)
+                                            on_press=Callback::new(move |()| {
+                                                plan::start_with(saved.clone());
+                                                navigate(Screen::PlanWizard);
+                                            })
+                                        />
+                                    </SwipeRow>
                                 }
                             })
                             .collect_view();
                         view! { <MenuGroup>{rows}</MenuGroup> }.into_any()
                     }
                 }}
+                {delete_dialog}
             </Stack>
         </Page>
     }

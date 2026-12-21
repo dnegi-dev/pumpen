@@ -43,4 +43,9 @@ The owner can delete an entry from a list by swiping its row sideways: a step of
 
 ## Deviations
 
-none
+- The plans list had no delete of its own (the red "Delete plan" row sits in the plan wizard, and stays). A swipe on a plan row therefore opens the same "Delete plan?" dialog on the list and calls `soft_delete`, then shows the toast "Plan deleted".
+- `Workout::remove_step(step, sets, clock)` takes the sets of the workout, because the "has sets" rule needs them. A new error `WorkoutError::StepHasSets` and a pure `step_has_sets` carry that rule. A step counts as having sets when any person has a live set on it, so every step in the "Done" group of the list is blocked.
+- A swipe on a blocked row shows the note "{exercise} has sets. Delete them first." as a banner inside the "Go to exercise" dialog, because the page banner is hidden behind the dialog.
+- The component takes `assist_label` for the hidden button. The plan step rows pass none, since they keep their visible "Remove" button; plans and workout steps pass one ("Delete plan {name}", "Remove {exercise}").
+- The wrapper is a `div` with `role="presentation"` between the `ul` and the `li` of a plan step, so the row stays a list item for screen readers.
+- Not fixed: at 200 % UI size the plan's order step already scrolls sideways before this task, because its Up, Down and Remove buttons do not fit next to the title. The swipe does not change that.

@@ -30,6 +30,7 @@ pub fn stylesheet() -> String {
     css.push_str(crate::card::CSS);
     css.push_str(crate::menu::CSS);
     css.push_str(crate::motion::CSS);
+    css.push_str(crate::swipe_row::CSS);
     css
 }
 
