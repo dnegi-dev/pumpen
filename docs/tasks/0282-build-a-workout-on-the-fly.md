@@ -44,4 +44,10 @@ When the owner starts a workout without a plan, they can build it while training
 
 ## Deviations
 
-none
+- **Route for "New machine".** Two new `IdentifyIntent` values: `PickNew` opens the identify screen on the existing "Make a new machine" form (the form of the link step, now without a code to link), and `PickScan` opens it with the camera already running. Both hand the machine back like `Pick`. "Machine number" uses `Pick`, "My machines" uses `PickRegistered`.
+- **Go to exercise** now shows whenever no set runs, also with one step, so "Add" is reachable. The add rows are a `MenuGroup` "Add" at its end (no chevrons in the dialog, so words do not break at 200 %).
+- **Sets and reps from the last session.** The number of stopped sets of the last session and the reps of its first stopped set (a step's own target is not stored on a set). Without history 3 x 10.
+- **A picked machine fills the current step** only when that step has no machine and no set and the machine already has its exercise; otherwise (and always for a step with a machine) a new step is added. The "Add a machine" of a step without a machine and "It is here: scan it" keep their old behaviour.
+- **Duplicate rule** is `Workout::step_for` (same exercise and same machine, or none). The message "Already in this workout." is the banner.
+- Pure rules with tests are in `pumpen-core/src/workout.rs`: `Workout::step_for`, `targets_from_last`, `free_exercises`.
+- Checked in Chromium (390x844): bar, instant and held style at 100 % and 200 %; empty workout, all five choices (scan only up to the photo step, the headless browser has no camera), the same machine and the same free exercise twice, a machine with two exercises, adding while another step is current. Not checked: a real camera scan, and held moves on the identify screen (the number lookup was used in the bar style).

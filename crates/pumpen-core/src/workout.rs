@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::exercise::Exercise;
+use crate::kinds::ExerciseKind;
 use crate::logging::Set;
 use crate::plan::{Plan, PlanStep};
 use crate::ports::{Clock, IdSource};
@@ -210,6 +212,13 @@ impl Workout {
         Ok(())
     }
 
+    /// The step that already trains `exercise` on `machine` (`None` for no machine), if any.
+    pub fn step_for(&self, exercise: &RecordId, machine: Option<&RecordId>) -> Option<&Step> {
+        self.steps
+            .iter()
+            .find(|s| &s.exercise == exercise && s.machine.as_ref() == machine)
+    }
+
     /// Adds a person as an active participant. Errors if the person is already active.
     /// After leaving, a person may join again, which creates a second entry.
     pub fn join(&mut self, person: RecordId, clock: &dyn Clock) -> Result<(), WorkoutError> {
@@ -377,10 +386,114 @@ fn ensure_running(workout: &Workout) -> Result<(), WorkoutError> {
     }
 }
 
+/// The targets of a step added during a workout: the number of sets of the last session and
+/// the reps of its first set (at least 1 each), else `default` (sets, reps). `last` is the
+/// stopped sets of the person and exercise in their most recent other workout.
+pub fn targets_from_last(last: &[&Set], default: (u32, u32)) -> (u32, u32) {
+    if last.is_empty() {
+        return default;
+    }
+    let sets = u32::try_from(last.len()).unwrap_or(u32::MAX).max(1);
+    let reps = last
+        .iter()
+        .find_map(|s| s.reps)
+        .filter(|r| *r >= 1)
+        .unwrap_or(default.1);
+    (sets, reps)
+}
+
+/// The exercises that can be added without a machine: live ones whose kind is not Machine.
+pub fn free_exercises(exercises: &[Exercise]) -> Vec<&Exercise> {
+    exercises
+        .iter()
+        .filter(|e| !e.meta.is_deleted() && e.kind != ExerciseKind::Machine)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{FixedClock, SeqIdSource};
+
+    fn done_set(reps: Option<u32>, at: i64) -> Set {
+        Set {
+            meta: RecordMeta::new(id(&format!("set-{at}")), Timestamp(at)),
+            workout: id("old"),
+            person: id("p"),
+            step: id("s"),
+            exercise: id("e"),
+            machine: None,
+            reps,
+            weight: None,
+            level: None,
+            settings: Default::default(),
+            started_at: Timestamp(at),
+            stopped_at: Some(Timestamp(at + 1)),
+        }
+    }
+
+    #[test]
+    fn an_added_step_starts_with_the_sets_of_the_last_session() {
+        let sets = [done_set(Some(8), 1), done_set(Some(6), 2)];
+        let last: Vec<&Set> = sets.iter().collect();
+        assert_eq!(targets_from_last(&last, (3, 10)), (2, 8));
+        assert_eq!(targets_from_last(&[], (3, 10)), (3, 10));
+        let zero = [done_set(Some(0), 1)];
+        let last: Vec<&Set> = zero.iter().collect();
+        assert_eq!(targets_from_last(&last, (3, 10)), (1, 10));
+        let none = [done_set(None, 1)];
+        let last: Vec<&Set> = none.iter().collect();
+        assert_eq!(targets_from_last(&last, (3, 10)), (1, 10));
+    }
+
+    #[test]
+    fn a_step_is_found_by_exercise_and_machine() {
+        let (ids, clock) = (SeqIdSource::new(), FixedClock::new(Timestamp(1)));
+        let mut w = Workout::start(id("gym-1"), None, &[], &[], &ids, &clock);
+        let step = |e: &str, m: Option<&str>| PlanStep {
+            exercise: id(e),
+            machine: m.map(id),
+            target_sets: 3,
+            target_reps: 10,
+        };
+        w.add_step(step("press", Some("m1")), &ids, &clock).unwrap();
+        w.add_step(step("curl", None), &ids, &clock).unwrap();
+        assert!(w.step_for(&id("press"), Some(&id("m1"))).is_some());
+        assert!(w.step_for(&id("press"), Some(&id("m2"))).is_none());
+        assert!(w.step_for(&id("press"), None).is_none());
+        assert!(w.step_for(&id("curl"), None).is_some());
+    }
+
+    #[test]
+    fn only_live_exercises_without_a_machine_kind_are_free() {
+        let exercise = |name: &str, kind, deleted: bool| {
+            let mut meta = RecordMeta::new(id(name), Timestamp(1));
+            if deleted {
+                meta.deleted_at = Some(Timestamp(2));
+            }
+            Exercise {
+                meta,
+                name: name.into(),
+                kind,
+                measure: crate::kinds::Measure::Weight,
+                aliases: vec![],
+                muscles: vec![],
+                workout_types: vec![],
+            }
+        };
+        let all = [
+            exercise("press", ExerciseKind::Machine, false),
+            exercise("curl", ExerciseKind::Dumbbell, false),
+            exercise("squat", ExerciseKind::Barbell, false),
+            exercise("plank", ExerciseKind::Other, false),
+            exercise("gone", ExerciseKind::Other, true),
+        ];
+        let names: Vec<&str> = free_exercises(&all)
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(names, ["curl", "squat", "plank"]);
+    }
 
     fn id(s: &str) -> RecordId {
         RecordId::new(s)

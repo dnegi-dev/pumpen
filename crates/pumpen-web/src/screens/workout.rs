@@ -37,7 +37,7 @@ use pumpen_core::settings::{
 };
 use pumpen_core::stats::bests;
 use pumpen_core::weights::format_kg_exact;
-use pumpen_core::workout::{Skip, Step, Workout};
+use pumpen_core::workout::{Skip, Step, Workout, free_exercises, targets_from_last};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::Card;
@@ -69,6 +69,12 @@ use crate::state::AppState;
 /// Targets of a step added during the workout.
 const NEW_STEP_SETS: u32 = 3;
 const NEW_STEP_REPS: u32 = 10;
+
+thread_local! {
+    /// Set when the identify screen was opened from the "Add" rows: the picked machine then
+    /// becomes a new step instead of filling a step that has no machine yet.
+    static ADD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Unsaved-to-the-machine changes of setting values, by person, machine and exercise.
 type Edits = BTreeMap<(RecordId, RecordId, RecordId), BTreeMap<RecordId, SettingValue>>;
@@ -1213,6 +1219,8 @@ struct Ctx {
     pick_open: RwSignal<bool>,
     /// The dialog that lists the other open steps of the person.
     other_open: RwSignal<bool>,
+    /// The dialog that lists the exercises that need no machine.
+    free_open: RwSignal<bool>,
     /// The current time, updated every second while the page is visible.
     now: RwSignal<Timestamp>,
     /// The logged set being fixed, and the values the dialog shows for it.
@@ -1246,6 +1254,7 @@ impl Ctx {
             options_open: RwSignal::new(false),
             pick_open: RwSignal::new(false),
             other_open: RwSignal::new(false),
+            free_open: RwSignal::new(false),
             now: RwSignal::new(Timestamp(0)),
             fix: RwSignal::new(None),
             stale: RwSignal::new(None),
@@ -1312,8 +1321,9 @@ impl Ctx {
             self.stale.set(Some(last));
         }
         self.data.set(Some(data));
+        let add_only = ADD_ONLY.with(|a| a.replace(false));
         if let Some(machine) = take_picked_machine() {
-            self.add_machine(machine);
+            self.add_machine(machine, add_only);
         }
     }
 
@@ -2031,12 +2041,93 @@ impl Ctx {
 
     /// Opens the identify screen to pick a machine for the workout.
     fn pick_machine(&self) {
+        ADD_ONLY.with(|a| a.set(false));
         navigate(Screen::Identify(IdentifyIntent::Pick));
+    }
+
+    /// Opens the identify screen in the given way; the machine it hands back becomes a new
+    /// step of the workout.
+    fn add_by(&self, intent: IdentifyIntent) {
+        ADD_ONLY.with(|a| a.set(true));
+        navigate(Screen::Identify(intent));
+    }
+
+    /// The rows that add an exercise: scan, number, the registered machines, a new machine and
+    /// an exercise without a machine. Choosing one closes the "Go to exercise" dialog.
+    fn add_group(&self, chevron: bool) -> AnyView {
+        let row = |title: &'static str, run: fn(&Ctx)| {
+            let this = self.clone();
+            view! {
+                <MenuRow
+                    title=title
+                    chevron=chevron
+                    on_press=Callback::new(move |()| {
+                        this.message.set(None);
+                        this.other_open.set(false);
+                        run(&this);
+                    })
+                />
+            }
+        };
+        let scan = row("Scan QR code", |c| c.add_by(IdentifyIntent::PickScan));
+        let number = row("Machine number", |c| c.add_by(IdentifyIntent::Pick));
+        let mine = row("My machines", |c| c.add_by(IdentifyIntent::PickRegistered));
+        let new = row("New machine", |c| c.add_by(IdentifyIntent::PickNew));
+        let free = row("Exercise without a machine", |c| c.free_open.set(true));
+        view! {
+            <MenuGroup header="Add">{scan}{number}{mine}{new}{free}</MenuGroup>
+        }
+        .into_any()
+    }
+
+    /// The dialog that lists the exercises that need no machine.
+    fn free_dialog(&self) -> Option<AnyView> {
+        let data = self.data.get_untracked()?;
+        let mut free = free_exercises(&data.exercises);
+        free.sort_by_key(|e| e.name.to_lowercase());
+        let cancel = {
+            let this = self.clone();
+            DialogAction::new(
+                "Cancel",
+                ButtonVariant::Plain,
+                Callback::new(move |()| this.free_open.set(false)),
+            )
+        };
+        let body = if free.is_empty() {
+            view! { <Text>"No exercise without a machine yet. Add one under Exercises."</Text> }
+                .into_any()
+        } else {
+            let rows = free
+                .into_iter()
+                .map(|e| {
+                    let (this, id) = (self.clone(), e.meta.id.clone());
+                    view! {
+                        <MenuRow
+                            title=e.name.clone()
+                            chevron=false
+                            on_press=Callback::new(move |()| {
+                                this.free_open.set(false);
+                                this.add_step(None, id.clone());
+                            })
+                        />
+                    }
+                })
+                .collect_view();
+            view! { <MenuGroup>{rows}</MenuGroup> }.into_any()
+        };
+        Some(
+            view! {
+                <Dialog title="Exercise without a machine" actions=vec![cancel]>
+                    {body}
+                </Dialog>
+            }
+            .into_any(),
+        )
     }
 
     /// A machine was picked: it becomes the machine of the exercise that has none yet, or a
     /// new exercise is added at the end.
-    fn add_machine(&self, machine_id: RecordId) {
+    fn add_machine(&self, machine_id: RecordId, add_only: bool) {
         let Some(snap) = self.snap(false) else {
             return;
         };
@@ -2047,6 +2138,7 @@ impl Ctx {
         };
         if let Some(step) = &snap.step
             && step.machine.is_none()
+            && (!add_only || machine.exercises.contains(&step.exercise))
             && !data
                 .sets
                 .iter()
@@ -2104,7 +2196,7 @@ impl Ctx {
             .collect();
         match options.len() {
             0 => self.say("This machine has no exercise yet. Open the machine and add one."),
-            1 => self.add_step(machine_id, options[0].0.clone()),
+            1 => self.add_step(Some(machine_id), options[0].0.clone()),
             _ => self.choose_exercise.set(Some(ExerciseChoice {
                 machine: machine_id,
                 options,
@@ -2112,21 +2204,52 @@ impl Ctx {
         }
     }
 
-    fn add_step(&self, machine: RecordId, exercise: RecordId) {
-        let Some(data) = self.data.get_untracked() else {
+    /// Adds a step at the end and shows it. An exercise that is already a step of the workout
+    /// is not added twice: the workout goes to that step instead.
+    fn add_step(&self, machine: Option<RecordId>, exercise: RecordId) {
+        self.message.set(None);
+        let Some(snap) = self.snap(false) else {
             return;
         };
-        let mut workout = data.workout;
+        let person = snap.person.meta.id.clone();
+        let data = &snap.data;
+        if let Some(existing) = data.workout.step_for(&exercise, machine.as_ref()) {
+            let id = existing.id.clone();
+            self.cursor.update(|c| {
+                c.insert(person, id);
+            });
+            self.say("Already in this workout.");
+            return;
+        }
+        let last = last_time(
+            &person,
+            &exercise,
+            &data.workout.meta.id,
+            &data.earlier_sets,
+        );
+        let (target_sets, target_reps) = targets_from_last(&last, (NEW_STEP_SETS, NEW_STEP_REPS));
+        let mut workout = data.workout.clone();
         let step = PlanStep {
             exercise,
-            machine: Some(machine),
-            target_sets: NEW_STEP_SETS,
-            target_reps: NEW_STEP_REPS,
+            machine,
+            target_sets,
+            target_reps,
         };
-        match workout.add_step(step, &self.state.ids, &self.state.clock) {
-            Ok(()) => self.save_workout(workout),
-            Err(e) => self.say(e.to_string()),
+        if let Err(e) = workout.add_step(step, &self.state.ids, &self.state.clock) {
+            self.say(e.to_string());
+            return;
         }
+        let new_step = workout.steps.last().map(|s| s.id.clone());
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if this.put_workout(workout).await
+                && let Some(id) = new_step
+            {
+                this.cursor.update(|c| {
+                    c.insert(person, id);
+                });
+            }
+        });
     }
 
     // ---- an exercise that is not at this gym ----
@@ -2961,18 +3084,15 @@ impl Ctx {
         }
         let Some(step) = snap.step.clone() else {
             let text = if snap.data.workout.steps.is_empty() {
-                "This workout has no exercise yet."
+                "Add what you train first."
             } else {
                 "All exercises are done."
             };
-            let this = self.clone();
+            let add = self.add_group(true);
             return view! {
                 <Stack>
                     <Text>{text}</Text>
-                    <Button
-                        label="Add a machine"
-                        on_press=Callback::new(move |()| this.pick_machine())
-                    />
+                    {add}
                 </Stack>
             }
             .into_any();
@@ -3065,10 +3185,7 @@ impl Ctx {
         let first_time = last.is_empty().then(|| {
             view! { <Text variant=TextVariant::Caption>"First time"</Text> }
         });
-        let others = (snap.running.is_none()
-            && (open_steps(&snap.data, &person).len() > 1
-                || !done_steps(&snap.data, &person, &step.id).is_empty()))
-        .then(|| {
+        let others = snap.running.is_none().then(|| {
             let this = self.clone();
             view! {
                 <Button
@@ -3445,10 +3562,11 @@ impl Ctx {
                 Callback::new(move |()| this.other_open.set(false)),
             )
         };
+        let add = self.add_group(false);
         Some(
             view! {
                 <Dialog title="Go to exercise" actions=vec![cancel]>
-                    <Stack>{open_group}{done_group}</Stack>
+                    <Stack>{open_group}{done_group}{add}</Stack>
                 </Dialog>
             }
             .into_any(),
@@ -3475,7 +3593,7 @@ impl Ctx {
                         title=name
                         on_press=Callback::new(move |()| {
                             this.choose_exercise.set(None);
-                            this.add_step(machine.clone(), id.clone());
+                            this.add_step(Some(machine.clone()), id.clone());
                         })
                     />
                 }
@@ -3758,6 +3876,10 @@ pub fn View() -> impl IntoView {
         let c = c.clone();
         move || c.pick_open.get().then(|| c.pick_dialog()).flatten()
     };
+    let free_view = {
+        let c = c.clone();
+        move || c.free_open.get().then(|| c.free_dialog()).flatten()
+    };
     let fix_view = {
         let c = c.clone();
         move || {
@@ -3891,6 +4013,7 @@ pub fn View() -> impl IntoView {
             {options_view}
             {pick_view}
             {other_view}
+            {free_view}
             {fix_view}
             {stale_view}
         </Page>

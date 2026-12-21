@@ -28,6 +28,17 @@ pub enum IdentifyIntent {
     Pick,
     /// Like `Pick`, but opens directly on the list of registered machines.
     PickRegistered,
+    /// Like `Pick`, but opens with the camera already running.
+    PickScan,
+    /// Like `Pick`, but opens on the form for a new machine, with no code to link.
+    PickNew,
+}
+
+impl IdentifyIntent {
+    /// Whether the machine is handed back to the caller instead of being opened.
+    pub fn picks(self) -> bool {
+        self != IdentifyIntent::Open
+    }
 }
 
 /// The sub-pages of a machine, each with one job.
