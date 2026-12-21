@@ -35,7 +35,7 @@ pumpen is a personal gym tracking app. The user logs sets live during a workout,
 
 - Live sharing between phones: no sync and no leaderboards. Phones exchange data only through files the user sends.
 - Nutrition and cardio tracking
-- Smart suggestions: no automatic progression and no AI coaching
+- AI coaching. Suggestions for the next set follow a fixed rule shown in words and never change data on their own ([0253](../tasks/0253-workout-experience-design.md)).
 - Accounts, login and cloud sync between devices
 
 ## 4. Quality goals
