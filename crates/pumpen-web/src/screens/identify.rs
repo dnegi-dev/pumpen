@@ -111,6 +111,8 @@ enum Step {
     Registered,
     Confirm(Box<Pending>),
     Link(Identifier),
+    /// The form for a new machine that has no code (intent `PickNew`).
+    Make,
 }
 
 /// A machine offered for confirmation, with the exercise to create for it when it has none.
@@ -205,7 +207,10 @@ fn store_error(e: impl std::fmt::Display) -> String {
 fn finish(intent: IdentifyIntent, id: RecordId) {
     match intent {
         IdentifyIntent::Open => replace(Screen::Machine(id)),
-        IdentifyIntent::Pick | IdentifyIntent::PickRegistered => {
+        IdentifyIntent::Pick
+        | IdentifyIntent::PickRegistered
+        | IdentifyIntent::PickScan
+        | IdentifyIntent::PickNew => {
             PICKED.with(|p| *p.borrow_mut() = Some(id));
             back();
         }
@@ -279,6 +284,10 @@ pub fn View() -> impl IntoView {
     let first_step = move || {
         if intent == IdentifyIntent::PickRegistered {
             Step::Registered
+        } else if intent == IdentifyIntent::PickScan {
+            Step::Scanning
+        } else if intent == IdentifyIntent::PickNew {
+            Step::Make
         } else {
             Step::Input
         }
@@ -410,7 +419,8 @@ pub fn View() -> impl IntoView {
 
     let title = match intent {
         IdentifyIntent::Open => "Identify machine",
-        IdentifyIntent::Pick | IdentifyIntent::PickRegistered => "Pick a machine",
+        IdentifyIntent::PickNew => "New machine",
+        _ => "Pick a machine",
     };
     let number = RwSignal::new(String::new());
     // "Look up" on the bar, while the number can be typed.
@@ -485,7 +495,8 @@ pub fn View() -> impl IntoView {
                         }
                         Step::Input => view! {
                             <Text variant=TextVariant::Caption>{gym_name.get()}</Text>
-                            {(intent == IdentifyIntent::Pick)
+                            {intent
+                                .picks()
                                 .then(|| {
                                     view! {
                                         <MenuGroup>
@@ -577,12 +588,25 @@ pub fn View() -> impl IntoView {
                             <LinkStep
                                 state=content_state.clone()
                                 gym=gym.get_untracked().unwrap_or_else(|| RecordId::new(""))
-                                identifier=identifier
+                                identifier=Some(identifier)
                                 intent=intent
                                 error=error
                                 wanted_name=wanted_name.clone()
                                 pick_existing=link_pick
                                 on_cancel=Callback::new(move |()| step.set(Step::Input))
+                            />
+                        }
+                        .into_any(),
+                        Step::Make => view! {
+                            <LinkStep
+                                state=content_state.clone()
+                                gym=gym.get_untracked().unwrap_or_else(|| RecordId::new(""))
+                                identifier=None
+                                intent=intent
+                                error=error
+                                wanted_name=wanted_name.clone()
+                                pick_existing=link_pick
+                                on_cancel=Callback::new(move |()| back())
                             />
                         }
                         .into_any(),
@@ -848,7 +872,7 @@ fn ConfirmStep(
 fn LinkStep(
     state: AppState,
     gym: RecordId,
-    identifier: Identifier,
+    identifier: Option<Identifier>,
     intent: IdentifyIntent,
     error: RwSignal<Option<String>>,
     wanted_name: Option<String>,
@@ -905,6 +929,9 @@ fn LinkStep(
         let identifier = link_identifier_value.clone();
         let all = machines.get_untracked();
         leptos::task::spawn_local(async move {
+            let Some(identifier) = identifier else {
+                return;
+            };
             let linked = match link_identifier(&machine, identifier, &all) {
                 Ok(m) => m,
                 Err(e) => {
@@ -996,8 +1023,12 @@ fn LinkStep(
                     machine.name = typed_name;
                 }
                 machine.exercises.push(exercise);
-                let machine =
-                    link_identifier(&machine, identifier, &all).map_err(|e| e.to_string())?;
+                let machine = match identifier {
+                    Some(identifier) => {
+                        link_identifier(&machine, identifier, &all).map_err(|e| e.to_string())?
+                    }
+                    None => machine,
+                };
                 state
                     .repository::<Machine>()
                     .put(&machine)
@@ -1096,8 +1127,10 @@ fn LinkStep(
         ]
     };
     let has_machines = move || !gym_machines.get().is_empty();
-    let show_form = move || loaded.get() && (!has_machines() || make_new.get());
-    let show_choices = move || loaded.get() && has_machines() && !make_new.get();
+    let without_code = identifier.is_none();
+    let code_caption = identifier.as_ref().map(describe_identifier);
+    let show_form = move || loaded.get() && (without_code || !has_machines() || make_new.get());
+    let show_choices = move || loaded.get() && !without_code && has_machines() && !make_new.get();
     let form = move || {
         view! {
             <Heading level=2>"Make a new machine"</Heading>
@@ -1151,8 +1184,13 @@ fn LinkStep(
     };
 
     view! {
-        <Text>"This code is new here."</Text>
-        <Text variant=TextVariant::Caption>{describe_identifier(&identifier)}</Text>
+        {code_caption
+            .map(|caption| {
+                view! {
+                    <Text>"This code is new here."</Text>
+                    <Text variant=TextVariant::Caption>{caption}</Text>
+                }
+            })}
         <Show when=move || show_choices() && !pick_existing.get()>
             <Button
                 label="Link to an existing machine"
