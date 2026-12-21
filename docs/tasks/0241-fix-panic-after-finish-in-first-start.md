@@ -33,4 +33,5 @@ Pressing "Finish" on the last step of the first-start wizard takes the owner to 
 
 ## Deviations
 
-none
+- No unit test (criterion 6): the fix is one flag that `run` reads; there is no pure logic worth a helper. The browser runs in the PR cover it.
+- The hypothesis was half right. The write `busy.set(false)` after `finish()` does not panic by itself (a write to a disposed signal is a no-op). It queues the bar's render effects while the signals are still alive; the unmount then disposes them, and the queued effects read the disposed signals.
