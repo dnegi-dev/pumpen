@@ -9,8 +9,8 @@ use pumpen_core::backup::BackupReminder;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
-    AppSettings, ColorMode, NavStyle, RestReminder, RestSound, ScreenTransition, UiScale,
-    WorkoutScreen,
+    AppSettings, ColorMode, NavStyle, RestReminder, RestSound, ScreenTransition, Suggestions,
+    UiScale, WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::person::validate_name;
@@ -159,6 +159,28 @@ async fn save_workout_screen(state: AppState, value: WorkoutScreen) -> Result<()
         .put(&settings)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Saves whether the workout shows suggestions in the phone-wide record.
+async fn save_suggestions(state: AppState, value: Suggestions) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.suggestions = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The choices for suggestions, in the order of the chips.
+const SUGGESTION_CHOICES: [Suggestions; 2] = [Suggestions::Show, Suggestions::Hide];
+
+fn suggestions_label(value: Suggestions) -> &'static str {
+    match value {
+        Suggestions::Show => "Show",
+        Suggestions::Hide => "Hide",
+    }
 }
 
 /// The rest sounds the owner can choose, in the order of the chips.
@@ -324,6 +346,8 @@ pub fn View() -> impl IntoView {
     let sound_open = RwSignal::new(false);
     let workout_screen = RwSignal::new(WorkoutScreen::default());
     let screen_open = RwSignal::new(false);
+    let suggestions = RwSignal::new(Suggestions::default());
+    let suggestions_open = RwSignal::new(false);
     let workout_error = RwSignal::new(String::new());
     let backup_reminder = RwSignal::new(BackupReminder::default());
     let backup_open = RwSignal::new(false);
@@ -335,6 +359,7 @@ pub fn View() -> impl IntoView {
                 rest_reminder.set(settings.rest_reminder);
                 rest_sound.set(settings.rest_sound);
                 workout_screen.set(settings.screen);
+                suggestions.set(settings.suggestions);
                 backup_reminder.set(settings.backup_reminder);
             }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
@@ -364,6 +389,30 @@ pub fn View() -> impl IntoView {
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save_rest_sound(state, value).await {
                 workout_error.set(format!("The rest sound could not be saved: {e}"));
+            }
+        });
+    });
+    let suggestions_state = state.clone();
+    let suggestions_labels = Signal::stored(
+        SUGGESTION_CHOICES
+            .iter()
+            .map(|r| suggestions_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let suggestions_selected = Signal::derive(move || {
+        SUGGESTION_CHOICES
+            .iter()
+            .position(|r| *r == suggestions.get())
+            .unwrap_or(0)
+    });
+    let pick_suggestions = Callback::new(move |i: usize| {
+        let value = SUGGESTION_CHOICES[i];
+        suggestions.set(value);
+        workout_error.set(String::new());
+        let state = suggestions_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_suggestions(state, value).await {
+                workout_error.set(format!("The suggestions setting could not be saved: {e}"));
             }
         });
     });
@@ -502,6 +551,14 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(move |()| reminder_open.set(true))
                     />
                     <MenuRow
+                        title="Suggestions"
+                        icon=IconName::Dumbbell
+                        value=Signal::derive(move || {
+                            suggestions_label(suggestions.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| suggestions_open.set(true))
+                    />
+                    <MenuRow
                         title="Rest sound"
                         icon=IconName::Timer
                         value=Signal::derive(move || {
@@ -589,6 +646,33 @@ pub fn View() -> impl IntoView {
                         />
                         {move || {
                             let e = reminder_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
+            <Show when=move || suggestions_open.get()>
+                <Dialog
+                    title="Suggestions"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| suggestions_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "Suggests the first set from your last two workouts"
+                        </Text>
+                        <Choice
+                            options=suggestions_labels
+                            selected=suggestions_selected
+                            on_select=pick_suggestions
+                        />
+                        {move || {
+                            let e = workout_error.get();
                             (!e.is_empty()).then(|| view! { <Banner message=e /> })
                         }}
                     </Stack>

@@ -47,4 +47,9 @@ After #258 the workout shows a set table with last time per set and prefills fro
 
 ## Deviations
 
-none
+- The good-set word has its own `Toast` of 3 s on the workout screen, because the shell's toast fades after 2 s and lives in `app.rs`. When a word shows, the plain "Set N logged" toast is left out so the two do not overlap.
+- The suggestion also counts as shown only while the person has no set of any kind (running or stopped) on the step in this workout; going back to a done step therefore shows no card.
+- "Use last time's" is remembered per person and step in memory only, as the spec says ("until the screen reloads").
+- The two boundary reasons read "60 kg is the heaviest on this list." and "60 kg is the lightest on this list." (the spec wrote "heaviest (lightest)").
+- A "New best" wins over a gain; the best is read with `stats::bests` over all sets of the workout and `earlier_sets`, and counts only when the set just stopped is the best.
+- Fixed a misplaced doc comment from #258 (`go_to_open` sat between the comment of `next` and `next`).

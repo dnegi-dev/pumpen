@@ -20,28 +20,31 @@ use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
     AppSettings, Load, NavStyle, NextOutcome, PrefillInput, REST_MAX_MS, REST_MIN_MS, RestLeft,
-    RestReminder, RestSound, RowToday, Set as LoggedSet, SetRow, WorkoutScreen, current_step,
-    elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill, rest_left, rest_ms,
-    resume_step, running_set, set_rows, start_set, stop_set, update_values,
+    RestReminder, RestSound, RowToday, Set as LoggedSet, SetRow, Suggestions, WorkoutScreen,
+    current_step, elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill,
+    rest_left, rest_ms, resume_step, running_set, set_rows, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::{Plan, PlanStep};
 use pumpen_core::ports::{Clock, Repository};
+use pumpen_core::progression::{self, Gain, Reason as SuggestReason, SuggestInput, Suggestion};
 use pumpen_core::record::{Record, RecordId, RecordMeta, Timestamp};
 use pumpen_core::settings::{
     KeepChoice, MachineSetting, SettingField, SettingKind, SettingScope, SettingValue, apply_keep,
     offered_choices, resolve, snapshot,
 };
+use pumpen_core::stats::bests;
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::{Skip, Step, Workout};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
+use pumpen_ui::card::Card;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::display::{Table, TableColumn};
 use pumpen_ui::feedback::{
-    Banner, Dialog, DialogAction, ProgressRing, Segment, SegmentBar, SegmentState,
+    Banner, Dialog, DialogAction, ProgressRing, Segment, SegmentBar, SegmentState, Toast,
 };
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Toggle, ValueField};
@@ -1054,6 +1057,72 @@ fn table_cells(rows: &[SetRow], measure: Measure, now: Timestamp) -> Vec<Vec<Str
         .collect()
 }
 
+/// The suggested load as the load the fields take.
+fn suggested_load(load: progression::Load) -> Load {
+    match load {
+        progression::Load::Weight(grams) => Load::Weight(grams),
+        progression::Load::Level(level) => Load::Level(level),
+    }
+}
+
+/// A load in words: `60 kg` or `Level 9`.
+fn load_words(load: progression::Load) -> String {
+    match load {
+        progression::Load::Weight(grams) => format!("{} kg", format_kg_exact(grams)),
+        progression::Load::Level(level) => format!("Level {}", level.get()),
+    }
+}
+
+/// `62.5 kg \u{d7} 10`, the title of the suggestion.
+fn suggestion_text(load: progression::Load, reps: u32) -> String {
+    format!("{} \u{d7} {reps}", load_words(load))
+}
+
+/// The one sentence that says why a load was suggested.
+fn reason_text_for_load(reason: &SuggestReason) -> String {
+    match reason {
+        SuggestReason::LongBreak { weeks } => {
+            format!("Last time was {weeks} weeks ago, so the same weight.")
+        }
+        SuggestReason::AllHit { sets, reps, load } => format!(
+            "Last time all {sets} sets reached {reps} at {}, so one step up.",
+            load_words(*load)
+        ),
+        SuggestReason::TopOfList { load } => {
+            format!("{} is the heaviest on this list.", load_words(*load))
+        }
+        SuggestReason::ShortTwice { reps, load } => format!(
+            "Twice well below {reps} reps at {}, so one step down.",
+            load_words(*load)
+        ),
+        SuggestReason::BottomOfList { load } => {
+            format!("{} is the lightest on this list.", load_words(*load))
+        }
+        SuggestReason::SomeShort { done, load, reps } => format!(
+            "Last time {} at {}: same weight, aim for {reps} on every set.",
+            done.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            load_words(*load)
+        ),
+    }
+}
+
+/// The word for a set that beat last time's set with the same number.
+fn gain_text(number: usize, gain: Gain) -> String {
+    let plural = |n: u32| if n == 1 { "" } else { "s" };
+    match gain {
+        Gain::MoreReps(n) => format!("Set {number}: {n} rep{} more than last time", plural(n)),
+        Gain::MoreLoad(grams) => format!(
+            "Set {number}: {} kg more than last time",
+            format_kg_exact(grams)
+        ),
+        Gain::MoreLevel(n) => format!("Set {number}: {n} level{} more than last time", plural(n)),
+        Gain::Longer(ms) => format!("Set {number}: {} longer than last time", clock_text(ms)),
+    }
+}
+
 /// A setting value in words; a choice shows the name of its option.
 fn value_text(kind: &SettingKind, value: &SettingValue) -> String {
     match value {
@@ -1152,6 +1221,11 @@ struct Ctx {
     stale: RwSignal<Option<Timestamp>>,
     /// The change of this rest's target per person in ms, kept until their next set starts.
     adjust: RwSignal<BTreeMap<RecordId, i64>>,
+    /// The steps (person, step) where the owner went back to last time's values, so the
+    /// suggestion stays away until the screen is opened again.
+    declined: RwSignal<Vec<(RecordId, RecordId)>>,
+    /// The word for a set that beat last time, shown for 3 s.
+    good: RwSignal<Option<String>>,
 }
 
 impl Ctx {
@@ -1176,6 +1250,8 @@ impl Ctx {
             fix: RwSignal::new(None),
             stale: RwSignal::new(None),
             adjust: RwSignal::new(BTreeMap::new()),
+            declined: RwSignal::new(Vec::new()),
+            good: RwSignal::new(None),
         }
     }
 
@@ -1287,8 +1363,115 @@ impl Ctx {
         })
     }
 
+    /// The suggestion for the first set of the step: only with the setting on, before any set
+    /// of the person on the step in this workout, and until the owner goes back to last time.
+    fn suggestion(&self, snap: &Snap) -> Option<Suggestion> {
+        let d = &snap.data;
+        if d.app
+            .as_ref()
+            .map_or(Suggestions::default(), |a| a.suggestions)
+            == Suggestions::Hide
+        {
+            return None;
+        }
+        let step = snap.step.as_ref()?;
+        let (wid, person) = (&d.workout.meta.id, &snap.person.meta.id);
+        if self
+            .declined
+            .with(|list| list.iter().any(|(p, s)| p == person && s == &step.id))
+        {
+            return None;
+        }
+        if d.sets.iter().any(|s| {
+            !s.meta.is_deleted() && &s.workout == wid && &s.person == person && s.step == step.id
+        }) {
+            return None;
+        }
+        let measure = snap
+            .exercise
+            .as_ref()
+            .map_or(Measure::Weight, |e| e.measure);
+        let list = weight_list(snap.machine.as_ref(), snap.exercise.as_ref());
+        let last = last_time(person, &step.exercise, wid, &d.earlier_sets);
+        let before_last = progression::session_before(person, &step.exercise, wid, &d.earlier_sets);
+        progression::suggest(SuggestInput {
+            measure,
+            target_sets: step.target_sets,
+            target_reps: step.target_reps,
+            last: &last,
+            before_last: &before_last,
+            list: (measure == Measure::Weight).then_some(&list),
+            now: self.state.clock.now(),
+        })
+    }
+
+    /// The card with the suggestion and its reason, above the values.
+    fn suggestion_card(&self) -> Option<AnyView> {
+        let snap = self.snap(true)?;
+        let suggestion = self.suggestion(&snap)?;
+        let title = format!(
+            "Suggested: {}",
+            suggestion_text(suggestion.load, suggestion.reps)
+        );
+        let reason = reason_text_for_load(&suggestion.reason);
+        let (this, step) = (self.clone(), snap.step.clone()?);
+        let person = snap.person.meta.id.clone();
+        let back = Callback::new(move |()| {
+            this.declined
+                .update(|list| list.push((person.clone(), step.id.clone())));
+            this.refresh_prefill();
+        });
+        Some(
+            view! {
+                <Card title=title>
+                    <Stack>
+                        <Text>{reason}</Text>
+                        <Button
+                            label="Use last time's"
+                            variant=ButtonVariant::Plain
+                            on_press=back
+                        />
+                    </Stack>
+                </Card>
+            }
+            .into_any(),
+        )
+    }
+
+    /// The word for the set just stopped, if it beat last time's set with the same number, or
+    /// is a personal best. `set` is the stopped set as saved.
+    fn good_word(&self, set: &LoggedSet) -> Option<String> {
+        self.data.with_untracked(|d| {
+            let d = d.as_ref()?;
+            let wid = &d.workout.meta.id;
+            let measure = d
+                .exercises
+                .iter()
+                .find(|e| e.meta.id == set.exercise)
+                .map_or(Measure::Weight, |e| e.measure);
+            let mut done = logged_on(&d.sets, wid, &set.person, &set.step);
+            done.sort_by_key(|s| s.stopped_at);
+            let number = done.iter().position(|s| s.meta.id == set.meta.id)? + 1;
+            let is_best = bests(
+                &set.person,
+                &set.exercise,
+                measure,
+                &d.sets,
+                &d.earlier_sets,
+            )
+            .iter()
+            .any(|b| b.set == set.meta.id);
+            if is_best {
+                return Some(format!("New best: {}", set_text(set, measure)));
+            }
+            let last = last_time(&set.person, &set.exercise, wid, &d.earlier_sets);
+            progression::gain(set, last.get(number - 1).copied(), measure)
+                .map(|gain| gain_text(number, gain))
+        })
+    }
+
     /// The reps and load a set starts with, or those of the running set.
-    fn prefill(snap: &Snap) -> (u32, Option<Load>) {
+    fn prefill(&self, snap: &Snap) -> (u32, Option<Load>) {
         let measure = snap
             .exercise
             .as_ref()
@@ -1296,6 +1479,9 @@ impl Ctx {
         let Some(step) = &snap.step else {
             return (NEW_STEP_REPS, None);
         };
+        if let Some(suggestion) = self.suggestion(snap) {
+            return (suggestion.reps, Some(suggested_load(suggestion.load)));
+        }
         let (wid, person) = (&snap.data.workout.meta.id, &snap.person.meta.id);
         let mut done = logged_on(&snap.data.sets, wid, person, &step.id);
         done.sort_by_key(|s| s.stopped_at);
@@ -1626,6 +1812,7 @@ impl Ctx {
         }
         let person = snap.person.meta.id.clone();
         let step_id = snap.step.as_ref().map(|s| s.id.clone());
+        let stopped = set.clone();
         let question = snap
             .machine
             .as_ref()
@@ -1642,7 +1829,10 @@ impl Ctx {
                         })
                     })
                 });
-                show_toast(format!("Set {number} logged"));
+                match this.good_word(&stopped) {
+                    Some(word) => this.good.set(Some(word)),
+                    None => show_toast(format!("Set {number} logged")),
+                }
                 this.ask.set(question);
                 this.turn_to_next(&person);
             }
@@ -1692,7 +1882,6 @@ impl Ctx {
         }
     }
 
-    /// Right: the next exercise for the selected person; a skip if they logged nothing here.
     /// Puts the person on the first step they have neither logged nor skipped. The cursor is
     /// set rather than cleared, because without one `resume_step` would bring them back to an
     /// exercise they left before its target.
@@ -1712,6 +1901,7 @@ impl Ctx {
         });
     }
 
+    /// Right: the next exercise for the selected person; a skip if they logged nothing here.
     fn next(&self) {
         self.message.set(None);
         if self.busy.get_untracked() {
@@ -2409,7 +2599,7 @@ impl Ctx {
         if let Some(snap) = self.snap(false)
             && snap.running.is_none()
         {
-            let (reps, load) = Self::prefill(&snap);
+            let (reps, load) = self.prefill(&snap);
             self.reps.set(reps);
             self.load.set(load);
         }
@@ -2868,6 +3058,10 @@ impl Ctx {
             .filter_map(|s| s.stopped_at)
             .max()
             .map(|t| format!("Last time: {}", date_text(t, self.state.clock.now())));
+        let card = {
+            let this = self.clone();
+            move || this.suggestion_card()
+        };
         let first_time = last.is_empty().then(|| {
             view! { <Text variant=TextVariant::Caption>"First time"</Text> }
         });
@@ -2952,6 +3146,7 @@ impl Ctx {
                 <SegmentBar segments=segments label=segments_label />
                 {first_time}
                 {options}
+                {card}
                 {reps_field}
                 {load_field}
                 {fields}
@@ -3346,7 +3541,7 @@ pub fn View() -> impl IntoView {
         Effect::new(move |_| {
             let _ = key.get();
             if let Some(snap) = c.snap(false) {
-                let (reps, load) = Ctx::prefill(&snap);
+                let (reps, load) = c.prefill(&snap);
                 c.reps.set(reps);
                 c.load.set(load);
                 c.state.set_active_person(Some(snap.person));
@@ -3621,6 +3816,7 @@ pub fn View() -> impl IntoView {
     let (shorter, longer) = (c.clone(), c.clone());
     let minus = Callback::new(move |()| shorter.adjust_rest(-15_000));
     let plus = Callback::new(move |()| longer.adjust_rest(15_000));
+    let good = c.good;
     let message = c.message;
     let selected = c.selected;
     let nav_style = state.nav_style;
@@ -3689,6 +3885,7 @@ pub fn View() -> impl IntoView {
                         })
                     }}
                 </Stack>
+            <Toast message=good duration_ms=3000 />
             {ask_view}
             {exercise_view}
             {options_view}
@@ -3892,6 +4089,78 @@ mod tests {
         running.reps = Some(0);
         assert!(!running_fate(&running, Measure::Level));
         assert!(running_fate(&running, Measure::Duration));
+    }
+
+    #[test]
+    fn every_reason_reads_as_a_sentence() {
+        use pumpen_core::progression::Load as L;
+        let kg = |g| L::Weight(Grams::new(g));
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::AllHit {
+                sets: 3,
+                reps: 10,
+                load: kg(60_000)
+            }),
+            "Last time all 3 sets reached 10 at 60 kg, so one step up."
+        );
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::SomeShort {
+                done: vec![10, 9, 8],
+                load: kg(60_000),
+                reps: 10
+            }),
+            "Last time 10, 9, 8 at 60 kg: same weight, aim for 10 on every set."
+        );
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::ShortTwice {
+                reps: 10,
+                load: kg(65_000)
+            }),
+            "Twice well below 10 reps at 65 kg, so one step down."
+        );
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::TopOfList { load: kg(60_000) }),
+            "60 kg is the heaviest on this list."
+        );
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::BottomOfList {
+                load: L::Level(Level::new(1))
+            }),
+            "Level 1 is the lightest on this list."
+        );
+        assert_eq!(
+            reason_text_for_load(&SuggestReason::LongBreak { weeks: 7 }),
+            "Last time was 7 weeks ago, so the same weight."
+        );
+        assert_eq!(suggestion_text(kg(62_500), 10), "62.5 kg \u{d7} 10");
+        assert_eq!(
+            suggestion_text(L::Level(Level::new(9)), 12),
+            "Level 9 \u{d7} 12"
+        );
+    }
+
+    #[test]
+    fn a_good_set_gets_a_short_word() {
+        assert_eq!(
+            gain_text(2, Gain::MoreReps(1)),
+            "Set 2: 1 rep more than last time"
+        );
+        assert_eq!(
+            gain_text(2, Gain::MoreReps(3)),
+            "Set 2: 3 reps more than last time"
+        );
+        assert_eq!(
+            gain_text(2, Gain::MoreLoad(Grams::new(2_500))),
+            "Set 2: 2.5 kg more than last time"
+        );
+        assert_eq!(
+            gain_text(1, Gain::MoreLevel(1)),
+            "Set 1: 1 level more than last time"
+        );
+        assert_eq!(
+            gain_text(1, Gain::Longer(10_000)),
+            "Set 1: 0:10 longer than last time"
+        );
     }
 
     #[test]
