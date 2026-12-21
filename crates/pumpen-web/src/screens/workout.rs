@@ -19,9 +19,10 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
-    AppSettings, Load, NavStyle, NextOutcome, PrefillInput, RestReminder, Set as LoggedSet,
-    current_step, elapsed_ms, finish_running, last_time, next_active, next_exercise, prefill,
-    rest_ms, rest_ready, running_set, start_set, stop_set, update_values,
+    AppSettings, Load, NavStyle, NextOutcome, PrefillInput, REST_MAX_MS, REST_MIN_MS, RestLeft,
+    RestReminder, RestSound, Set as LoggedSet, WorkoutScreen, current_step, elapsed_ms,
+    finish_running, last_time, next_active, next_exercise, prefill, rest_left, rest_ms,
+    running_set, start_set, stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -38,10 +39,12 @@ use pumpen_core::workout::{Skip, Step, Workout};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
-use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::feedback::{
+    Banner, Dialog, DialogAction, ProgressRing, Segment, SegmentBar, SegmentState,
+};
 use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Toggle, ValueField};
-use pumpen_ui::layout::{Page, Spacer, Stack};
+use pumpen_ui::layout::{Justify, Page, Row, Spacer, Stack};
 use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
@@ -468,6 +471,156 @@ fn vibrate() {
     }
 }
 
+thread_local! {
+    /// The audio context of the screen, created by the first Start or Stop (a user action).
+    static AUDIO: std::cell::RefCell<Option<wasm_bindgen::JsValue>> =
+        const { std::cell::RefCell::new(None) };
+    /// The screen wake lock the screen holds, if any.
+    static WAKE: std::cell::RefCell<Option<wasm_bindgen::JsValue>> =
+        const { std::cell::RefCell::new(None) };
+    /// Whether the screen wants the wake lock; a request that comes back late checks it.
+    static WAKE_WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A property of a JavaScript object, `None` when it is missing.
+fn js_get(object: &wasm_bindgen::JsValue, key: &str) -> Option<wasm_bindgen::JsValue> {
+    js_sys::Reflect::get(object, &key.into())
+        .ok()
+        .filter(|v| !v.is_undefined() && !v.is_null())
+}
+
+/// Calls a method of a JavaScript object; `None` when it is missing or throws.
+fn js_call(
+    object: &wasm_bindgen::JsValue,
+    name: &str,
+    args: &[wasm_bindgen::JsValue],
+) -> Option<wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    let function: js_sys::Function = js_get(object, name)?.dyn_into().ok()?;
+    let list = js_sys::Array::new();
+    for arg in args {
+        list.push(arg);
+    }
+    function.apply(object, &list).ok()
+}
+
+fn page_hidden() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .is_some_and(|d| d.hidden())
+}
+
+/// Creates and resumes the audio context. Browsers allow it only after a user action, so the
+/// screen calls it in the first Start or Stop.
+fn audio_unlock() {
+    use wasm_bindgen::{JsCast, JsValue};
+    fn create() -> Option<JsValue> {
+        let window: JsValue = web_sys::window()?.into();
+        let ctor =
+            js_get(&window, "AudioContext").or_else(|| js_get(&window, "webkitAudioContext"))?;
+        let ctor: js_sys::Function = ctor.dyn_into().ok()?;
+        js_sys::Reflect::construct(&ctor, &js_sys::Array::new()).ok()
+    }
+    AUDIO.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = create();
+        }
+        if let Some(context) = slot.as_ref() {
+            js_call(context, "resume", &[]);
+        }
+    });
+}
+
+/// Two short beeps (880 Hz, 150 ms each, 100 ms apart), only while the page is visible.
+fn beep() {
+    use wasm_bindgen::JsValue;
+    fn play(context: &JsValue) -> Option<()> {
+        let now = js_get(context, "currentTime")?.as_f64()?;
+        let destination = js_get(context, "destination")?;
+        for i in 0..2 {
+            let start = now + f64::from(i) * 0.25;
+            let oscillator = js_call(context, "createOscillator", &[])?;
+            let gain = js_call(context, "createGain", &[])?;
+            js_sys::Reflect::set(
+                &js_get(&oscillator, "frequency")?,
+                &"value".into(),
+                &880.0.into(),
+            )
+            .ok()?;
+            js_sys::Reflect::set(&js_get(&gain, "gain")?, &"value".into(), &0.2.into()).ok()?;
+            js_call(&oscillator, "connect", std::slice::from_ref(&gain))?;
+            js_call(&gain, "connect", std::slice::from_ref(&destination))?;
+            js_call(&oscillator, "start", &[start.into()])?;
+            js_call(&oscillator, "stop", &[(start + 0.15).into()])?;
+        }
+        Some(())
+    }
+    if page_hidden() {
+        return;
+    }
+    AUDIO.with(|slot| {
+        if let Some(context) = slot.borrow().as_ref() {
+            play(context);
+        }
+    });
+}
+
+/// Asks for the screen wake lock where the browser has one. Errors are ignored.
+fn wake_lock_request() {
+    use wasm_bindgen::{JsCast, JsValue};
+    WAKE_WANTED.with(|w| w.set(true));
+    let held = WAKE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|s| js_get(s, "released").and_then(|v| v.as_bool()) == Some(false))
+    });
+    if held || page_hidden() {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let navigator: JsValue = window.navigator().into();
+    let Some(lock) = js_get(&navigator, "wakeLock") else {
+        return;
+    };
+    let Some(promise) = js_call(&lock, "request", &["screen".into()])
+        .and_then(|p| p.dyn_into::<js_sys::Promise>().ok())
+    else {
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let Ok(sentinel) = wasm_bindgen_futures::JsFuture::from(promise).await else {
+            return;
+        };
+        let wanted = WAKE_WANTED.with(|w| w.get());
+        let kept = WAKE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let held = slot
+                .as_ref()
+                .is_some_and(|s| js_get(s, "released").and_then(|v| v.as_bool()) == Some(false));
+            if wanted && !held {
+                *slot = Some(sentinel.clone());
+                true
+            } else {
+                false
+            }
+        });
+        if !kept {
+            js_call(&sentinel, "release", &[]);
+        }
+    });
+}
+
+/// Lets the screen sleep again.
+fn wake_lock_release() {
+    WAKE_WANTED.with(|w| w.set(false));
+    if let Some(sentinel) = WAKE.with(|slot| slot.borrow_mut().take()) {
+        js_call(&sentinel, "release", &[]);
+    }
+}
+
 /// The machine default and the override for one exercise of one person.
 fn settings_for(
     settings: &[MachineSetting],
@@ -647,38 +800,247 @@ fn last_time_text(sets: &[&LoggedSet], measure: Measure, date: Option<String>) -
 
 /// What the status line under the carousel knows.
 struct Status<'a> {
-    /// How long the running set has run, if one runs.
-    running_ms: Option<i64>,
+    /// The number of the set that runs, if one runs.
+    running: Option<usize>,
     /// Sets of the person done on this step.
     done: usize,
     target: u32,
     rest_ms: Option<i64>,
-    ready: bool,
+    /// Whether the rest reminder is on, so the ring counts the rest and the line need not.
+    reminder_on: bool,
+    /// The way the owner moves: the words of the line follow it.
+    style: NavStyle,
     /// The name of this step, and of the step after it that is still open.
     this: &'a str,
     next: Option<&'a str>,
 }
 
+/// "Hold \u{2191} to start" in the words of the navigation style.
+fn start_hint(style: NavStyle) -> &'static str {
+    match style {
+        NavStyle::FloatingHeld => "Hold \u{2191} to start",
+        NavStyle::FloatingInstant => "Swipe \u{2191} to start",
+        NavStyle::Bar => "Tap Start set",
+    }
+}
+
+/// What starting one more set after the target is called, in the words of the style.
+fn more_hint(style: NavStyle) -> &'static str {
+    match style {
+        NavStyle::FloatingHeld => "Hold \u{2191} adds one more",
+        NavStyle::FloatingInstant => "Swipe \u{2191} adds one more",
+        NavStyle::Bar => "Start set adds one more",
+    }
+}
+
+/// How to go on to the next exercise, in the words of the style.
+fn next_hint(style: NavStyle, next: &str) -> String {
+    match style {
+        NavStyle::FloatingHeld => format!("Hold \u{2192} for {next}"),
+        NavStyle::FloatingInstant => format!("Swipe \u{2192} for {next}"),
+        NavStyle::Bar => format!("Next exercise: {next}"),
+    }
+}
+
+/// The sentence that says how the end of the workout is confirmed, in the words of the style.
+fn finish_hint(style: NavStyle) -> &'static str {
+    match style {
+        NavStyle::FloatingHeld => "Hold the magic button to the right to finish.",
+        NavStyle::FloatingInstant => "Swipe the magic button to the right to finish.",
+        NavStyle::Bar => "Tap Finish workout to finish.",
+    }
+}
+
 /// The one line that says what is going on: running, resting, or what comes next.
 fn status_text(s: &Status) -> String {
-    if let Some(ms) = s.running_ms {
-        return format!("Set {} running \u{b7} {}", s.done + 1, clock_text(ms));
+    if let Some(number) = s.running {
+        return format!("Set {number} running");
     }
     if s.done > 0 && s.done >= s.target as usize {
-        return match s.next {
-            Some(next) => format!(
-                "{} of {} done \u{b7} Hold \u{2192} for {next}",
-                s.done, s.target
-            ),
-            None => format!("{} of {} done", s.done, s.target),
-        };
+        let mut line = format!(
+            "{} of {} done \u{b7} {}",
+            s.done,
+            s.target,
+            more_hint(s.style)
+        );
+        if let Some(next) = s.next {
+            line.push_str(" \u{b7} ");
+            line.push_str(&next_hint(s.style, next));
+        }
+        return line;
     }
     match (s.done, s.rest_ms) {
         (0, Some(_)) => format!("Up next: {}", s.this),
-        (_, Some(ms)) if s.ready => format!("Rest {} \u{b7} Ready", clock_text(ms)),
+        (_, Some(_)) if s.reminder_on => format!(
+            "Set {} of {} done \u{b7} next: set {}",
+            s.done,
+            s.target,
+            s.done + 1
+        ),
         (_, Some(ms)) => format!("Rest {}", clock_text(ms)),
-        (_, None) => "Hold \u{2191} to start".to_string(),
+        (_, None) => start_hint(s.style).to_string(),
     }
+}
+
+/// Whole seconds in a countdown, rounded up so the number shown never reaches 0:00 early.
+fn ceil_clock(ms: i64) -> String {
+    clock_text((ms.max(0) + 999) / 1000 * 1000)
+}
+
+/// A time in words for assistive technology, for example `1 minute 6 seconds`.
+fn spoken_text(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    let (minutes, seconds) = (total / 60, total % 60);
+    let unit = |n: i64, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    match (minutes, seconds) {
+        (0, s) => unit(s, "second"),
+        (m, 0) => unit(m, "minute"),
+        (m, s) => format!("{} {}", unit(m, "minute"), unit(s, "second")),
+    }
+}
+
+/// The caption of a person in the carousel while they rest: the time left when the reminder
+/// is on, else the time rested.
+fn rest_caption(ms: i64, reminder: RestReminder, adjust_ms: i64) -> String {
+    match rest_left(ms, reminder, adjust_ms) {
+        Some(RestLeft::Left(left)) => format!("{} left", ceil_clock(left)),
+        Some(RestLeft::Over(_)) => "Ready".to_string(),
+        None => format!("Rest {}", clock_text(ms)),
+    }
+}
+
+/// What the ring under the carousel needs to know.
+struct RingInput {
+    /// Whether the person has a set in this workout; before the first there is no ring.
+    has_sets: bool,
+    /// How long the running set has run, with its number.
+    running: Option<(i64, usize)>,
+    /// How long last time's set with the same number took, for a Duration exercise.
+    last_ms: Option<i64>,
+    rest_ms: Option<i64>,
+    reminder: RestReminder,
+    adjust_ms: i64,
+}
+
+/// What the ring shows.
+#[derive(Clone, Debug, PartialEq)]
+struct RingSpec {
+    fraction: Option<f64>,
+    value: String,
+    caption: String,
+    done: bool,
+    label: String,
+    /// Whether the rest can be stretched or shortened: a rest with a reminder.
+    adjustable: bool,
+}
+
+/// The ring of the person in the middle: the rest left, or the time of the running set.
+fn ring_spec(i: &RingInput) -> Option<RingSpec> {
+    if !i.has_sets {
+        return None;
+    }
+    if let Some((elapsed, number)) = i.running {
+        let value = clock_text(elapsed);
+        return Some(match i.last_ms.filter(|ms| *ms > 0) {
+            Some(last) => {
+                let longer = elapsed > last;
+                let caption = if longer {
+                    "longer than last time".to_string()
+                } else {
+                    format!("of {}", clock_text(last))
+                };
+                RingSpec {
+                    fraction: Some((elapsed as f64 / last as f64).clamp(0.0, 1.0)),
+                    label: format!(
+                        "Set {number}, {} of {} last time",
+                        spoken_text(elapsed),
+                        spoken_text(last)
+                    ),
+                    value,
+                    caption,
+                    done: false,
+                    adjustable: false,
+                }
+            }
+            None => RingSpec {
+                fraction: None,
+                label: format!("Set {number}, {}", spoken_text(elapsed)),
+                value,
+                caption: format!("set {number}"),
+                done: false,
+                adjustable: false,
+            },
+        });
+    }
+    let rest = i.rest_ms?;
+    let target = (i.reminder.millis()? + i.adjust_ms).clamp(REST_MIN_MS, REST_MAX_MS);
+    Some(match rest_left(rest, i.reminder, i.adjust_ms)? {
+        RestLeft::Left(left) => RingSpec {
+            fraction: Some((left as f64 / target as f64).clamp(0.0, 1.0)),
+            value: ceil_clock(left),
+            caption: format!("left of {}", clock_text(target)),
+            done: false,
+            label: format!(
+                "Rest, {} left of {}",
+                spoken_text(left),
+                spoken_text(target)
+            ),
+            adjustable: true,
+        },
+        RestLeft::Over(over) => RingSpec {
+            fraction: Some(1.0),
+            value: "Ready".to_string(),
+            caption: format!("+{} over", clock_text(over)),
+            done: true,
+            label: format!(
+                "Rest over, ready, {} past {}",
+                spoken_text(over),
+                spoken_text(target)
+            ),
+            adjustable: true,
+        },
+    })
+}
+
+/// "Machine 4 \u{b7} Exercise 2 of 5 \u{b7} 38 min".
+fn header_caption(machine: &str, number: usize, total: usize, minutes: i64) -> String {
+    format!("{machine} \u{b7} Exercise {number} of {total} \u{b7} {minutes} min")
+}
+
+/// The segments of the bar, one per step, and the words for assistive technology.
+fn segment_bar(
+    steps: &[Step],
+    current: &RecordId,
+    has_set: impl Fn(&RecordId) -> bool,
+    skipped: impl Fn(&RecordId) -> bool,
+) -> (Vec<Segment>, String) {
+    let mut done = 0;
+    let segments = steps
+        .iter()
+        .map(|step| {
+            let state = if &step.id == current {
+                SegmentState::Current
+            } else if has_set(&step.id) {
+                SegmentState::Done
+            } else if skipped(&step.id) {
+                SegmentState::Skipped
+            } else {
+                SegmentState::Open
+            };
+            if has_set(&step.id) {
+                done += 1;
+            }
+            Segment { state }
+        })
+        .collect();
+    let number = steps
+        .iter()
+        .position(|s| &s.id == current)
+        .map_or(1, |i| i + 1);
+    (
+        segments,
+        format!("Exercise {number} of {}, {done} done", steps.len()),
+    )
 }
 
 /// A setting value in words; a choice shows the name of its option.
@@ -777,6 +1139,8 @@ struct Ctx {
     fix: RwSignal<Option<FixTarget>>,
     /// The time of the last activity of a workout that has been open for too long.
     stale: RwSignal<Option<Timestamp>>,
+    /// The change of this rest's target per person in ms, kept until their next set starts.
+    adjust: RwSignal<BTreeMap<RecordId, i64>>,
 }
 
 impl Ctx {
@@ -800,6 +1164,7 @@ impl Ctx {
             now: RwSignal::new(Timestamp(0)),
             fix: RwSignal::new(None),
             stale: RwSignal::new(None),
+            adjust: RwSignal::new(BTreeMap::new()),
         }
     }
 
@@ -1135,6 +1500,9 @@ impl Ctx {
         if self.busy.get_untracked() {
             return;
         }
+        if self.sound_on() {
+            audio_unlock();
+        }
         let Some(snap) = self.snap(false) else {
             return;
         };
@@ -1202,6 +1570,9 @@ impl Ctx {
             return;
         }
         let step_id = step.id.clone();
+        self.adjust.update(|a| {
+            a.remove(&person);
+        });
         self.busy.set(true);
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -1219,6 +1590,9 @@ impl Ctx {
         self.message.set(None);
         if self.busy.get_untracked() {
             return;
+        }
+        if self.sound_on() {
+            audio_unlock();
         }
         let Some(snap) = self.snap(false) else {
             return;
@@ -1660,7 +2034,7 @@ impl Ctx {
         let data = &snap.data;
         let name = exercise_name(data, &step.exercise);
         let this = self.clone();
-        let progress = move || this.progress_text();
+        let progress = move || this.header_text();
         let first = proposals.into_iter().next();
         let message = if first.is_some() {
             format!("{name} is not at {}.", data.gym_name)
@@ -2118,6 +2492,7 @@ impl Ctx {
     fn carousel_items(&self) -> Vec<CarouselItem> {
         let now = self.now.get();
         let cursor = self.cursor.get();
+        let adjust = self.adjust.get();
         self.data.with(|d| {
             let Some(d) = d else {
                 return Vec::new();
@@ -2135,7 +2510,10 @@ impl Ctx {
                 if step_of(d, id, &cursor).is_none() {
                     return Some("Done".to_string());
                 }
-                rest_ms(&d.sets, wid, id, now).map(|ms| format!("Rest {}", clock_text(ms)))
+                rest_ms(&d.sets, wid, id, now).map(|ms| {
+                    let adjust = adjust.get(id).copied().unwrap_or(0);
+                    rest_caption(ms, Self::reminder(d), adjust)
+                })
             };
             d.people
                 .iter()
@@ -2160,6 +2538,7 @@ impl Ctx {
     fn status_line(&self) -> Option<String> {
         let now = self.now.get();
         let (selected, cursor) = (self.selected.get(), self.cursor.get());
+        let style = self.state.nav_style.get();
         if self.confirm_end.get() {
             return None;
         }
@@ -2183,11 +2562,12 @@ impl Ctx {
                 .find(|s| s.id != step.id)
                 .map(|s| name_of(&s));
             Some(status_text(&Status {
-                running_ms: running.map(|set| elapsed_ms(set, now)),
+                running: running.map(|_| logged_on(&d.sets, wid, person, &step.id).len() + 1),
                 done: logged_on(&d.sets, wid, person, &step.id).len(),
                 target: step.target_sets,
                 rest_ms: rest,
-                ready: rest.is_some_and(|ms| rest_ready(ms, Self::reminder(d))),
+                reminder_on: Self::reminder(d).millis().is_some(),
+                style,
                 this: &this,
                 next: next.as_deref(),
             }))
@@ -2197,6 +2577,7 @@ impl Ctx {
     /// The active people whose rest has reached the reminder.
     fn ready_people(&self) -> Option<Vec<RecordId>> {
         let now = self.now.get();
+        let adjust = self.adjust.get();
         self.data.with(|d| {
             let d = d.as_ref()?;
             let wid = &d.workout.meta.id;
@@ -2204,8 +2585,13 @@ impl Ctx {
                 .active_participants()
                 .into_iter()
                 .filter(|id| {
-                    rest_ms(&d.sets, wid, id, now)
-                        .is_some_and(|ms| rest_ready(ms, Self::reminder(d)))
+                    rest_ms(&d.sets, wid, id, now).is_some_and(|ms| {
+                        let adjust = adjust.get(*id).copied().unwrap_or(0);
+                        matches!(
+                            rest_left(ms, Self::reminder(d), adjust),
+                            Some(RestLeft::Over(_))
+                        )
+                    })
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -2213,8 +2599,9 @@ impl Ctx {
         })
     }
 
-    /// "Exercise 2 of 5, set 1 of 3".
-    fn progress_text(&self) -> String {
+    /// "Machine 4 \u{b7} Exercise 2 of 5 \u{b7} 38 min".
+    fn header_text(&self) -> String {
+        let now = self.now.get();
         let Some(snap) = self.snap(true) else {
             return String::new();
         };
@@ -2222,29 +2609,129 @@ impl Ctx {
             return String::new();
         };
         let workout = &snap.data.workout;
-        let number = workout
-            .steps
+        let seen = seen_by(
+            workout,
+            &snap.person.meta.id,
+            &snap.data.sets,
+            &snap.data.skips,
+        );
+        let steps = if seen.steps.iter().any(|s| s.id == step.id) {
+            &seen.steps
+        } else {
+            &workout.steps
+        };
+        let number = steps
             .iter()
             .position(|s| s.id == step.id)
             .map_or(1, |i| i + 1);
-        let done = logged_on(
-            &snap.data.sets,
-            &workout.meta.id,
-            &snap.person.meta.id,
-            &step.id,
-        )
-        .len();
-        let set = if snap.running.is_some() {
-            done
-        } else {
-            done + 1
+        let machine = match &snap.machine {
+            Some(machine) => machine.name.as_str(),
+            None if Self::is_free(&snap) => "Free weight",
+            None => "No machine",
         };
-        let set = set.max(1);
-        format!(
-            "Exercise {number} of {}, set {set} of {}",
-            workout.steps.len(),
-            step.target_sets
+        let minutes = (now.0 - workout.started_at.0).max(0) / 60_000;
+        header_caption(machine, number, steps.len(), minutes)
+    }
+
+    /// The bar of the exercises the selected person sees, and its words.
+    fn segments(&self) -> (Vec<Segment>, String) {
+        let Some(snap) = self.snap(true) else {
+            return (Vec::new(), String::new());
+        };
+        let Some(step) = &snap.step else {
+            return (Vec::new(), String::new());
+        };
+        let d = &snap.data;
+        let (wid, person) = (&d.workout.meta.id, &snap.person.meta.id);
+        let seen = seen_by(&d.workout, person, &d.sets, &d.skips);
+        let steps = if seen.steps.iter().any(|s| s.id == step.id) {
+            seen.steps
+        } else {
+            d.workout.steps.clone()
+        };
+        segment_bar(
+            &steps,
+            &step.id,
+            |id| !logged_on(&d.sets, wid, person, id).is_empty(),
+            |id| {
+                d.skips.iter().any(|k| {
+                    !k.meta.is_deleted()
+                        && &k.workout == wid
+                        && &k.person == person
+                        && &k.step == id
+                })
+            },
         )
+    }
+
+    /// The ring of the selected person: the rest left or the running set.
+    fn ring(&self) -> Option<RingSpec> {
+        let now = self.now.get();
+        let (selected, cursor, adjust) =
+            (self.selected.get(), self.cursor.get(), self.adjust.get());
+        if self.confirm_end.get() {
+            return None;
+        }
+        self.data.with(|d| {
+            let d = d.as_ref()?;
+            if !d.workout.is_running() {
+                return None;
+            }
+            let person = &d.people.get(selected)?.meta.id;
+            let step = step_of(d, person, &cursor)?;
+            let wid = &d.workout.meta.id;
+            let running = running_set(&d.sets, wid, person);
+            let done = logged_on(&d.sets, wid, person, &step.id).len();
+            let duration = d
+                .exercises
+                .iter()
+                .find(|e| e.meta.id == step.exercise)
+                .is_some_and(|e| e.measure == Measure::Duration);
+            let last_ms = if duration {
+                last_time(person, &step.exercise, wid, &d.earlier_sets)
+                    .get(done)
+                    .map(|set| elapsed_ms(set, Timestamp(0)))
+            } else {
+                None
+            };
+            ring_spec(&RingInput {
+                has_sets: d
+                    .sets
+                    .iter()
+                    .any(|s| !s.meta.is_deleted() && &s.workout == wid && &s.person == person),
+                running: running.map(|set| (elapsed_ms(set, now), done + 1)),
+                last_ms,
+                rest_ms: rest_ms(&d.sets, wid, person, now),
+                reminder: Self::reminder(d),
+                adjust_ms: adjust.get(person).copied().unwrap_or(0),
+            })
+        })
+    }
+
+    /// Stretches or shortens the rest of the selected person by `delta_ms`, within the limits.
+    fn adjust_rest(&self, delta_ms: i64) {
+        let Some(snap) = self.snap(false) else {
+            return;
+        };
+        let Some(base) = Self::reminder(&snap.data).millis() else {
+            return;
+        };
+        let person = snap.person.meta.id;
+        self.adjust.update(|a| {
+            let next = a.get(&person).copied().unwrap_or(0) + delta_ms;
+            if (REST_MIN_MS..=REST_MAX_MS).contains(&(base + next)) {
+                a.insert(person, next);
+            }
+        });
+    }
+
+    /// Whether finishing a rest beeps.
+    fn sound_on(&self) -> bool {
+        self.data.with_untracked(|d| {
+            d.as_ref()
+                .and_then(|d| d.app.as_ref())
+                .is_some_and(|a| a.rest_sound == RestSound::Beep)
+        })
     }
 
     /// The part of the screen that depends on the selected person and their exercise.
@@ -2285,7 +2772,11 @@ impl Ctx {
             .as_ref()
             .map_or_else(|| "Exercise".to_string(), |e| e.name.clone());
         let this = self.clone();
-        let progress = move || this.progress_text();
+        let progress = move || this.header_text();
+        let this = self.clone();
+        let segments = Signal::derive(move || this.segments().0);
+        let this = self.clone();
+        let segments_label = Signal::derive(move || this.segments().1);
         let has_sets = snap
             .data
             .sets
@@ -2317,6 +2808,7 @@ impl Ctx {
                 <Stack>
                     <Heading level=1>{name}</Heading>
                     <Text variant=TextVariant::Caption>{progress}</Text>
+                    <SegmentBar segments=segments label=segments_label />
                     <Text>"This exercise has no machine yet."</Text>
                     <Button
                         label="Add a machine"
@@ -2341,9 +2833,6 @@ impl Ctx {
                     .collect()
             })
             .unwrap_or_default();
-        let machine_name = machine
-            .as_ref()
-            .map_or_else(|| "Free weight".to_string(), |m| m.name.clone());
         let weights = weight_list(machine.as_ref(), snap.exercise.as_ref());
         let reps_field = (measure != Measure::Duration).then(|| reps_field(self.values()));
         let load_field = load_field(measure, &weights, self.values());
@@ -2398,11 +2887,11 @@ impl Ctx {
         view! {
             <Stack>
                 <Heading level=1>{name}</Heading>
-                <Text variant=TextVariant::Caption>{last_text}</Text>
-                {instead}
-                {options}
                 <Text variant=TextVariant::Caption>{progress}</Text>
-                <Text variant=TextVariant::Caption>{machine_name}</Text>
+                {instead}
+                <SegmentBar segments=segments label=segments_label />
+                <Text variant=TextVariant::Caption>{last_text}</Text>
+                {options}
                 {reps_field}
                 {load_field}
                 {fields}
@@ -2630,6 +3119,7 @@ impl Ctx {
     /// right move finishes; a tap on Cancel or the left move keeps going.
     fn finish_summary(&self) -> AnyView {
         let this = self.clone();
+        let hint = finish_hint(self.state.nav_style.get_untracked());
         let lines = self
             .finish_lines()
             .into_iter()
@@ -2640,7 +3130,7 @@ impl Ctx {
                 <Heading level=1>"Finish the workout?"</Heading>
                 {lines}
                 <Text variant=TextVariant::Caption>
-                    "Hold the magic button to the right to finish."
+                    {hint}
                 </Text>
                 <Button
                     label="Cancel"
@@ -2818,6 +3308,7 @@ pub fn View() -> impl IntoView {
     // allows it). Those who are ready when the screen opens do not count.
     {
         let c = c.clone();
+        let sound = c.clone();
         let ready = Memo::new(move |_| c.ready_people());
         // `None` while the data loads, so the people who are ready at the start do not count.
         Effect::new(move |previous: Option<Option<Vec<RecordId>>>| {
@@ -2826,8 +3317,45 @@ pub fn View() -> impl IntoView {
                 && now.iter().any(|id| !before.contains(id))
             {
                 vibrate();
+                if sound.sound_on() {
+                    beep();
+                }
             }
             current
+        });
+    }
+
+    // The screen stays on during a running workout when the setting says so: the wake lock is
+    // asked for again when the page becomes visible (the browser drops it when it is hidden)
+    // and released when the workout ends or the screen is left.
+    {
+        let data = c.data;
+        let keep_on = Memo::new(move |_| {
+            data.with(|d| {
+                d.as_ref().is_some_and(|d| {
+                    d.workout.is_running()
+                        && d.app
+                            .as_ref()
+                            .map_or(WorkoutScreen::default(), |a| a.screen)
+                            == WorkoutScreen::KeepOn
+                })
+            })
+        });
+        Effect::new(move |_| {
+            if keep_on.get() {
+                wake_lock_request();
+            } else {
+                wake_lock_release();
+            }
+        });
+        let listener = window_event_listener(leptos::ev::visibilitychange, move |_| {
+            if keep_on.get_untracked() {
+                wake_lock_request();
+            }
+        });
+        on_cleanup(move || {
+            listener.remove();
+            wake_lock_release();
         });
     }
 
@@ -2999,6 +3527,25 @@ pub fn View() -> impl IntoView {
                 .map(|line| view! { <Text variant=TextVariant::Large>{line}</Text> })
         }
     };
+    let ring = {
+        let c = c.clone();
+        Memo::new(move |_| c.ring())
+    };
+    let ring_on = Memo::new(move |_| ring.get().is_some());
+    let adjustable = Memo::new(move |_| ring.get().is_some_and(|r| r.adjustable));
+    let from_ring = move |f: fn(&RingSpec) -> String| {
+        Signal::derive(move || ring.get().as_ref().map(f).unwrap_or_default())
+    };
+    let fraction = Signal::derive(move || ring.get().and_then(|r| r.fraction));
+    let ring_done = Signal::derive(move || ring.get().is_some_and(|r| r.done));
+    let (value, caption, label) = (
+        from_ring(|r| r.value.clone()),
+        from_ring(|r| r.caption.clone()),
+        from_ring(|r| r.label.clone()),
+    );
+    let (shorter, longer) = (c.clone(), c.clone());
+    let minus = Callback::new(move |()| shorter.adjust_rest(-15_000));
+    let plus = Callback::new(move |()| longer.adjust_rest(15_000));
     let message = c.message;
     let selected = c.selected;
     let nav_style = state.nav_style;
@@ -3026,6 +3573,29 @@ pub fn View() -> impl IntoView {
                         on_swipe_down=Callback::new(move |i| join.join(i))
                         on_swipe_up=Callback::new(move |i| leave.leave(i))
                     />
+                    <Show when=move || ring_on.get()>
+                        <ProgressRing
+                            fraction=fraction
+                            value=value
+                            caption=caption
+                            done=ring_done
+                            label=label
+                        />
+                    </Show>
+                    <Show when=move || adjustable.get()>
+                        <Row justify=Justify::Center>
+                            <Button
+                                label="\u{2212}15 s"
+                                variant=ButtonVariant::Plain
+                                on_press=minus
+                            />
+                            <Button
+                                label="+15 s"
+                                variant=ButtonVariant::Plain
+                                on_press=plus
+                            />
+                        </Row>
+                    </Show>
                     {status}
                     {content}
                     <Spacer />
@@ -3270,44 +3840,230 @@ mod tests {
     #[test]
     fn the_status_line_follows_the_set() {
         let base = Status {
-            running_ms: None,
+            running: None,
             done: 0,
             target: 3,
             rest_ms: None,
-            ready: false,
+            reminder_on: true,
+            style: NavStyle::FloatingHeld,
             this: "Leg press",
             next: Some("Curl"),
         };
         assert_eq!(status_text(&base), "Hold \u{2191} to start");
         let running = Status {
-            running_ms: Some(42_000),
+            running: Some(2),
             done: 1,
             ..base
         };
-        assert_eq!(status_text(&running), "Set 2 running \u{b7} 0:42");
+        assert_eq!(status_text(&running), "Set 2 running");
         let rest = Status {
-            done: 1,
+            done: 2,
             rest_ms: Some(84_000),
             ..base
         };
-        assert_eq!(status_text(&rest), "Rest 1:24");
-        let ready = Status {
-            done: 1,
-            rest_ms: Some(91_000),
-            ready: true,
-            ..base
+        assert_eq!(status_text(&rest), "Set 2 of 3 done \u{b7} next: set 3");
+        let no_reminder = Status {
+            reminder_on: false,
+            ..rest
         };
-        assert_eq!(status_text(&ready), "Rest 1:31 \u{b7} Ready");
+        assert_eq!(status_text(&no_reminder), "Rest 1:24");
         let finished = Status { done: 3, ..base };
         assert_eq!(
             status_text(&finished),
-            "3 of 3 done \u{b7} Hold \u{2192} for Curl"
+            "3 of 3 done \u{b7} Hold \u{2191} adds one more \u{b7} Hold \u{2192} for Curl"
         );
         let up_next = Status {
             rest_ms: Some(5_000),
             ..base
         };
         assert_eq!(status_text(&up_next), "Up next: Leg press");
+    }
+
+    #[test]
+    fn the_words_follow_the_navigation_style() {
+        let bar = Status {
+            running: None,
+            done: 0,
+            target: 3,
+            rest_ms: None,
+            reminder_on: true,
+            style: NavStyle::Bar,
+            this: "Leg press",
+            next: Some("Curl"),
+        };
+        assert_eq!(status_text(&bar), "Tap Start set");
+        let instant = Status {
+            style: NavStyle::FloatingInstant,
+            ..bar
+        };
+        assert_eq!(status_text(&instant), "Swipe \u{2191} to start");
+        let done = Status { done: 3, ..bar };
+        assert_eq!(
+            status_text(&done),
+            "3 of 3 done \u{b7} Start set adds one more \u{b7} Next exercise: Curl"
+        );
+        for style in [
+            NavStyle::Bar,
+            NavStyle::FloatingHeld,
+            NavStyle::FloatingInstant,
+        ] {
+            let all = format!(
+                "{} {} {} {}",
+                start_hint(style),
+                more_hint(style),
+                next_hint(style, "X"),
+                finish_hint(style)
+            );
+            assert_eq!(all.contains("Hold"), style == NavStyle::FloatingHeld);
+            assert_eq!(all.contains("Swipe"), style == NavStyle::FloatingInstant);
+        }
+        assert_eq!(finish_hint(NavStyle::Bar), "Tap Finish workout to finish.");
+    }
+
+    fn input() -> RingInput {
+        RingInput {
+            has_sets: true,
+            running: None,
+            last_ms: None,
+            rest_ms: Some(24_000),
+            reminder: RestReminder::S90,
+            adjust_ms: 0,
+        }
+    }
+
+    #[test]
+    fn the_ring_counts_the_rest_down() {
+        let spec = ring_spec(&input()).unwrap();
+        assert_eq!(spec.value, "1:06");
+        assert_eq!(spec.caption, "left of 1:30");
+        assert!((spec.fraction.unwrap() - 0.7333).abs() < 0.001);
+        assert!(!spec.done && spec.adjustable);
+        assert_eq!(
+            spec.label,
+            "Rest, 1 minute 6 seconds left of 1 minute 30 seconds"
+        );
+        let longer = ring_spec(&RingInput {
+            adjust_ms: 15_000,
+            ..input()
+        })
+        .unwrap();
+        assert_eq!(
+            (longer.value.as_str(), longer.caption.as_str()),
+            ("1:21", "left of 1:45")
+        );
+        let over = ring_spec(&RingInput {
+            rest_ms: Some(95_000),
+            ..input()
+        })
+        .unwrap();
+        assert_eq!(
+            (over.value.as_str(), over.caption.as_str()),
+            ("Ready", "+0:05 over")
+        );
+        assert!(over.done);
+    }
+
+    #[test]
+    fn the_ring_is_missing_where_it_has_nothing_to_say() {
+        assert!(
+            ring_spec(&RingInput {
+                has_sets: false,
+                ..input()
+            })
+            .is_none()
+        );
+        assert!(
+            ring_spec(&RingInput {
+                reminder: RestReminder::Off,
+                ..input()
+            })
+            .is_none()
+        );
+        assert!(
+            ring_spec(&RingInput {
+                rest_ms: None,
+                ..input()
+            })
+            .is_none()
+        );
+        let off = ring_spec(&RingInput {
+            running: Some((42_000, 3)),
+            reminder: RestReminder::Off,
+            rest_ms: None,
+            ..input()
+        })
+        .unwrap();
+        assert_eq!(
+            (off.value.as_str(), off.caption.as_str()),
+            ("0:42", "set 3")
+        );
+        assert_eq!(off.fraction, None);
+        assert!(!off.adjustable);
+    }
+
+    #[test]
+    fn a_running_duration_set_fills_toward_last_time() {
+        let run = |elapsed| {
+            ring_spec(&RingInput {
+                running: Some((elapsed, 1)),
+                last_ms: Some(90_000),
+                rest_ms: None,
+                ..input()
+            })
+            .unwrap()
+        };
+        let half = run(45_000);
+        assert_eq!(
+            (half.fraction, half.caption.as_str()),
+            (Some(0.5), "of 1:30")
+        );
+        let past = run(100_000);
+        assert_eq!(
+            (past.fraction, past.caption.as_str()),
+            (Some(1.0), "longer than last time")
+        );
+    }
+
+    #[test]
+    fn the_carousel_caption_follows_the_reminder() {
+        assert_eq!(rest_caption(24_000, RestReminder::S90, 0), "1:06 left");
+        assert_eq!(rest_caption(90_000, RestReminder::S90, 0), "Ready");
+        assert_eq!(rest_caption(24_000, RestReminder::Off, 0), "Rest 0:24");
+    }
+
+    #[test]
+    fn the_header_and_the_bar_say_where_the_person_is() {
+        assert_eq!(
+            header_caption("Machine 4", 2, 5, 38),
+            "Machine 4 \u{b7} Exercise 2 of 5 \u{b7} 38 min"
+        );
+        let step = |n: &str| Step {
+            id: RecordId::new(n),
+            exercise: RecordId::new("e"),
+            machine: None,
+            target_sets: 3,
+            target_reps: 10,
+            replaces: None,
+        };
+        let steps: Vec<Step> = ["a", "b", "c", "d", "e"].into_iter().map(step).collect();
+        let (segments, label) = segment_bar(
+            &steps,
+            &RecordId::new("b"),
+            |id| id.as_str() == "a",
+            |id| id.as_str() == "c",
+        );
+        let states: Vec<_> = segments.iter().map(|s| s.state).collect();
+        assert_eq!(
+            states,
+            [
+                SegmentState::Done,
+                SegmentState::Current,
+                SegmentState::Skipped,
+                SegmentState::Open,
+                SegmentState::Open
+            ]
+        );
+        assert_eq!(label, "Exercise 2 of 5, 1 done");
     }
 
     #[test]
