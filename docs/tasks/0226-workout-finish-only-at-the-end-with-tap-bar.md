@@ -37,4 +37,4 @@ After [0206](0206-workout-follows-navigation-setting.md) the bar of the workout 
 
 ## Deviations
 
-none
+The step screen had an "Other options" button only on a replaced step. In the style "bar" it now shows on every step before the end, otherwise "Finish workout now" would be unreachable. The finish question text still says "Hold the magic button to the right to finish." (unchanged, out of scope).

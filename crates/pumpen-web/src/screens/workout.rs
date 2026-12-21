@@ -383,6 +383,14 @@ fn displayed_step(
     current_step(&seen, person, sets, skips).map(|s| s.id.clone())
 }
 
+/// The workout is at its end when no active person has an open exercise left.
+fn at_end(workout: &Workout, sets: &[LoggedSet], skips: &[Skip]) -> bool {
+    workout.active_participants().into_iter().all(|person| {
+        let seen = seen_by(workout, person, sets, skips);
+        current_step(&seen, person, sets, skips).is_none()
+    })
+}
+
 /// The sets of `person` on `step` that were stopped.
 fn logged_on<'a>(
     sets: &'a [LoggedSet],
@@ -1832,6 +1840,21 @@ impl Ctx {
                     />
                 }
             });
+        let finish_now = (self.state.nav_style.get_untracked() == NavStyle::Bar
+            && !at_end(&data.workout, &data.sets, &data.skips))
+        .then(|| {
+            let this = self.clone();
+            view! {
+                <MenuRow
+                    title="Finish workout now"
+                    chevron=false
+                    on_press=Callback::new(move |()| {
+                        this.options_open.set(false);
+                        this.ask_finish();
+                    })
+                />
+            }
+        });
         let close = {
             let this = self.clone();
             DialogAction::new(
@@ -1843,7 +1866,7 @@ impl Ctx {
         Some(
             view! {
                 <Dialog title="Other options" actions=vec![close]>
-                    <MenuGroup>{proposal_rows}{pick}{scan}{skip}{undo}{in_plan}</MenuGroup>
+                    <MenuGroup>{proposal_rows}{pick}{scan}{skip}{undo}{in_plan}{finish_now}</MenuGroup>
                 </Dialog>
             }
             .into_any(),
@@ -2268,23 +2291,23 @@ impl Ctx {
             .sets
             .iter()
             .any(|s| s.step == step.id && !s.meta.is_deleted());
-        // A replaced step says what it stands in for, and keeps the way back.
-        let instead = step.replaces.as_ref().map(|original| {
-            let text = format!("Instead of {}", exercise_name(&snap.data, original));
+        // A replaced step says what it stands in for, and keeps the way back. In the bar style
+        // the options also hold "Finish workout now", so the button shows before the end.
+        let early = self.state.nav_style.get_untracked() == NavStyle::Bar
+            && !at_end(&snap.data.workout, &snap.data.sets, &snap.data.skips);
+        let options = ((step.replaces.is_some() && !has_sets) || early).then(|| {
             let this = self.clone();
             view! {
-                <Text variant=TextVariant::Caption>{text}</Text>
-                {(!has_sets)
-                    .then(|| {
-                        view! {
-                            <Button
-                                label="Other options"
-                                variant=ButtonVariant::Plain
-                                on_press=Callback::new(move |()| this.options_open.set(true))
-                            />
-                        }
-                    })}
+                <Button
+                    label="Other options"
+                    variant=ButtonVariant::Plain
+                    on_press=Callback::new(move |()| this.options_open.set(true))
+                />
             }
+        });
+        let instead = step.replaces.as_ref().map(|original| {
+            let text = format!("Instead of {}", exercise_name(&snap.data, original));
+            view! { <Text variant=TextVariant::Caption>{text}</Text> }
         });
         let free = Self::is_free(&snap);
         let machine = snap.machine.clone();
@@ -2377,6 +2400,7 @@ impl Ctx {
                 <Heading level=1>{name}</Heading>
                 <Text variant=TextVariant::Caption>{last_text}</Text>
                 {instead}
+                {options}
                 <Text variant=TextVariant::Caption>{progress}</Text>
                 <Text variant=TextVariant::Caption>{machine_name}</Text>
                 {reps_field}
@@ -2853,8 +2877,12 @@ pub fn View() -> impl IntoView {
     // exercise, plain taps. While the end is confirmed it offers Keep going and Finish workout.
     {
         let (c, back_c, mid_c, next_c) = (c.clone(), c.clone(), c.clone(), c.clone());
-        let confirming = c.confirm_end;
+        let (confirming, data) = (c.confirm_end, c.data);
         let running = Memo::new(move |_| c.snap(true).is_some_and(|s| s.running.is_some()));
+        let ended = Memo::new(move |_| {
+            data.get()
+                .is_some_and(|d| at_end(&d.workout, &d.sets, &d.skips))
+        });
         let tap = |label: &str, run: Callback<()>| Some(BarAction::new(label, run));
         use_bar_with_middle(
             Signal::derive(move || {
@@ -2882,6 +2910,8 @@ pub fn View() -> impl IntoView {
                 let c = next_c.clone();
                 if confirming.get() {
                     tap("Finish workout", Callback::new(move |()| c.finish()))
+                } else if ended.get() {
+                    tap("Finish workout", Callback::new(move |()| c.ask_finish()))
                 } else {
                     tap("Next exercise", Callback::new(move |()| c.next()))
                 }
@@ -2971,6 +3001,7 @@ pub fn View() -> impl IntoView {
     };
     let message = c.message;
     let selected = c.selected;
+    let nav_style = state.nav_style;
     // The carousel swipes keep the hold only in the held style (ADR 0009, amendment).
     let swipe_hold = {
         let (hold, style) = (state.hold_time, state.nav_style);
@@ -2997,11 +3028,20 @@ pub fn View() -> impl IntoView {
                     />
                     {status}
                     {content}
-                    <Button
-                        label="Finish workout"
-                        variant=ButtonVariant::Plain
-                        on_press=Callback::new(move |()| finish.ask_finish())
-                    />
+                    {move || {
+                        let c = finish.clone();
+                        let show = nav_style.get() != NavStyle::Bar
+                            || c.data.get().is_some_and(|d| at_end(&d.workout, &d.sets, &d.skips));
+                        show.then(|| {
+                            view! {
+                                <Button
+                                    label="Finish workout"
+                                    variant=ButtonVariant::Plain
+                                    on_press=Callback::new(move |()| c.ask_finish())
+                                />
+                            }
+                        })
+                    }}
                 </Stack>
             {ask_view}
             {exercise_view}
@@ -3080,6 +3120,16 @@ mod tests {
             displayed_step(&w, &id("a"), &sets, &[], Some(&stay)),
             Some(stay)
         );
+    }
+
+    #[test]
+    fn the_end_is_reached_when_every_active_person_is_done() {
+        let w = workout(&["a", "b"], 1);
+        assert!(!at_end(&w, &[], &[]));
+        let sets = vec![set(&w, "a", 0, 10, Some(20))];
+        assert!(!at_end(&w, &sets, &[]));
+        let sets = vec![set(&w, "a", 0, 10, Some(20)), set(&w, "b", 0, 10, Some(20))];
+        assert!(at_end(&w, &sets, &[]));
     }
 
     #[test]
