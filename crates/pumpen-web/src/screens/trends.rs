@@ -115,7 +115,7 @@ fn unit_word(kind: PeriodKind) -> &'static str {
 }
 
 /// `2 h 36 min`, `45 min`.
-fn duration_text(ms: i64) -> String {
+pub(super) fn duration_text(ms: i64) -> String {
     let minutes = ms.max(0) / 60_000;
     if minutes >= 60 {
         format!("{}{NBSP}h {}{NBSP}min", minutes / 60, minutes % 60)

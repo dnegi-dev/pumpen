@@ -5,14 +5,16 @@
 //! workout with the sets that can be fixed and a way to remove the workout.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use leptos::prelude::*;
+use pumpen_core::exercise::Exercise;
 use pumpen_core::logging::Set as LoggedSet;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
-use pumpen_core::stats::{HistoryRow, history_rows};
+use pumpen_core::stats::{HistoryRow, best_events, history_rows};
 use pumpen_core::trends::{Period, PeriodKind};
 use pumpen_core::workout::Workout;
 use pumpen_ui::card::EmptyState;
@@ -22,7 +24,7 @@ use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::text::{PageTitle, Text};
 
 use super::summary::{WorkoutSummary, date_text, minutes_text};
-use super::trends::local_day;
+use super::trends::{duration_text, local_day};
 use crate::nav::{Nav, Screen, navigate};
 use crate::state::AppState;
 
@@ -90,6 +92,47 @@ fn week_count_text(count: usize) -> String {
     }
 }
 
+/// How many bests each workout holds, per person: `workout -> one person per best`.
+fn best_map(
+    people: &[Person],
+    workouts: &[Workout],
+    sets: &[LoggedSet],
+    exercises: &[Exercise],
+) -> HashMap<RecordId, Vec<RecordId>> {
+    let mut map: HashMap<RecordId, Vec<RecordId>> = HashMap::new();
+    for person in people {
+        for event in best_events(&person.meta.id, workouts, sets, exercises) {
+            map.entry(event.workout)
+                .or_default()
+                .push(person.meta.id.clone());
+        }
+    }
+    map
+}
+
+/// The bests of a workout that count for the filter: the chosen person's, else everyone's.
+fn star_count(
+    bests: &HashMap<RecordId, Vec<RecordId>>,
+    workout: &RecordId,
+    chosen: Option<&RecordId>,
+) -> usize {
+    bests.get(workout).map_or(0, |people| {
+        people
+            .iter()
+            .filter(|p| chosen.is_none_or(|c| *p == c))
+            .count()
+    })
+}
+
+/// `December 2026 \u{b7} 9 workouts \u{b7} 7 h 50 min`.
+fn month_header(label: &str, workouts: usize, duration_ms: i64) -> String {
+    format!(
+        "{label} \u{b7} {workouts} {} \u{b7} {}",
+        if workouts == 1 { "workout" } else { "workouts" },
+        duration_text(duration_ms)
+    )
+}
+
 /// What History reads once.
 #[derive(Clone)]
 struct Loaded {
@@ -97,24 +140,40 @@ struct Loaded {
     sets: Vec<LoggedSet>,
     plans: Vec<Plan>,
     people: Vec<Person>,
+    /// The people who set a best in a workout, one entry per best.
+    bests: HashMap<RecordId, Vec<RecordId>>,
 }
 
 async fn load(state: &AppState) -> Loaded {
     #[cfg(debug_assertions)]
     web_sys::console::time_with_label("history load");
+    let workouts: Vec<Workout> = state
+        .repository::<Workout>()
+        .list()
+        .await
+        .unwrap_or_default();
+    let loaded_sets: Vec<LoggedSet> = state
+        .repository::<LoggedSet>()
+        .list()
+        .await
+        .unwrap_or_default();
+    let exercises: Vec<Exercise> = state
+        .repository::<Exercise>()
+        .list()
+        .await
+        .unwrap_or_default();
+    let people: Vec<Person> = state.people().list().await.unwrap_or_default();
+    #[cfg(debug_assertions)]
+    web_sys::console::time_with_label("history bests");
+    let bests = best_map(&people, &workouts, &loaded_sets, &exercises);
+    #[cfg(debug_assertions)]
+    web_sys::console::time_end_with_label("history bests");
     let loaded = Loaded {
-        workouts: state
-            .repository::<Workout>()
-            .list()
-            .await
-            .unwrap_or_default(),
-        sets: state
-            .repository::<LoggedSet>()
-            .list()
-            .await
-            .unwrap_or_default(),
+        workouts,
+        sets: loaded_sets,
         plans: state.repository::<Plan>().list().await.unwrap_or_default(),
-        people: state.people().list().await.unwrap_or_default(),
+        people,
+        bests,
     };
     #[cfg(debug_assertions)]
     web_sys::console::time_end_with_label("history load");
@@ -148,6 +207,10 @@ fn row_view(data: &Loaded, row: &HistoryRow, chosen: Option<RecordId>) -> AnyVie
             .collect();
         title = format!("{title} \u{b7} {}", names.join(" \u{b7} "));
     }
+    let stars = star_count(&data.bests, &row.workout, chosen.as_ref());
+    if stars > 0 {
+        title = format!("{title} \u{b7} \u{2605} {stars}");
+    }
     let value = minutes_text(row.duration_ms);
     let id = row.workout.clone();
     view! {
@@ -177,7 +240,7 @@ fn groups_view(
         .map(|r| (month_number(month_of(r.started_at)), r))
         .collect();
     let all = show_all.get();
-    let mut groups: Vec<(String, Vec<AnyView>)> = Vec::new();
+    let mut groups: Vec<(String, usize, i64, Vec<AnyView>)> = Vec::new();
     let mut last_month = None;
     let mut hidden = false;
     for (month, row) in dated {
@@ -186,16 +249,20 @@ fn groups_view(
             continue;
         }
         if last_month != Some(month) {
-            groups.push((month_label(month_of(row.started_at)), Vec::new()));
+            groups.push((month_label(month_of(row.started_at)), 0, 0, Vec::new()));
             last_month = Some(month);
         }
-        if let Some((_, views)) = groups.last_mut() {
+        if let Some((_, count, ms, views)) = groups.last_mut() {
+            *count += 1;
+            *ms += row.duration_ms;
             views.push(row_view(data, row, chosen.cloned()));
         }
     }
     let groups = groups
         .into_iter()
-        .map(|(label, views)| view! { <MenuGroup header=label>{views}</MenuGroup> })
+        .map(|(label, count, ms, views)| {
+            view! { <MenuGroup header=month_header(&label, count, ms)>{views}</MenuGroup> }
+        })
         .collect_view();
     let older = hidden.then(|| {
         view! {
@@ -279,8 +346,7 @@ pub fn View() -> impl IntoView {
             view! {
                 <MenuGroup>
                     <MenuRow
-                        title="Trends"
-                        value=Signal::stored(week_count_text(count))
+                        title=format!("Trends \u{b7} {}", week_count_text(count))
                         on_press=Callback::new(move |()| {
                             CHOSEN.with(|c| *c.borrow_mut() = filter_person.clone());
                             navigate(Screen::Trends);
@@ -352,6 +418,29 @@ pub fn Detail() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_month_header_counts_workouts_and_time() {
+        assert_eq!(
+            month_header("December 2026", 9, 470 * 60_000),
+            "December 2026 \u{b7} 9 workouts \u{b7} 7\u{a0}h 50\u{a0}min"
+        );
+        assert_eq!(
+            month_header("May 2026", 1, 50 * 60_000),
+            "May 2026 \u{b7} 1 workout \u{b7} 50\u{a0}min"
+        );
+    }
+
+    #[test]
+    fn stars_count_the_bests_of_the_filter() {
+        let (w, anna, ben) = (RecordId::new("w"), RecordId::new("a"), RecordId::new("b"));
+        let mut bests = HashMap::new();
+        bests.insert(w.clone(), vec![anna.clone(), anna.clone(), ben.clone()]);
+        assert_eq!(star_count(&bests, &w, None), 3);
+        assert_eq!(star_count(&bests, &w, Some(&anna)), 2);
+        assert_eq!(star_count(&bests, &w, Some(&ben)), 1);
+        assert_eq!(star_count(&bests, &RecordId::new("other"), None), 0);
+    }
 
     #[test]
     fn the_week_count_reads_as_a_sentence() {
