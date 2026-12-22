@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use pumpen_core::adapt;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
-use pumpen_core::logging::AppSettings;
+use pumpen_core::logging::{AppSettings, DEFAULT_WEEKLY_GOAL};
 use pumpen_core::machine::Machine;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
@@ -59,6 +59,8 @@ pub(crate) fn with_last_gym(
             rest_sound: Default::default(),
             screen: Default::default(),
             suggestions: Default::default(),
+            weekly_goal: DEFAULT_WEEKLY_GOAL,
+            set_logging: Default::default(),
         },
     }
 }

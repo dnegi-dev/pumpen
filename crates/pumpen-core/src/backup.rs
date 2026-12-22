@@ -172,10 +172,14 @@ impl BackupReminder {
     }
 }
 
-/// Whether to show the export reminder. Needs data and a reminder that is not off; due when the
-/// last JSON export is missing or older than the chosen interval.
+/// Ended workouts before the first reminder is due.
+const FIRST_REMINDER_WORKOUTS: usize = 3;
+
+/// Whether to show the export reminder. Needs a reminder that is not off. Without any export it
+/// is due from the third ended workout on; after one, when the last JSON export is older than the
+/// chosen interval and there is an ended workout.
 pub fn needs_reminder(
-    has_data: bool,
+    ended_workouts: usize,
     last_json_export: Option<Timestamp>,
     now: Timestamp,
     reminder: BackupReminder,
@@ -183,12 +187,9 @@ pub fn needs_reminder(
     let Some(days) = reminder.days() else {
         return false;
     };
-    if !has_data {
-        return false;
-    }
     match last_json_export {
-        None => true,
-        Some(last) => now.0.saturating_sub(last.0) > days * 86_400_000,
+        None => ended_workouts >= FIRST_REMINDER_WORKOUTS,
+        Some(last) => ended_workouts > 0 && now.0.saturating_sub(last.0) > days * 86_400_000,
     }
 }
 
@@ -410,19 +411,19 @@ mod tests {
         let last_plus_1ms = Timestamp(DAY_2026_12_12.0 - 7 * day - 1);
 
         assert!(!needs_reminder(
-            true,
+            3,
             Some(last),
             DAY_2026_12_12,
             BackupReminder::Days7
         ));
         assert!(needs_reminder(
-            true,
+            3,
             Some(last_plus_1ms),
             DAY_2026_12_12,
             BackupReminder::Days7
         ));
         assert!(needs_reminder(
-            true,
+            3,
             None,
             DAY_2026_12_12,
             BackupReminder::Days7
@@ -430,23 +431,30 @@ mod tests {
     }
 
     #[test]
+    fn the_first_reminder_waits_for_the_third_workout() {
+        let due = |n| needs_reminder(n, None, DAY_2026_12_12, BackupReminder::Days7);
+        assert!(!due(2));
+        assert!(due(3));
+    }
+
+    #[test]
     fn reminder_never_shows_without_data() {
         let day = 86_400_000;
         let old = Timestamp(DAY_2026_12_12.0 - 30 * day);
         assert!(!needs_reminder(
-            false,
+            0,
             None,
             DAY_2026_12_12,
             BackupReminder::Days7
         ));
         assert!(!needs_reminder(
-            false,
+            0,
             Some(old),
             DAY_2026_12_12,
             BackupReminder::Days7
         ));
         assert!(!needs_reminder(
-            false,
+            0,
             Some(DAY_2026_12_12),
             DAY_2026_12_12,
             BackupReminder::Days7
@@ -457,7 +465,7 @@ mod tests {
     fn reminder_is_not_due_for_a_recent_export() {
         let recent = Timestamp(DAY_2026_12_12.0 - 86_400_000);
         assert!(!needs_reminder(
-            true,
+            3,
             Some(recent),
             DAY_2026_12_12,
             BackupReminder::Days7
@@ -468,7 +476,7 @@ mod tests {
     fn reminder_follows_the_chosen_interval_and_off_never_shows() {
         let day = 86_400_000;
         let at = |d: i64| Timestamp(DAY_2026_12_12.0 - d * day - 1);
-        let due = |d, r| needs_reminder(true, Some(at(d)), DAY_2026_12_12, r);
+        let due = |d, r| needs_reminder(3, Some(at(d)), DAY_2026_12_12, r);
         assert!(due(3, BackupReminder::Days3));
         assert!(!due(2, BackupReminder::Days3));
         assert!(due(14, BackupReminder::Days14));
@@ -476,7 +484,7 @@ mod tests {
         assert!(!due(29, BackupReminder::Days30));
         assert!(due(30, BackupReminder::Days30));
         assert!(!needs_reminder(
-            true,
+            3,
             None,
             DAY_2026_12_12,
             BackupReminder::Off

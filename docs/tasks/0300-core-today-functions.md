@@ -47,4 +47,11 @@ Each is a unit test in the module.
 
 ## Deviations
 
-none
+- `repeat` takes the resolved machines as a `machines` slice, as `Workout::start` does.
+- `log_set_now` takes reps, load and length in one `SetValues` struct, plus the `measure`.
+- `plan_from_workout` keeps the machine of the last set of a step, and returns an unchecked plan
+  (no steps when nothing was done); callers use `plan::validate`.
+- `typical_minutes` is at least 5.
+- `needs_reminder` counts ended workouts only, also after a first export: with sets in a running
+  workout and no ended one, nothing is due.
+- Besides the reminder call, `with_last_gym` in `screens/start.rs` names the two new settings.

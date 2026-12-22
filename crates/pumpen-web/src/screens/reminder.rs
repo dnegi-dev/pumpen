@@ -4,7 +4,7 @@
 
 use leptos::prelude::*;
 use pumpen_core::backup::{BackupReminder, needs_reminder};
-use pumpen_core::logging::{AppSettings, Set as LoggedSet};
+use pumpen_core::logging::AppSettings;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::workout::Workout;
 use pumpen_ui::feedback::Banner;
@@ -15,18 +15,12 @@ use crate::state::AppState;
 
 /// Whether the banner is due now.
 async fn due(state: &AppState) -> bool {
-    let has_data = !state
+    let workouts = state
         .repository::<Workout>()
         .list()
         .await
-        .unwrap_or_default()
-        .is_empty()
-        || !state
-            .repository::<LoggedSet>()
-            .list()
-            .await
-            .unwrap_or_default()
-            .is_empty();
+        .unwrap_or_default();
+    let ended = workouts.iter().filter(|w| !w.is_running()).count();
     let last = state
         .repository::<AppSettings>()
         .list()
@@ -36,7 +30,7 @@ async fn due(state: &AppState) -> bool {
         .next()
         .map(|s| (s.last_json_export_at, s.backup_reminder))
         .unwrap_or((None, BackupReminder::default()));
-    needs_reminder(has_data, last.0, state.clock.now(), last.1)
+    needs_reminder(ended, last.0, state.clock.now(), last.1)
 }
 
 /// The backup reminder banner shown on top of Home.
