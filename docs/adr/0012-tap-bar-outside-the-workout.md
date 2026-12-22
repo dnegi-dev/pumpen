@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted |
+| Status | Accepted, partly superseded by [0013](0013-propose-first-and-one-tap-logging.md) |
 | Date | 2026-12-13 |
 | Deciders | dnegi-dev |
 | Resolves | — |
