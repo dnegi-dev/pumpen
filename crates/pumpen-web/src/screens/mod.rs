@@ -1,5 +1,6 @@
 //! Screens. They combine `pumpen-ui` components and use no HTML tags. Each file is owned by one task.
 
+pub mod add_exercise;
 pub mod backup;
 pub mod exercise;
 pub mod exercises;

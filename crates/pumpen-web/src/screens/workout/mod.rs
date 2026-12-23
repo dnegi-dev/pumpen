@@ -48,7 +48,7 @@ use pumpen_core::settings::{
 use pumpen_core::stats::bests;
 use pumpen_core::units::Grams;
 use pumpen_core::weights::format_kg_exact;
-use pumpen_core::workout::{Skip, Step, Workout, free_exercises, step_has_sets, targets_from_last};
+use pumpen_core::workout::{Skip, Step, Workout, step_has_sets, targets_from_last};
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::avatar::{AvatarChip, PersonChips};
 use pumpen_ui::badge::Badge;
@@ -69,6 +69,7 @@ use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, Text
 use crate::nav::{
     IdentifyIntent, Nav, Screen, back_home, navigate, replace, show_toast, use_moves,
 };
+use crate::screens::add_exercise::{AddExerciseSheet, Picked};
 use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
 use crate::screens::muscle_groups;
@@ -90,7 +91,7 @@ const NEW_STEP_SETS: u32 = 3;
 const NEW_STEP_REPS: u32 = 10;
 
 thread_local! {
-    /// Set when the identify screen was opened from the "Add" rows: the picked machine then
+    /// Set when the identify screen was opened to add an exercise: the picked machine then
     /// becomes a new step instead of filling a step that has no machine yet.
     static ADD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -545,7 +546,7 @@ fn person_state(
     if let Some(set) = running_set(&d.sets, wid, id) {
         return Some(clock_text(elapsed_ms(set, now)));
     }
-    if step_of(d, id, cursor).is_none() {
+    if !d.workout.steps.is_empty() && step_of(d, id, cursor).is_none() {
         return Some("Done".to_string());
     }
     rest_ms(&d.sets, wid, id, now)
@@ -653,12 +654,10 @@ struct Ctx {
     machine_open: RwSignal<bool>,
     /// The dialog that lists the exercises that are ready here.
     pick_open: RwSignal<bool>,
-    /// The dialog that adds an exercise.
+    /// The sheet that adds an exercise.
     add_open: RwSignal<bool>,
     /// The step a swipe in that list asked to remove; the dialog asks before it goes.
     remove_ask: RwSignal<Option<RecordId>>,
-    /// The dialog that lists the exercises that need no machine.
-    free_open: RwSignal<bool>,
     /// The current time, updated every second while the page is visible.
     now: RwSignal<Timestamp>,
     /// The logged set being fixed, and the values the dialog shows for it.
@@ -707,7 +706,6 @@ impl Ctx {
             pick_open: RwSignal::new(false),
             add_open: RwSignal::new(false),
             remove_ask: RwSignal::new(None),
-            free_open: RwSignal::new(false),
             now: RwSignal::new(Timestamp(0)),
             fix: RwSignal::new(None),
             stale: RwSignal::new(None),
@@ -788,6 +786,12 @@ impl Ctx {
         let add_only = ADD_ONLY.with(|a| a.replace(false));
         if let Some(machine) = take_picked_machine() {
             self.add_machine(machine, add_only);
+        } else if self.data.with_untracked(|d| {
+            d.as_ref()
+                .is_some_and(|d| d.workout.is_running() && d.workout.steps.is_empty())
+        }) {
+            // An empty workout asks for its first exercise by itself.
+            self.add_open.set(true);
         }
     }
 
@@ -1211,7 +1215,7 @@ impl Ctx {
             return;
         }
         let Some(step) = &snap.step else {
-            self.say("There is no exercise left. Add a machine or finish the workout.");
+            self.say("There is no exercise left. Add an exercise or finish the workout.");
             return;
         };
         let wid = &data.workout.meta.id;
@@ -1219,7 +1223,7 @@ impl Ctx {
         if logged {
             let seen = seen_by(&data.workout, &person, &data.sets, &data.skips);
             if current_step(&seen, &person, &data.sets, &data.skips).is_none() {
-                self.say("That was the last exercise. Add a machine or finish the workout.");
+                self.say("That was the last exercise. Add an exercise or finish the workout.");
                 return;
             }
             self.go_to_open(&person);
@@ -1263,7 +1267,7 @@ impl Ctx {
                 self.go_to_open(&person);
             }
             NextOutcome::Finished => {
-                self.say("There is no exercise left. Add a machine or finish the workout.");
+                self.say("There is no exercise left. Add an exercise or finish the workout.");
             }
         }
     }
@@ -1343,11 +1347,10 @@ impl Ctx {
         navigate(Screen::Identify(IdentifyIntent::Pick));
     }
 
-    /// Opens the identify screen in the given way; the machine it hands back becomes a new
-    /// step of the workout.
-    fn add_by(&self, intent: IdentifyIntent) {
+    /// Opens the scanner; the machine it hands back becomes a new step of the workout.
+    fn scan_to_add(&self) {
         ADD_ONLY.with(|a| a.set(true));
-        navigate(Screen::Identify(intent));
+        navigate(Screen::Identify(IdentifyIntent::PickScan));
     }
 
     /// A machine was picked: it becomes the machine of the exercise that has none yet, or a
@@ -2351,7 +2354,7 @@ mod tests {
                 on_step: false,
                 ..state()
             }),
-            "Add exercise"
+            "Pick an exercise"
         );
     }
 

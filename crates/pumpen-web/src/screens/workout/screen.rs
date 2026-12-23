@@ -199,7 +199,15 @@ pub fn View() -> impl IntoView {
                 direction,
                 label: label.to_string(),
             };
+            // Nothing to log or to finish before the first exercise.
+            let empty = c
+                .data
+                .with(|d| d.as_ref().is_some_and(|d| d.workout.steps.is_empty()));
             let mut moves = vec![spec(Direction::Left, "Back")];
+            if empty {
+                use_moves(moves, move |_| back_home());
+                return;
+            }
             if one_tap {
                 moves.push(spec(Direction::Up, "Log set"));
             } else {
@@ -277,15 +285,11 @@ pub fn View() -> impl IntoView {
     };
     let add_view = {
         let c = c.clone();
-        move || c.add_open.get().then(|| c.add_dialog())
+        move || c.add_open.get().then(|| c.add_sheet()).flatten()
     };
     let pick_view = {
         let c = c.clone();
         move || c.pick_open.get().then(|| c.pick_dialog()).flatten()
-    };
-    let free_view = {
-        let c = c.clone();
-        move || c.free_open.get().then(|| c.free_dialog()).flatten()
     };
     let fix_view = {
         let c = c.clone();
@@ -350,7 +354,7 @@ pub fn View() -> impl IntoView {
             {add_view}
             {pick_view}
             {remove_view}
-            {free_view}
+
             {fix_view}
             {stale_view}
             {confirm_view}
@@ -514,22 +518,31 @@ impl Ctx {
             return view! { <Stack><Text>{text}</Text>{exercises}</Stack> }.into_any();
         }
         let Some(step) = snap.step.clone() else {
-            let text = if snap.data.workout.steps.is_empty() {
+            let empty = snap.data.workout.steps.is_empty();
+            let text = if empty {
                 "What are you training first?"
             } else {
                 "All exercises are done."
             };
-            let more = (!snap.data.workout.steps.is_empty()).then(|| {
+            // The bar style has "Pick an exercise" in the dock.
+            let bar = self.state.nav_style.get_untracked() == NavStyle::Bar;
+            let add = (!empty || !bar).then(|| {
                 let this = self.clone();
+                let label = if empty {
+                    "Pick an exercise"
+                } else {
+                    "Add exercise"
+                };
                 view! {
                     <Button
-                        label="Add exercise"
+                        label=label
                         variant=ButtonVariant::Plain
                         on_press=Callback::new(move |()| this.add_open.set(true))
                     />
                 }
             });
-            return view! { <Stack><Text>{text}</Text>{more}{exercises}</Stack> }.into_any();
+            let exercises = (!empty).then_some(exercises);
+            return view! { <Stack><Text>{text}</Text>{add}{exercises}</Stack> }.into_any();
         };
         let name = exercise_name(&snap.data, &step.exercise);
         let person = snap.person.meta.id.clone();

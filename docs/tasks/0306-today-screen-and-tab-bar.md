@@ -73,8 +73,8 @@ Ready, Dani?                        (D) (K)
   there is remembered at once, so Today names it even when nothing is started.
 - On the Start screen the faces are buttons with names in the bar style. In the magic button
   styles the carousel stays and also takes a tap.
-- "Just train" and the first workout open today's add options; the exercise list of #305 is not
-  merged yet.
+- "Just train" and the first workout open the exercise list of #305: the empty workout opens it
+  by itself.
 - With no gym at all, a start button opens the Start screen, which offers to add one.
 - Rows of More, Plans and the sheet put their value below the title when both do not fit
   (new `wrap` prop of `MenuRow`), so nothing is cut at 200 %.

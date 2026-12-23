@@ -39,4 +39,10 @@ The empty workout shows five equal rows about codes, numbers and machines. "Exer
 
 ## Deviations
 
-none
+- The sheet is reusable but only the workout uses it; the plan editor keeps its own list.
+- An empty workout has "Pick an exercise" in the dock (on the page in the magic button styles) and no "Exercises" button. So that it can still be thrown away, the sheet offers "Discard workout" while the workout has no exercise. To add a second person, pick an exercise first.
+- The add sheet has no "New machine", "Machine number" or "My machines" rows any more: the number and the machines are below the camera of "Scan", a new machine comes from a number or code nobody knows.
+- A new exercise is created as a machine exercise, or as one without a machine when it is measured by time only. The muscle is guessed from a shared word in a name, else "Chest".
+- Scanning another machine for an exercise that is in the workout still adds it for that machine, as before; "no second step" holds for the list.
+- The form for a new machine shows storage and code errors twice, at the top and above "Create machine".
+- Criterion 7 was checked with a typed number, not with a camera picture.

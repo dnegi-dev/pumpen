@@ -414,6 +414,19 @@ pub fn TextField(
     }
 }
 
+/// Scrolls the first field that shows an error into view, once the error is on the page.
+pub fn reveal_invalid() {
+    set_timeout(
+        || {
+            let field = document().query_selector(".pu-field-invalid");
+            if let Some(field) = field.ok().flatten() {
+                field.scroll_into_view();
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+}
+
 /// The index after one step, or `None` when the value stays (at an end, or the list is empty).
 /// From a value that is not in the list (`None`), either direction goes to the nearest end:
 /// up to the first entry, down to the last.

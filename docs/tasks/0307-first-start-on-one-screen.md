@@ -39,8 +39,8 @@ The first start has five steps (welcome, person, another person, same gym, gym n
 
 ## Deviations
 
-- The exercise list of #305 was not merged: "Start training" opens the empty workout of today,
-  where "Add exercise" leads to the add options. Criterion 1 is met in full only with #305.
+- The exercise list came with #305: "Start training" starts the empty workout, which opens it by
+  itself.
 - On a phone that already has a gym (data without a person), no "My gym" is made; a single gym
   becomes the single one, with several the setting stays.
 - The first start has no tap bar, in any style: its buttons are on the page and there is nothing

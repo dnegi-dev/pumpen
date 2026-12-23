@@ -391,7 +391,7 @@ pub(super) fn main_label(main: &Main, name: Option<&str>) -> String {
         None => words,
     };
     match main {
-        Main::AddExercise => "Add exercise".to_string(),
+        Main::AddExercise => "Pick an exercise".to_string(),
         Main::Join => "Join the workout".to_string(),
         Main::Log(n) => whose(format!("Log set {n}")),
         Main::Start(n) => whose(format!("Start set {n}")),

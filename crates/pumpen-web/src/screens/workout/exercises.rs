@@ -3,79 +3,6 @@
 use super::*;
 
 impl Ctx {
-    /// The rows that add an exercise: scan, number, the registered machines, a new machine and
-    /// an exercise without a machine. Choosing one closes the "Go to exercise" dialog.
-    pub(super) fn add_group(&self, chevron: bool) -> AnyView {
-        let row = |title: &'static str, run: fn(&Ctx)| {
-            let this = self.clone();
-            view! {
-                <MenuRow
-                    title=title
-                    chevron=chevron
-                    on_press=Callback::new(move |()| {
-                        this.message.set(None);
-                        this.add_open.set(false);
-                        run(&this);
-                    })
-                />
-            }
-        };
-        let scan = row("Scan QR code", |c| c.add_by(IdentifyIntent::PickScan));
-        let number = row("Machine number", |c| c.add_by(IdentifyIntent::Pick));
-        let mine = row("My machines", |c| c.add_by(IdentifyIntent::PickRegistered));
-        let new = row("New machine", |c| c.add_by(IdentifyIntent::PickNew));
-        let free = row("Exercise without a machine", |c| c.free_open.set(true));
-        view! {
-            <MenuGroup header="Add">{scan}{number}{mine}{new}{free}</MenuGroup>
-        }
-        .into_any()
-    }
-
-    /// The dialog that lists the exercises that need no machine.
-    pub(super) fn free_dialog(&self) -> Option<AnyView> {
-        let data = self.data.get_untracked()?;
-        let mut free = free_exercises(&data.exercises);
-        free.sort_by_key(|e| e.name.to_lowercase());
-        let cancel = {
-            let this = self.clone();
-            DialogAction::new(
-                "Cancel",
-                ButtonVariant::Plain,
-                Callback::new(move |()| this.free_open.set(false)),
-            )
-        };
-        let body = if free.is_empty() {
-            view! { <Text>"No exercise without a machine yet. Add one under Exercises."</Text> }
-                .into_any()
-        } else {
-            let rows = free
-                .into_iter()
-                .map(|e| {
-                    let (this, id) = (self.clone(), e.meta.id.clone());
-                    view! {
-                        <MenuRow
-                            title=e.name.clone()
-                            chevron=false
-                            on_press=Callback::new(move |()| {
-                                this.free_open.set(false);
-                                this.add_step(None, id.clone());
-                            })
-                        />
-                    }
-                })
-                .collect_view();
-            view! { <MenuGroup>{rows}</MenuGroup> }.into_any()
-        };
-        Some(
-            view! {
-                <Dialog title="Exercise without a machine" actions=vec![cancel]>
-                    {body}
-                </Dialog>
-            }
-            .into_any(),
-        )
-    }
-
     /// Asks before a step that a swipe picked is removed from the workout. Keeping it goes back
     /// to the list. Removing it also moves the people who stood on it to their next step.
     pub(super) fn remove_dialog(&self, step_id: RecordId) -> Option<AnyView> {
@@ -320,15 +247,71 @@ impl Ctx {
         Some(view! { <MenuGroup header="Who trains">{rows}</MenuGroup> }.into_any())
     }
 
-    /// "Add exercise": the ways to choose one.
-    pub(super) fn add_dialog(&self) -> AnyView {
+    /// "Add exercise": the sheet with every exercise. An empty workout can be discarded there.
+    pub(super) fn add_sheet(&self) -> Option<AnyView> {
+        let snap = self.snap(false)?;
+        let workout = &snap.data.workout;
+        let gym = workout.gym.clone();
+        let person = snap.person.meta.id.clone();
+        let taken: Vec<RecordId> = workout.steps.iter().map(|s| s.exercise.clone()).collect();
         let this = self.clone();
-        let cancel = DialogAction::new(
-            "Cancel",
-            ButtonVariant::Plain,
-            Callback::new(move |()| this.add_open.set(false)),
-        );
-        let add = self.add_group(false);
-        view! { <Dialog title="Add exercise" actions=vec![cancel]>{add}</Dialog> }.into_any()
+        let on_pick = Callback::new(move |picked: Picked| this.take_exercise(picked));
+        let this = self.clone();
+        let on_scan = Callback::new(move |()| {
+            this.add_open.set(false);
+            this.scan_to_add();
+        });
+        let open = self.add_open;
+        let on_close = Callback::new(move |()| open.set(false));
+        let this = self.clone();
+        let on_discard = workout.steps.is_empty().then(|| {
+            Callback::new(move |()| {
+                this.add_open.set(false);
+                this.ask_finish();
+            })
+        });
+        Some(
+            view! {
+                <AddExerciseSheet
+                    gym=gym
+                    person=person
+                    taken=taken
+                    on_pick=on_pick
+                    on_scan=on_scan
+                    on_close=on_close
+                    on_discard=on_discard
+                />
+            }
+            .into_any(),
+        )
+    }
+
+    /// Goes to the exercise when it is in the workout already, else adds it at the end.
+    fn take_exercise(&self, picked: Picked) {
+        let Picked { exercise, machine } = picked;
+        self.add_open.set(false);
+        let id = exercise.meta.id.clone();
+        let machine_id = machine.as_ref().map(|m| m.meta.id.clone());
+        self.data.update(|d| {
+            if let Some(d) = d {
+                upsert(&mut d.exercises, exercise);
+                if let Some(machine) = machine {
+                    upsert(&mut d.machines, machine);
+                }
+            }
+        });
+        let Some(snap) = self.snap(false) else {
+            return;
+        };
+        let steps = &snap.data.workout.steps;
+        match steps.iter().find(|s| s.exercise == id) {
+            Some(step) => {
+                let (person, step) = (snap.person.meta.id.clone(), step.id.clone());
+                self.cursor.update(|c| {
+                    c.insert(person, step);
+                });
+            }
+            None => self.add_step(machine_id, id),
+        }
     }
 }

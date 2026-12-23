@@ -31,9 +31,9 @@ use pumpen_core::workout::Workout;
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::camera::VideoView;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
-use pumpen_ui::input::{Choice, FileInput, TextField};
+use pumpen_ui::input::{Choice, FileInput, TextField, reveal_invalid};
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::menu::{MenuGroup, MenuRow};
+use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{IdentifyIntent, Nav, Screen, back, history_back, replace, use_bar};
@@ -546,6 +546,7 @@ pub fn View() -> impl IntoView {
                                 })
                                 on_cancel=Callback::new(move |()| step.set(Step::Input))
                             />
+                            {intent.picks().then(|| other_ways(step, error))}
                         }
                         .into_any(),
                         Step::Photo => view! {
@@ -614,6 +615,20 @@ pub fn View() -> impl IntoView {
                 }}
             </Stack>
         </Page>
+    }
+}
+
+/// Below the camera when a machine is being picked: the ways without it.
+fn other_ways(step: RwSignal<Step>, error: RwSignal<Option<String>>) -> impl IntoView {
+    let to = move |next: fn() -> Step| {
+        Callback::new(move |()| {
+            error.set(None);
+            step.set(next());
+        })
+    };
+    view! {
+        <Button label="Type the number" variant=ButtonVariant::Tonal on_press=to(|| Step::Input) />
+        <Button label="My machines" variant=ButtonVariant::Tonal on_press=to(|| Step::Registered) />
     }
 }
 
@@ -892,6 +907,10 @@ fn LinkStep(
     let model = RwSignal::new(String::new());
     let new_exercise = RwSignal::new(String::new());
     let picked_exercise: RwSignal<Option<usize>> = RwSignal::new(None);
+    // What is wrong, shown at the field, or above the button for what no field is to blame for.
+    let name_error = RwSignal::new(String::new());
+    let exercise_error = RwSignal::new(String::new());
+    let more = RwSignal::new(false);
 
     let load_state = state.clone();
     leptos::task::spawn_local(async move {
@@ -958,11 +977,24 @@ fn LinkStep(
             return;
         }
         let (maker_text, model_text) = (maker.get_untracked(), model.get_untracked());
-        if maker_text.trim().is_empty() && machine_name.get_untracked().trim().is_empty() {
-            error.set(Some(
-                "Type the maker from the name plate, or a name for the machine.".to_string(),
-            ));
-            return;
+        error.set(None);
+        name_error.set(String::new());
+        exercise_error.set(String::new());
+        let typed_name = machine_name.get_untracked().trim().to_string();
+        let all = machines.get_untracked();
+        if typed_name.is_empty() {
+            if maker_text.trim().is_empty() {
+                name_error.set("Type a name, or the maker under More details.".to_string());
+            }
+        } else {
+            let same_gym: Vec<Machine> = all
+                .iter()
+                .filter(|m| m.gym == create_gym)
+                .cloned()
+                .collect();
+            if let Err(e) = validate_name(&typed_name, &same_gym, None) {
+                name_error.set(format!("The name \"{typed_name}\" is not valid: {e}."));
+            }
         }
         let typed = new_exercise.get_untracked();
         let chosen = picked_exercise
@@ -984,26 +1016,15 @@ fn LinkStep(
         } else if let Some((name, kind)) = from_catalog {
             (name, kind)
         } else {
-            error.set(Some("Pick an exercise or type a new one.".to_string()));
+            exercise_error.set("Pick an exercise or type a new one.".to_string());
+            reveal_invalid();
             return;
         };
-        let measure_idx = measure_at(measure.get_untracked());
-        let typed_name = machine_name.get_untracked();
-        let typed_name = typed_name.trim().to_string();
-        let all = machines.get_untracked();
-        if !typed_name.is_empty() {
-            let same_gym: Vec<Machine> = all
-                .iter()
-                .filter(|m| m.gym == create_gym)
-                .cloned()
-                .collect();
-            if let Err(e) = validate_name(&typed_name, &same_gym, None) {
-                error.set(Some(format!(
-                    "The name \"{typed_name}\" is not valid: {e}."
-                )));
-                return;
-            }
+        if !name_error.with_untracked(String::is_empty) {
+            reveal_invalid();
+            return;
         }
+        let measure_idx = measure_at(measure.get_untracked());
         busy.set(true);
         error.set(None);
         let state = create_state.clone();
@@ -1131,30 +1152,25 @@ fn LinkStep(
     let code_caption = identifier.as_ref().map(describe_identifier);
     let show_form = move || loaded.get() && (without_code || !has_machines() || make_new.get());
     let show_choices = move || loaded.get() && !without_code && has_machines() && !make_new.get();
-    let form = move || {
+    let details = move || {
         view! {
-            <Heading level=2>"Make a new machine"</Heading>
-            <TextField
-            label="Name"
-            value=machine_name
-            on_input=Callback::new(move |v| machine_name.set(v))
-        />
-        <Text variant=TextVariant::Caption>
-            "Copy the name plate, or just give it a name. An empty name uses maker and model."
-        </Text>
             <Choice
                 options=maker_options.clone()
                 selected=maker_selected
                 on_select=Callback::new(move |i: usize| {
                     if let Some(m) = Catalog::builtin().makers().get(i) {
                         maker.set((*m).to_string());
+                        name_error.set(String::new());
                     }
                 })
             />
             <TextField
                 label="Maker"
                 value=maker
-                on_input=Callback::new(move |v| maker.set(v))
+                on_input=Callback::new(move |v| {
+                    maker.set(v);
+                    name_error.set(String::new());
+                })
             />
             <TextField
                 label="Model (optional)"
@@ -1162,23 +1178,49 @@ fn LinkStep(
                 on_input=Callback::new(move |v| model.set(v))
             />
             <List>{suggestion_items}</List>
-            <Text>"Exercise"</Text>
-            <Choice
-                options=exercise_names
-                selected=picked_exercise
-                on_select=Callback::new(move |i: usize| picked_exercise.set(Some(i)))
-            />
-            <TextField
-                label="New exercise"
-                value=new_exercise
-                on_input=Callback::new(move |v| new_exercise.set(v))
-            />
             <Text>"Measured by"</Text>
             <Choice
                 options=Signal::derive(measure_options)
                 selected=Signal::derive(move || Some(measure.get()))
                 on_select=Callback::new(move |i: usize| measure.set(i))
             />
+        }
+    };
+    let details = StoredValue::new_local(details);
+    let form = move || {
+        view! {
+            <Heading level=2>"Make a new machine"</Heading>
+            <TextField
+                label="Name"
+                value=machine_name
+                on_input=Callback::new(move |v| {
+                    machine_name.set(v);
+                    name_error.set(String::new());
+                })
+                error=name_error
+            />
+            <Text>"Exercise"</Text>
+            <Choice
+                options=exercise_names
+                selected=picked_exercise
+                on_select=Callback::new(move |i: usize| {
+                    picked_exercise.set(Some(i));
+                    exercise_error.set(String::new());
+                })
+            />
+            <TextField
+                label="New exercise"
+                value=new_exercise
+                on_input=Callback::new(move |v| {
+                    new_exercise.set(v);
+                    exercise_error.set(String::new());
+                })
+                error=exercise_error
+            />
+            <Disclosure label="More details" open=more>
+                {details.with_value(|d| d())}
+            </Disclosure>
+            {move || error.get().map(|message| view! { <Banner message=message /> })}
             <Button label="Create machine" on_press=create disabled=busy />
         }
     };
