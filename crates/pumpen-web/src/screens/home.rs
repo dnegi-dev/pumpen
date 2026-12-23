@@ -296,7 +296,7 @@ fn streak_text(weeks: u32) -> String {
 }
 
 /// The seven days of the week of `today`, done where a workout was.
-fn week_days(facts: &[WorkoutFacts], today: Day) -> Vec<WeekDay> {
+pub(super) fn week_days(facts: &[WorkoutFacts], today: Day) -> Vec<WeekDay> {
     let monday = Period::of(PeriodKind::Week, today).first;
     ["M", "T", "W", "T", "F", "S", "S"]
         .iter()
@@ -311,6 +311,27 @@ fn week_days(facts: &[WorkoutFacts], today: Day) -> Vec<WeekDay> {
             }
         })
         .collect()
+}
+
+/// The steps of a workout as plan steps, so that they are fitted to a gym like a plan.
+pub(super) fn as_plan(workout: &Workout) -> Plan {
+    Plan {
+        meta: workout.meta.clone(),
+        name: String::new(),
+        workout_type: None,
+        steps: workout
+            .steps
+            .iter()
+            .map(|s| PlanStep {
+                exercise: s.exercise.clone(),
+                machine: s.machine.clone(),
+                target_sets: s.target_sets,
+                target_reps: s.target_reps,
+                target_weight: s.target_weight,
+                target_seconds: s.target_seconds,
+            })
+            .collect(),
+    }
 }
 
 impl Loaded {
@@ -335,27 +356,6 @@ impl Loaded {
     fn gym(&self, single: Option<&RecordId>) -> Option<RecordId> {
         let last = self.settings.as_ref().and_then(|s| s.last_gym.as_ref());
         gym_for(&self.gyms, single, last)
-    }
-
-    /// The steps of a workout as plan steps, so that they are fitted to a gym like a plan.
-    fn as_plan(workout: &Workout) -> Plan {
-        Plan {
-            meta: workout.meta.clone(),
-            name: String::new(),
-            workout_type: None,
-            steps: workout
-                .steps
-                .iter()
-                .map(|s| PlanStep {
-                    exercise: s.exercise.clone(),
-                    machine: s.machine.clone(),
-                    target_sets: s.target_sets,
-                    target_reps: s.target_reps,
-                    target_weight: s.target_weight,
-                    target_seconds: s.target_seconds,
-                })
-                .collect(),
-        }
     }
 
     /// The card lines of the first exercises of `steps`, and how many are left out.
@@ -504,12 +504,7 @@ pub fn View() -> impl IntoView {
                 let Some(last) = data.workout(id) else {
                     return;
                 };
-                let machines = machines_for(
-                    &Loaded::as_plan(last),
-                    &gym,
-                    &data.exercises,
-                    &data.machines,
-                );
+                let machines = machines_for(&as_plan(last), &gym, &data.exercises, &data.machines);
                 repeat(last, gym, &machines, &group, &state.ids, &state.clock)
             }
             Start::Free => Workout::start(gym, None, &[], &group, &state.ids, &state.clock),
@@ -620,7 +615,7 @@ pub fn View() -> impl IntoView {
                 (overline, next(plan.name.clone()), rows, foot)
             }
             Proposal::Repeat(id) => {
-                let steps = Loaded::as_plan(data.workout(id)?).steps;
+                let steps = as_plan(data.workout(id)?).steps;
                 let (rows, more) = data.rows(&lead, &steps, gym.as_ref(), now);
                 let foot = foot_text(more, None, gym_name.as_deref());
                 (overline, next("Same as last time".to_string()), rows, foot)

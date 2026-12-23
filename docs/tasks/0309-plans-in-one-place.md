@@ -44,12 +44,12 @@ The careful persona needed 55 actions. "Choose an exercise" ended in "No exercis
   drops the draft.
 - Save is in the tap bar (and on the magic button), next to Back. It needs at least one exercise,
   so a plan made from a template cannot be saved while it is still empty.
-- A plan without any exercise name to go by is called "My plan".
+- A plan without any muscle to go by is called "My workout", as in #308.
 - A weight of 0 takes the planned weight back.
 - A picked exercise starts with 3 × 10, a timed one with one set of 10 minutes. A scanned machine
   stays the machine of its step; an exercise from the list gets no machine until it is trained.
 - A second tap on a checked exercise in the sheet does nothing; it is removed in the editor.
 - A step whose exercise was replaced in a workout ignores the planned weight and time, and
   keeping the replacement in the plan clears them.
-- "Save as plan" keeps the length of the last set of a timed exercise as its planned time.
+- "Save as plan" (#308) sets no planned weight or time.
 - Today's card shows the planned weight or minutes for an exercise that was never done.

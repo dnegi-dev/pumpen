@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::logging::{Set, elapsed_ms};
+use crate::logging::Set;
 use crate::plan::{Plan, PlanStep};
 use crate::ports::{Clock, IdSource};
 use crate::record::{RecordId, RecordMeta, Timestamp};
@@ -116,20 +116,13 @@ pub fn plan_from_workout(
                 .max_by_key(|r| (done.iter().filter(|s| s.reps == Some(*r)).count(), *r))
                 .unwrap_or(1)
                 .max(1);
-            // Sets without reps were timed: the last one says how long.
-            let seconds = done
-                .iter()
-                .all(|s| s.reps.is_none())
-                .then(|| u32::try_from((elapsed_ms(last, clock.now()) + 500) / 1000).ok())
-                .flatten()
-                .filter(|s| *s > 0);
             Some(PlanStep {
                 exercise: last.exercise.clone(),
                 machine: last.machine.clone(),
                 target_sets: u32::try_from(done.len()).unwrap_or(u32::MAX),
                 target_reps: reps,
                 target_weight: None,
-                target_seconds: seconds,
+                target_seconds: None,
             })
         })
         .collect();

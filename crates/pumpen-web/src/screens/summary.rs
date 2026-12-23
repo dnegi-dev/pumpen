@@ -8,33 +8,40 @@ use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::Measure;
-use pumpen_core::logging::{Load, Set as LoggedSet, edit_stopped, last_time, remove_set};
+use pumpen_core::logging::{
+    AppSettings, DEFAULT_WEEKLY_GOAL, Load, Set as LoggedSet, edit_stopped, last_time, remove_set,
+};
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
 use pumpen_core::person::Person;
-use pumpen_core::plan::Plan;
+use pumpen_core::plan::{Plan, validate};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, Timestamp};
 use pumpen_core::stats::{
-    Best, BestKind, Change, Comparison, PersonSummary, Total, best_value, bests, compare,
-    previous_best, previous_workout, summarize,
+    BestKind, Change, Comparison, Total, best_value, bests, compare, previous_best,
+    previous_workout, summarize,
 };
+use pumpen_core::today::{plan_from_workout, repeat};
 use pumpen_core::trends::{
-    Day, Period, PeriodKind, muscle_split, position_in_period, totals, workout_facts,
+    Day, Period, PeriodKind, WorkoutFacts, muscle_split, position_in_period, totals, trained_days,
+    workout_facts,
 };
 use pumpen_core::units::{Grams, Level};
 use pumpen_core::weights::{WeightList, default_weights, format_kg, format_kg_exact, parse_kg};
 use pumpen_core::workout::{Skip, Workout};
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::chart::{BarItem, BarList, Stat};
-use pumpen_ui::display::{CalendarCell, CalendarGrid, Table, TableColumn};
-use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::chart::{BarItem, BarList, Stat, StatRow};
+use pumpen_ui::display::{Table, TableColumn, WeekDay, WeekStrip};
+use pumpen_ui::feedback::{Banner, Celebrate, Dialog, DialogAction, GoalRing};
+use pumpen_ui::icon::{Icon, IconName, IconSize};
 use pumpen_ui::input::Stepper;
-use pumpen_ui::input::{Choice, ValueField};
-use pumpen_ui::layout::{Gap, Page, Row, Stack};
+use pumpen_ui::input::{Choice, TextField, ValueField};
+use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow, RowTone};
-use pumpen_ui::text::{ButtonVariant, Heading, PageTitle, Text, TextVariant};
+use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
+use super::home::{as_plan, week_days};
+use super::start::{begin, group_in_order, machines_for};
 use crate::nav::{Nav, Screen, back, navigate, replace, show_toast, use_bar};
 use crate::state::AppState;
 
@@ -216,74 +223,104 @@ fn change_text(change: Change, measure: Measure, since: &str) -> String {
     }
 }
 
-/// How much a best improved: `↑ 2.5 kg`, `↑ 1 level`, `↑ 0:20`.
-fn step_text(kind: BestKind, step: i64) -> String {
-    let size = match kind {
-        BestKind::HeaviestWeight | BestKind::BestE1rm => format!(
-            "{}{NBSP}kg",
-            format_kg_exact(Grams::new(step.clamp(0, i64::from(u32::MAX)) as u32))
-        ),
-        BestKind::HighestLevel => {
-            format!("{step}{NBSP}{}", if step == 1 { "level" } else { "levels" })
-        }
-        BestKind::LongestSet => clock_text(step),
-    };
-    format!("\u{2191} {size}")
-}
-
-/// The value of a new best row: the set and how much it beat the earlier best by.
-fn best_row_text(best: &Best, set: &LoggedSet, measure: Measure, previous: Option<i64>) -> String {
-    let shown = match best.kind {
-        BestKind::BestE1rm => format!(
-            "1RM {}",
-            volume_text(best_value(best.kind, set).unwrap_or(0).max(0) as u64)
-        ),
-        _ => set_text(set, measure),
-    };
-    match best_value(best.kind, set).zip(previous) {
-        Some((now, before)) => format!("{shown} \u{b7} {}", step_text(best.kind, now - before)),
-        None => shown,
-    }
-}
-
 /// Most new-best rows before "and N more".
 const BEST_ROWS: usize = 5;
 
-/// The headline of a person's summary: new bests, a first time, or nothing.
-fn headline_text(bests: usize, first_times: usize) -> Option<String> {
-    if bests > 0 {
-        Some(format!(
-            "\u{2605} {bests} new {}",
-            if bests == 1 { "best" } else { "bests" }
-        ))
-    } else if first_times > 0 {
-        Some(format!(
-            "First time with {}",
-            count_text(first_times, "exercise", "exercises")
-        ))
+/// The one headline of a person's summary. The goal counts trained days of the week, `before`
+/// without this workout and `with` including it; a goal of 0 is switched off.
+fn headline_text(goal: u8, before: u32, with: u32, bests: usize, name: &str) -> String {
+    let goal = u32::from(goal);
+    if goal > 0 && before < goal && with >= goal {
+        "Weekly goal reached!".to_string()
+    } else if bests > 0 {
+        "New best!".to_string()
     } else {
-        None
+        format!("Nice work, {name}!")
     }
 }
 
-/// "6 of 6 exercises · 18 sets · 48 min", with ", 1 skipped" when something was skipped.
-fn facts_text(summary: &PersonSummary) -> String {
-    let mut text = format!(
-        "{} of {} {} \u{b7} {} \u{b7} {}",
-        summary.exercises_done,
-        summary.exercises_seen,
-        if summary.exercises_seen == 1 {
-            "exercise"
-        } else {
-            "exercises"
-        },
-        count_text(summary.sets, "set", "sets"),
-        minutes_text(summary.duration_ms),
-    );
-    if summary.skipped > 0 {
-        text.push_str(&format!(", {} skipped", summary.skipped));
+/// The line under the headline: `2 of 2 training days this week`.
+fn goal_text(days: u32, goal: u8, current: bool) -> String {
+    let week = if current { "this" } else { "that" };
+    format!("{days} of {goal} training days {week} week")
+}
+
+/// What a new best is, in words: `Lat pulldown 55 kg, 5 kg more`.
+fn best_words(
+    name: &str,
+    kind: BestKind,
+    value: Option<i64>,
+    previous: Option<i64>,
+    set: &LoggedSet,
+    measure: Measure,
+) -> String {
+    let value = value.unwrap_or(0).max(0);
+    let shown = match kind {
+        BestKind::HeaviestWeight => size_text(kind, value),
+        BestKind::BestE1rm => format!("estimated 1RM {}", volume_text(value as u64)),
+        BestKind::HighestLevel => format!("Level {value}"),
+        BestKind::LongestSet => set_text(set, measure),
+    };
+    let more = previous
+        .map(|before| value - before)
+        .filter(|step| *step > 0)
+        .map(|step| {
+            let word = if kind == BestKind::LongestSet {
+                "longer"
+            } else {
+                "more"
+            };
+            format!(", {} {word}", size_text(kind, step))
+        })
+        .unwrap_or_default();
+    format!("{name} {shown}{more}")
+}
+
+/// A size in the unit of a best: `5 kg`, `1 level`, `0:20`.
+fn size_text(kind: BestKind, n: i64) -> String {
+    match kind {
+        BestKind::HeaviestWeight | BestKind::BestE1rm => format!(
+            "{}{NBSP}kg",
+            format_kg_exact(Grams::new(n.clamp(0, i64::from(u32::MAX)) as u32))
+        ),
+        BestKind::HighestLevel => format!("{n}{NBSP}{}", if n == 1 { "level" } else { "levels" }),
+        BestKind::LongestSet => clock_text(n),
     }
-    text
+}
+
+/// The three numbers: sets; the kg moved, or the time without weights; the new bests, or the
+/// time when there are none. No number is shown twice.
+fn number_items(
+    sets: usize,
+    volume: Option<u64>,
+    bests: usize,
+    duration_ms: i64,
+) -> Vec<(String, &'static str)> {
+    let minutes = (duration_ms.max(0) / 60_000).to_string();
+    let mut items = vec![(sets.to_string(), if sets == 1 { "set" } else { "sets" })];
+    let weighted = volume.filter(|grams| *grams > 0);
+    match weighted {
+        Some(grams) => items.push((thousands((grams + 500) / 1000), "kg moved")),
+        None => items.push((minutes.clone(), "minutes")),
+    }
+    if bests > 0 {
+        items.push((
+            bests.to_string(),
+            if bests == 1 { "new best" } else { "new bests" },
+        ));
+    } else if weighted.is_some() {
+        items.push((minutes, "minutes"));
+    }
+    items
+}
+
+/// The name proposed for a plan: the two muscles trained most, `Chest and back`.
+pub(super) fn plan_name_for(muscles: &[String]) -> String {
+    match muscles {
+        [] => "My workout".to_string(),
+        [one] => one.clone(),
+        [first, second, ..] => format!("{first} and {}", second.to_lowercase()),
+    }
 }
 
 /// The reps the value field steps through; more can be typed.
@@ -682,7 +719,6 @@ pub(crate) fn FixSetDialog(
 #[derive(Clone)]
 struct ExerciseView {
     name: String,
-    exercise: RecordId,
     /// The best set (with "★ Best" before it when it is a new best) and the total.
     best: String,
     total: String,
@@ -700,35 +736,30 @@ struct SetTable {
     caption: Option<String>,
 }
 
-/// The week strip and its line.
-#[derive(Clone)]
-struct WeekView {
-    caption: &'static str,
-    cells: Vec<CalendarCell>,
-    text: Option<String>,
-}
-
-/// One new best of a person: the exercise and what the best was.
-#[derive(Clone)]
-struct BestRow {
-    exercise: RecordId,
-    name: String,
-    value: String,
-}
-
 /// Everything one person sees.
 #[derive(Clone)]
 struct PersonView {
     person: RecordId,
     name: String,
-    headline: Option<String>,
+    headline: String,
+    /// The trained days of the week up to this workout and their line; `None` without a goal.
+    ring: Option<(u32, u8, String)>,
+    numbers: Vec<(String, &'static str)>,
+    /// The new bests in words.
+    best_rows: Vec<(RecordId, String)>,
+    /// "All 4 exercises done", for a completed plan.
+    all_done: Option<String>,
+    /// One line per exercise: `Leg press · 3 sets · 80 kg × 10`.
+    lines: Vec<(RecordId, String)>,
+    skipped: usize,
+    week: Vec<WeekDay>,
+    week_label: String,
+    week_line: Option<String>,
     volume: Option<String>,
-    facts: String,
-    best_rows: Vec<BestRow>,
     muscles: Vec<BarItem>,
     cardio: Option<String>,
-    week: WeekView,
     exercises: Vec<ExerciseView>,
+    plan_name: String,
 }
 
 /// What the screen reads once.
@@ -739,7 +770,8 @@ struct Loaded {
     exercises: Vec<Exercise>,
     machines: Vec<Machine>,
     plan: Option<Plan>,
-    gym_name: String,
+    gyms: Vec<Gym>,
+    goal: u8,
     sets: Vec<LoggedSet>,
     skips: Vec<Skip>,
     workouts: Vec<Workout>,
@@ -765,14 +797,6 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Loaded, String> {
             .filter(|p| !p.meta.is_deleted()),
         None => None,
     };
-    let gym_name = state
-        .repository::<Gym>()
-        .get(&workout.gym)
-        .await
-        .ok()
-        .flatten()
-        .map(|g| g.name)
-        .unwrap_or_default();
     Ok(Loaded {
         people: state.people().list_all().await.unwrap_or_default(),
         exercises: state.exercises().list().await.unwrap_or_default(),
@@ -794,9 +818,16 @@ async fn load(state: &AppState, id: &RecordId) -> Result<Loaded, String> {
             .unwrap_or_default(),
         own_muscles: super::muscle_groups::load(state).await,
         now: state.clock.now(),
+        gyms: state.gyms().list().await.unwrap_or_default(),
+        goal: state
+            .repository::<AppSettings>()
+            .list()
+            .await
+            .unwrap_or_default()
+            .first()
+            .map_or(DEFAULT_WEEKLY_GOAL, |s| s.weekly_goal),
         workout,
         plan,
-        gym_name,
     })
 }
 
@@ -888,49 +919,13 @@ fn set_number(index: usize, best: bool) -> String {
     }
 }
 
-/// The week of the workout with a mark on each day the person trained.
-fn week_view(data: &Loaded, person: &RecordId) -> WeekView {
-    let day = local_day(data.workout.started_at);
-    let week = Period::of(PeriodKind::Week, day);
-    let facts = workout_facts(
-        person,
-        &data.workouts,
-        &data.sets,
-        &data.exercises,
-        &local_day,
-    );
-    let current = week.contains(local_day(data.now));
-    let cells = (0..7)
-        .map(|i| {
-            let d = Day(week.first.0 + i);
-            let (_, month, date) = d.ymd();
-            let trained = facts.iter().any(|f| f.day == d);
-            let this = d == day;
-            let name = WEEKDAYS[(d.weekday() as usize + 1) % 7];
-            let mut label = format!("{name} {date} {}", MONTHS[(month as usize + 11) % 12]);
-            if this {
-                label.push_str(", this workout");
-            } else if trained {
-                label.push_str(", workout");
-            }
-            CalendarCell {
-                text: date.to_string(),
-                marked: trained,
-                ring: this,
-                muted: !trained && !this,
-                label,
-                on_press: None,
-            }
-        })
-        .collect();
-    let text = position_in_period(&facts, &data.workout.meta.id, week).map(|(position, count)| {
-        week_text(position, count, current, totals(&facts, week).duration_ms)
-    });
-    WeekView {
-        caption: if current { "This week" } else { "That week" },
-        cells,
-        text,
-    }
+/// The facts of the workouts that had started by `at`.
+fn up_to_all(facts: &[WorkoutFacts], at: Timestamp) -> Vec<WorkoutFacts> {
+    facts
+        .iter()
+        .filter(|f| f.started_at <= at)
+        .cloned()
+        .collect()
 }
 
 /// The summaries of all participants, in join order, as the owner reads them.
@@ -991,33 +986,53 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 muscle_rows.push(("Not set".to_string(), split.not_set));
                 muscle_rows.sort_by_key(|r| std::cmp::Reverse(r.1));
             }
+            let plan_name = plan_name_for(
+                &muscle_rows
+                    .iter()
+                    .filter(|r| r.0 != "Not set")
+                    .map(|r| r.0.clone())
+                    .collect::<Vec<_>>(),
+            );
             let muscles = muscle_items(muscle_rows);
             let cardio =
                 (split.cardio_ms > 0).then(|| format!("Cardio {}", hours_text(split.cardio_ms)));
-            let week = week_view(data, &id);
-            let mut new_bests = 0;
-            let mut best_rows: Vec<BestRow> = Vec::new();
-            let mut first_times = 0;
+            let day = local_day(data.workout.started_at);
+            let week = Period::of(PeriodKind::Week, day);
+            let facts = workout_facts(&id, &data.workouts, &data.sets, &data.exercises, &local_day);
+            let current = week.contains(local_day(data.now));
+            let mut up_to: Vec<_> = facts
+                .iter()
+                .filter(|f| f.started_at <= data.workout.started_at)
+                .cloned()
+                .collect();
+            let with = trained_days(&up_to, week);
+            up_to.retain(|f| &f.workout != wid);
+            let before = trained_days(&up_to, week);
+            let week_line = position_in_period(&facts, wid, week).map(|(position, count)| {
+                week_text(position, count, current, totals(&facts, week).duration_ms)
+            });
+            let mut best_rows: Vec<(RecordId, String)> = Vec::new();
+            let mut lines: Vec<(RecordId, String)> = Vec::new();
             let exercises = summary
                 .lines
                 .iter()
                 .map(|line| {
                     let found = bests(&id, &line.exercise, line.measure, &this_sets, &earlier);
-                    let has_earlier = earlier
-                        .iter()
-                        .any(|s| s.person == id && s.exercise == line.exercise);
-                    if let Some(best) = found.first() {
-                        if let Some(set) = this_sets.iter().find(|s| s.meta.id == best.set) {
-                            let before = previous_best(&id, &line.exercise, best.kind, &earlier);
-                            best_rows.push(BestRow {
-                                exercise: line.exercise.clone(),
-                                name: name_of(&line.exercise),
-                                value: best_row_text(best, set, line.measure, before),
-                            });
-                        }
-                        new_bests += 1;
-                    } else if !has_earlier {
-                        first_times += 1;
+                    if let Some(best) = found.first()
+                        && let Some(set) = this_sets.iter().find(|s| s.meta.id == best.set)
+                    {
+                        let previous = previous_best(&id, &line.exercise, best.kind, &earlier);
+                        best_rows.push((
+                            line.exercise.clone(),
+                            best_words(
+                                &name_of(&line.exercise),
+                                best.kind,
+                                best_value(best.kind, set),
+                                previous,
+                                set,
+                                line.measure,
+                            ),
+                        ));
                     }
                     let shown = line
                         .best_set
@@ -1026,6 +1041,12 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                         .and_then(|set| this_sets.iter().find(|s| &s.meta.id == set));
                     let text = shown.map_or_else(String::new, |s| set_text(s, line.measure));
                     let today = sets_of(data, &id, &line.exercise);
+                    let mut words = vec![
+                        name_of(&line.exercise),
+                        count_text(today.len(), "set", "sets"),
+                    ];
+                    words.extend((!text.is_empty()).then(|| text.clone()));
+                    lines.push((line.exercise.clone(), words.join(" \u{b7} ")));
                     let table = set_table(
                         data,
                         &id,
@@ -1047,7 +1068,6 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                             });
                     ExerciseView {
                         name: name_of(&line.exercise),
-                        exercise: line.exercise.clone(),
                         best: if found.is_empty() {
                             text
                         } else {
@@ -1076,17 +1096,38 @@ fn person_views(data: &Loaded) -> Vec<(RecordId, PersonView)> {
                 .iter()
                 .find(|p| p.meta.id == id)
                 .map_or_else(|| "Someone".to_string(), |p| p.name.clone());
+            let goal = data.goal;
+            let steps = data.workout.steps.len();
             let view = PersonView {
                 person: id.clone(),
+                headline: headline_text(goal, before, with, best_rows.len(), &name),
+                ring: (goal > 0).then(|| (with, goal, goal_text(with, goal, current))),
+                numbers: number_items(
+                    summary.sets,
+                    summary.volume,
+                    best_rows.len(),
+                    summary.duration_ms,
+                ),
+                all_done: (data.plan.is_some() && steps > 0 && summary.exercises_done == steps)
+                    .then(|| match steps {
+                        1 => "The exercise is done".to_string(),
+                        n => format!("All {n} exercises done"),
+                    }),
+                lines,
+                skipped: summary.skipped,
+                week: week_days(&up_to_all(&facts, data.workout.started_at), day),
+                week_label: format!(
+                    "{with} training days {} week",
+                    if current { "this" } else { "that" }
+                ),
+                week_line,
                 name,
-                headline: headline_text(new_bests, first_times),
                 volume,
-                facts: facts_text(&summary),
                 best_rows,
                 muscles,
                 cardio,
-                week,
                 exercises,
+                plan_name,
             };
             (id, view)
         })
@@ -1102,13 +1143,21 @@ struct Ui {
     listing: RwSignal<Option<(RecordId, RecordId)>>,
     fixing: RwSignal<Option<FixTarget>>,
     removing: RwSignal<bool>,
-    /// Whether the sets can be fixed and the workout removed (the workout detail).
+    /// The name of the plan being saved, while its dialog is open, and whose sets it takes.
+    naming: RwSignal<Option<String>>,
+    saving_for: RwSignal<Option<RecordId>>,
+    saved: RwSignal<bool>,
+    /// Why starting the workout again failed.
+    message: RwSignal<Option<String>>,
+    /// Whether the headline already came in, so a fixed set does not replay it.
+    appeared: StoredValue<bool>,
+    /// The workout detail: it has a title, can start the workout again and remove it.
     editable: bool,
 }
 
-/// The summary of a finished workout. With `person`, that person is shown first. With
-/// `editable`, an exercise opens the list of its sets to fix or remove one, and the workout
-/// can be removed (the history detail).
+/// The summary of a finished workout. With `person`, that person is shown first. An exercise
+/// opens the list of its sets to fix or remove one. With `editable` (the history detail) the
+/// workout can also be started again and removed.
 #[component]
 pub fn WorkoutSummary(
     workout: RecordId,
@@ -1135,6 +1184,11 @@ pub fn WorkoutSummary(
         listing: RwSignal::new(None),
         fixing: RwSignal::new(None),
         removing: RwSignal::new(false),
+        naming: RwSignal::new(None),
+        saving_for: RwSignal::new(None),
+        saved: RwSignal::new(false),
+        message: RwSignal::new(None),
+        appeared: StoredValue::new(false),
         editable,
     };
     let body = move || match data.get() {
@@ -1184,6 +1238,7 @@ pub fn WorkoutSummary(
                 })
         }}
         {move || ui.removing.get().then(|| remove_dialog(data, ui))}
+        <Show when=move || ui.naming.with(Option::is_some)>{move || name_dialog(data, ui)}</Show>
     }
 }
 
@@ -1348,7 +1403,123 @@ fn remove_dialog(data: RwSignal<Option<Result<Loaded, String>>>, ui: Ui) -> AnyV
     .into_any()
 }
 
+/// Saves the sets of the person as a new plan under the name in the field.
+fn name_dialog(data: RwSignal<Option<Result<Loaded, String>>>, ui: Ui) -> AnyView {
+    let state = expect_context::<AppState>();
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let save = Callback::new(move |()| {
+        let (Some(Ok(loaded)), Some(name), Some(person)) = (
+            data.get_untracked(),
+            ui.naming.get_untracked(),
+            ui.saving_for.get_untracked(),
+        ) else {
+            return;
+        };
+        let plan = plan_from_workout(
+            &loaded.workout,
+            &loaded.sets,
+            &person,
+            &name,
+            &state.ids,
+            &state.clock,
+        );
+        if let Err(e) = validate(&plan) {
+            error.set(Some(e.to_string()));
+            return;
+        }
+        let state = state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            match state.repository::<Plan>().put(&plan).await {
+                Ok(()) => {
+                    show_toast("Saved under Plans");
+                    ui.saved.try_set(true);
+                    ui.naming.try_set(None);
+                }
+                Err(e) => {
+                    error.try_set(Some(format!("The plan could not be saved: {e}")));
+                }
+            }
+        });
+    });
+    let actions = vec![
+        DialogAction::new("Save", ButtonVariant::Primary, save),
+        DialogAction::new(
+            "Cancel",
+            ButtonVariant::Plain,
+            Callback::new(move |()| ui.naming.set(None)),
+        ),
+    ];
+    view! {
+        <Dialog title="Save as plan" actions=actions>
+            <Stack>
+                {move || error.get().map(|m| view! { <Banner message=m /> })}
+                <TextField
+                    label="Name"
+                    value=Signal::derive(move || ui.naming.get().unwrap_or_default())
+                    on_input=Callback::new(move |text| ui.naming.set(Some(text)))
+                />
+            </Stack>
+        </Dialog>
+    }
+    .into_any()
+}
+
+/// Starts a new workout with the exercises and people of this one; `lead` begins.
+fn do_again(state: AppState, loaded: &Loaded, lead: &RecordId, ui: Ui) {
+    let live = |gym: &&Gym| !gym.meta.is_deleted();
+    let Some(gym) = loaded
+        .gyms
+        .iter()
+        .filter(live)
+        .find(|g| g.meta.id == loaded.workout.gym)
+        .or_else(|| loaded.gyms.iter().find(live))
+        .map(|g| g.meta.id.clone())
+    else {
+        ui.message.set(Some("Add a gym first.".to_string()));
+        return;
+    };
+    let people: Vec<Person> = loaded
+        .people
+        .iter()
+        .filter(|p| !p.meta.is_deleted())
+        .cloned()
+        .collect();
+    let joined: Vec<RecordId> = loaded
+        .workout
+        .participants
+        .iter()
+        .map(|p| p.person.clone())
+        .collect();
+    let group = group_in_order(&people, &joined);
+    if group.is_empty() {
+        ui.message
+            .set(Some("Nobody of this workout exists any more.".to_string()));
+        return;
+    }
+    let machines = machines_for(
+        &as_plan(&loaded.workout),
+        &gym,
+        &loaded.exercises,
+        &loaded.machines,
+    );
+    let workout = repeat(
+        &loaded.workout,
+        gym,
+        &machines,
+        &group,
+        &state.ids,
+        &state.clock,
+    );
+    let lead = people.iter().find(|p| &p.meta.id == lead).cloned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(e) = begin(&state, workout, lead).await {
+            ui.message.try_set(Some(e));
+        }
+    });
+}
+
 fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> AnyView {
+    let state = expect_context::<AppState>();
     let Ui {
         selected,
         open,
@@ -1360,32 +1531,29 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
         .as_ref()
         .map_or_else(|| "Workout".to_string(), |p| p.name.clone());
     let when = date_text(data.workout.started_at, true);
-    let overline = if data.gym_name.is_empty() {
-        when
-    } else {
-        format!("{when} \u{b7} {}", data.gym_name)
+    let gym_name = data
+        .gyms
+        .iter()
+        .find(|g| g.meta.id == data.workout.gym)
+        .map(|g| g.name.clone());
+    let overline = match &gym_name {
+        Some(gym) if !gym.is_empty() => format!("{when} \u{b7} {gym}"),
+        _ => when,
     };
     let end = data
         .workout
         .ended_at
         .unwrap_or_else(|| data.workout.last_activity(&data.sets));
     let duration = minutes_text(end.0 - data.workout.started_at.0);
-    let live_sets = data
-        .sets
-        .iter()
-        .filter(|s| {
-            s.workout == data.workout.meta.id && !s.meta.is_deleted() && s.stopped_at.is_some()
-        })
-        .count();
-    let people = views.len();
+    let info = format!("{title} \u{b7} {overline} \u{b7} {duration}");
+    let with_plan = data.plan.is_some();
     let names = Signal::stored(
         views
             .iter()
             .map(|(_, v)| v.name.clone())
             .collect::<Vec<_>>(),
     );
-    let views = StoredValue::new(views);
-    let chooser = (people > 1).then(|| {
+    let chooser = (views.len() > 1).then(|| {
         view! {
             <Choice
                 options=names
@@ -1394,18 +1562,37 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
             />
         }
     });
+    let views = StoredValue::new(views);
+    let loaded = StoredValue::new(data.clone());
+    let state = StoredValue::new_local(state);
     let body = move || {
         let view = views.with_value(|v| v.get(selected.get()).map(|(_, v)| v.clone()))?;
-        let exercises = view.exercises.clone();
         let person = view.person.clone();
-        let headline = view
-            .headline
-            .map(|text| view! { <Heading level=2>{text}</Heading> });
-        let volume = view
-            .volume
-            .map(|text| view! { <Text variant=TextVariant::Large>{text}</Text> });
-        let best_rows = view.best_rows.clone();
-        let hidden = best_rows.len().saturating_sub(BEST_ROWS);
+        let appear = !ui.appeared.get_value();
+        ui.appeared.set_value(true);
+        let (ring, caption) = match view.ring {
+            Some((days, goal, text)) => (
+                view! {
+                    <GoalRing
+                        value=Signal::stored(days)
+                        target=Signal::stored(u32::from(goal))
+                        label=Signal::stored(text.clone())
+                    />
+                }
+                .into_any(),
+                text,
+            ),
+            None => (
+                view! { <Icon name=IconName::Check size=IconSize::Large /> }.into_any(),
+                String::new(),
+            ),
+        };
+        let numbers = view
+            .numbers
+            .into_iter()
+            .map(|(value, label)| view! { <Stat value=value label=label /> })
+            .collect_view();
+        let hidden = view.best_rows.len().saturating_sub(BEST_ROWS);
         let more = (hidden > 0).then(|| {
             view! {
                 <MenuRow
@@ -1415,15 +1602,16 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
                 />
             }
         });
-        let best_block = (!best_rows.is_empty()).then(|| {
-            let rows = best_rows
+        let best_block = (!view.best_rows.is_empty()).then(|| {
+            let rows = view
+                .best_rows
                 .into_iter()
                 .take(BEST_ROWS)
-                .map(|b| {
-                    let exercise = b.exercise;
+                .map(|(exercise, text)| {
                     view! {
                         <MenuRow
-                            title=format!("\u{2605} {} \u{b7} {}", b.name, b.value)
+                            title=format!("\u{2605} {text}")
+                            tone=RowTone::Reward
                             on_press=Callback::new(move |()| {
                                 navigate(Screen::Exercise(exercise.clone()));
                             })
@@ -1433,85 +1621,101 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
                 .collect_view();
             view! { <MenuGroup>{rows} {more}</MenuGroup> }
         });
-        let muscles = (!view.muscles.is_empty()).then(|| {
-            let summary = view
-                .muscles
-                .iter()
-                .map(|m| format!("{} {}", m.label, m.value_label))
-                .collect::<Vec<_>>()
-                .join(", ");
-            view! {
-                <Stack>
-                    <Text variant=TextVariant::Caption>"Trained today"</Text>
-                    <BarList items=Signal::stored(view.muscles.clone()) summary=summary />
-                </Stack>
-            }
+        let all_done = view.all_done.map(|text| view! { <Text>{text}</Text> });
+        let lines = view
+            .lines
+            .into_iter()
+            .map(|(exercise, text)| {
+                let person = person.clone();
+                view! {
+                    <MenuRow
+                        title=text
+                        on_press=Callback::new(move |()| {
+                            ui.listing.set(Some((person.clone(), exercise.clone())));
+                        })
+                    />
+                }
+            })
+            .collect_view();
+        let skipped = (editable && view.skipped > 0)
+            .then(|| view! { <Text>{format!("{} skipped", view.skipped)}</Text> });
+        let details = StoredValue::new(Details {
+            info: info.clone(),
+            volume: view.volume,
+            week_line: view.week_line,
+            muscles: view.muscles,
+            cardio: view.cardio,
+            exercises: view.exercises,
         });
-        let cardio = view.cardio.map(|text| view! { <Text>{text}</Text> });
-        let week = view.week;
-        let week_line = week.text.map(|text| view! { <Text>{text}</Text> });
-        let week_header: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            .iter()
-            .map(|d| d.to_string())
-            .collect();
-        Some(view! {
-            <Stack>
-                {headline} {best_block} {volume} <Text>{view.facts}</Text> {muscles} {cardio}
-                <Stack>
-                    <Text variant=TextVariant::Caption>{week.caption}</Text>
-                    <CalendarGrid header=week_header cells=Signal::stored(week.cells) />
-                    {week_line}
-                </Stack>
-                <Disclosure label="Exercises" open=open>
-                    {exercises
-                        .iter()
-                        .cloned()
-                        .map(|e| {
-                            let change = e.change.map(|text| {
-                                view! {
-                                    <MenuRow
-                                        title=text
-                                        chevron=false
-                                        on_press=Callback::new(|()| {})
-                                    />
-                                }
-                            });
-                            let (person, exercise) = (person.clone(), e.exercise.clone());
-                            view! {
-                                <MenuGroup header=e.name>
-                                    <MenuRow
-                                        title=e.best
-                                        value=Signal::stored(e.total)
-                                        chevron=editable
-                                        on_press=Callback::new(move |()| {
-                                            if editable {
-                                                ui.listing.set(Some((person.clone(), exercise.clone())));
-                                            }
-                                        })
-                                    />
-                                    {change}
-                                    {match e.table.caption {
-                                        Some(caption) => view! {
-                                            <Table
-                                                columns=e.table.columns
-                                                rows=Signal::stored(e.table.rows)
-                                                caption=caption
-                                            />
-                                        }
-                                        .into_any(),
-                                        None => view! {
-                                            <Table
-                                                columns=e.table.columns
-                                                rows=Signal::stored(e.table.rows)
-                                            />
-                                        }
-                                        .into_any(),
-                                    }}
-                                </MenuGroup>
+        let save = (!with_plan).then(|| {
+            let person = person.clone();
+            let name = view.plan_name.clone();
+            view! {
+                <Show when=move || !ui.saved.get()>
+                    <Button
+                        label="Save as plan"
+                        variant=ButtonVariant::Tonal
+                        on_press=Callback::new({
+                            let (person, name) = (person.clone(), name.clone());
+                            move |()| {
+                                ui.saving_for.set(Some(person.clone()));
+                                ui.naming.set(Some(name.clone()));
                             }
                         })
-                        .collect_view()}
+                    />
+                </Show>
+            }
+        });
+        let again = editable.then(|| {
+            let person = person.clone();
+            let running = state.with_value(|s| s.active_workout);
+            move || match running.get() {
+                Some(id) => view! {
+                    <Button
+                        label="Continue workout"
+                        on_press=Callback::new(move |()| navigate(Screen::Workout(id.clone())))
+                    />
+                }
+                .into_any(),
+                None => {
+                    let person = person.clone();
+                    view! {
+                        <Button
+                            label="Do it again"
+                            on_press=Callback::new(move |()| {
+                                loaded.with_value(|l| {
+                                    do_again(state.get_value(), l, &person, ui);
+                                });
+                            })
+                        />
+                    }
+                    .into_any()
+                }
+            }
+        });
+        Some(view! {
+            <Stack gap=Gap::Large>
+                <Celebrate title=view.headline caption=caption appear=appear>
+                    {ring}
+                </Celebrate>
+                <StatRow>{numbers}</StatRow>
+                {best_block}
+                <Stack>
+                    <Text variant=TextVariant::Caption>"What you did"</Text>
+                    {all_done}
+                    <MenuGroup>{lines}</MenuGroup>
+                    {skipped}
+                </Stack>
+                <WeekStrip
+                    days=Signal::stored(view.week)
+                    label=Signal::stored(view.week_label)
+                />
+                <Disclosure label="More details" open=open>
+                    {move || more_details(details.get_value())}
                 </Disclosure>
+                {again}
+                {save}
+                {move || ui.message.get().map(|m| view! { <Banner message=m /> })}
             </Stack>
         })
     };
@@ -1526,21 +1730,86 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
             </MenuGroup>
         }
     });
+    let heading = editable.then(|| view! { <PageTitle title=title overline=overline /> });
+    view! { <Stack gap=Gap::Large>{heading} {chooser} {body} {remove}</Stack> }.into_any()
+}
+
+/// What "More details" shows.
+#[derive(Clone)]
+struct Details {
+    info: String,
+    volume: Option<String>,
+    week_line: Option<String>,
+    muscles: Vec<BarItem>,
+    cardio: Option<String>,
+    exercises: Vec<ExerciseView>,
+}
+
+fn more_details(d: Details) -> impl IntoView {
+    let text = |text: String| view! { <Text>{text}</Text> };
+    let muscles = (!d.muscles.is_empty()).then(|| {
+        let summary = d
+            .muscles
+            .iter()
+            .map(|m| format!("{} {}", m.label, m.value_label))
+            .collect::<Vec<_>>()
+            .join(", ");
+        view! {
+            <Stack>
+                <Text variant=TextVariant::Caption>"Muscles trained"</Text>
+                <BarList items=Signal::stored(d.muscles) summary=summary />
+            </Stack>
+        }
+    });
     view! {
-        <Stack gap=Gap::Large>
-            <PageTitle title=title overline=overline />
-            <Row gap=Gap::Large>
-                <Stat value=duration label="duration" />
-                <Stat
-                    value=live_sets.to_string()
-                    label=if live_sets == 1 { "set" } else { "sets" }
-                    change=count_text(people, "person", "people")
-                />
-            </Row>
-            {chooser} {body} {remove}
+        <Stack>
+            {text(d.info)}
+            {d.volume.map(text)}
+            {d.week_line.map(text)}
+            {muscles}
+            {d.cardio.map(text)}
+            {d.exercises.into_iter().map(detail_group).collect_view()}
         </Stack>
     }
-    .into_any()
+}
+
+/// The sets of one exercise next to the compared ones.
+fn detail_group(e: ExerciseView) -> impl IntoView {
+    let change = e.change.map(|text| {
+        view! { <Text>{text}</Text> }
+    });
+    view! {
+        <Stack>
+            <MenuGroup header=e.name>
+                <MenuRow
+                    title=e.best
+                    value=Signal::stored(e.total)
+                    wrap=true
+                    chevron=false
+                    on_press=Callback::new(|()| {})
+                />
+                {match e.table.caption {
+                    Some(caption) => {
+                        view! {
+                            <Table
+                                columns=e.table.columns
+                                rows=Signal::stored(e.table.rows)
+                                caption=caption
+                            />
+                        }
+                            .into_any()
+                    }
+                    None => {
+                        view! {
+                            <Table columns=e.table.columns rows=Signal::stored(e.table.rows) />
+                        }
+                            .into_any()
+                    }
+                }}
+            </MenuGroup>
+            {change}
+        </Stack>
+    }
 }
 
 /// The Summary screen: opens after a workout was finished; Done goes Home.
@@ -1626,14 +1895,48 @@ mod tests {
     }
 
     #[test]
-    fn the_headline_prefers_bests_over_a_first_time() {
-        assert_eq!(headline_text(2, 3).as_deref(), Some("\u{2605} 2 new bests"));
-        assert_eq!(headline_text(1, 0).as_deref(), Some("\u{2605} 1 new best"));
+    fn the_headline_names_the_goal_once() {
+        let goal = |before, with, bests| headline_text(2, before, with, bests, "Dani");
+        assert_eq!(goal(1, 2, 0), "Weekly goal reached!");
+        assert_eq!(goal(1, 2, 3), "Weekly goal reached!");
+        // The next workout of that week.
+        assert_eq!(goal(2, 3, 0), "Nice work, Dani!");
+        assert_eq!(goal(2, 3, 1), "New best!");
+        // A second workout on the day the goal was reached adds no day.
+        assert_eq!(goal(2, 2, 0), "Nice work, Dani!");
+        assert_eq!(goal(0, 1, 0), "Nice work, Dani!");
+        assert_eq!(headline_text(0, 0, 1, 0, "Kim"), "Nice work, Kim!");
+    }
+
+    #[test]
+    fn three_numbers_never_repeat() {
+        let labels = |v: Option<u64>, bests| {
+            number_items(12, v, bests, 50 * 60_000)
+                .into_iter()
+                .map(|(value, label)| format!("{value} {label}"))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            headline_text(0, 3).as_deref(),
-            Some("First time with 3 exercises")
+            labels(Some(4_250_000), 2),
+            ["12 sets", "4\u{a0}250 kg moved", "2 new bests"]
         );
-        assert_eq!(headline_text(0, 0), None);
+        assert_eq!(
+            labels(Some(4_250_000), 0),
+            ["12 sets", "4\u{a0}250 kg moved", "50 minutes"]
+        );
+        assert_eq!(labels(None, 1), ["12 sets", "50 minutes", "1 new best"]);
+        assert_eq!(labels(None, 0), ["12 sets", "50 minutes"]);
+    }
+
+    #[test]
+    fn a_plan_is_named_after_two_muscles() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            plan_name_for(&names(&["Chest", "Back", "Legs"])),
+            "Chest and back"
+        );
+        assert_eq!(plan_name_for(&names(&["Legs"])), "Legs");
+        assert_eq!(plan_name_for(&[]), "My workout");
     }
 
     #[test]
@@ -1656,30 +1959,6 @@ mod tests {
         assert_eq!(
             volume_text(u64::from(Grams::new(82_500).get())),
             "83\u{a0}kg"
-        );
-    }
-
-    #[test]
-    fn the_facts_line_counts_skips_only_when_there_are_some() {
-        let mut summary = PersonSummary {
-            person: RecordId::new("a"),
-            duration_ms: 48 * 60_000,
-            exercises_seen: 6,
-            exercises_done: 6,
-            skipped: 0,
-            sets: 18,
-            volume: None,
-            lines: Vec::new(),
-        };
-        assert_eq!(
-            facts_text(&summary),
-            "6 of 6 exercises \u{b7} 18 sets \u{b7} 48 min"
-        );
-        summary.exercises_done = 5;
-        summary.skipped = 1;
-        assert_eq!(
-            facts_text(&summary),
-            "5 of 6 exercises \u{b7} 18 sets \u{b7} 48 min, 1 skipped"
         );
     }
 
@@ -1727,17 +2006,36 @@ mod tests {
     }
 
     #[test]
-    fn a_step_names_its_unit() {
+    fn a_new_best_is_said_in_words() {
+        let set = LoggedSet {
+            meta: pumpen_core::record::RecordMeta::new(RecordId::new("s"), Timestamp(0)),
+            workout: RecordId::new("w"),
+            person: RecordId::new("p"),
+            step: RecordId::new("t"),
+            exercise: RecordId::new("e"),
+            machine: None,
+            reps: Some(8),
+            weight: Some(Grams::new(55_000)),
+            level: None,
+            settings: Default::default(),
+            started_at: Timestamp(0),
+            stopped_at: Some(Timestamp(0)),
+        };
+        let words = |kind, value, before| {
+            best_words("Lat pulldown", kind, value, before, &set, Measure::Weight)
+        };
         assert_eq!(
-            step_text(BestKind::HeaviestWeight, 2500),
-            "\u{2191} 2.5\u{a0}kg"
+            words(BestKind::HeaviestWeight, Some(55_000), Some(50_000)),
+            "Lat pulldown 55\u{a0}kg, 5\u{a0}kg more"
         );
-        assert_eq!(step_text(BestKind::BestE1rm, 1000), "\u{2191} 1\u{a0}kg");
         assert_eq!(
-            step_text(BestKind::HighestLevel, 1),
-            "\u{2191} 1\u{a0}level"
+            words(BestKind::HighestLevel, Some(9), Some(8)),
+            "Lat pulldown Level 9, 1\u{a0}level more"
         );
-        assert_eq!(step_text(BestKind::LongestSet, 20_000), "\u{2191} 0:20");
+        assert_eq!(
+            words(BestKind::HeaviestWeight, Some(55_000), None),
+            "Lat pulldown 55\u{a0}kg"
+        );
     }
 
     #[test]

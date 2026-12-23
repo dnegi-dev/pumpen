@@ -38,7 +38,7 @@ use crate::nav::{
 use crate::screens::add_exercise::{AddExerciseSheet, Picked};
 use crate::screens::identify::take_picked_machine;
 use crate::screens::muscle_groups;
-use crate::screens::summary::{Values, load_stepper, reps_stepper, weight_list};
+use crate::screens::summary::{Values, load_stepper, plan_name_for, reps_stepper, weight_list};
 use crate::screens::workout::commit_typing;
 use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::{AppState, PlanDraft};
@@ -129,11 +129,8 @@ pub(super) fn proposed_name(
     }
     // Stable: among equals the muscle that came first leads.
     count.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    match count.as_slice() {
-        [] => "My plan".to_string(),
-        [(one, _)] => (*one).to_string(),
-        [(one, _), (two, _), ..] => format!("{one} and {}", two.to_lowercase()),
-    }
+    let muscles: Vec<String> = count.iter().map(|(name, _)| name.to_string()).collect();
+    plan_name_for(&muscles)
 }
 
 /// The step a pick adds: three sets of ten, or one of ten minutes for a timed exercise.
@@ -964,7 +961,7 @@ mod tests {
                 .map(|id| new_step(all.iter().find(|e| e.name == *id).unwrap(), None))
                 .collect()
         };
-        assert_eq!(proposed_name(&[], &all, &[]), "My plan");
+        assert_eq!(proposed_name(&[], &all, &[]), "My workout");
         assert_eq!(proposed_name(&steps(&["row"]), &all, &[]), "Back");
         assert_eq!(
             proposed_name(&steps(&["row", "press", "fly"]), &all, &[]),
