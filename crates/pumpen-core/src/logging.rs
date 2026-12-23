@@ -577,13 +577,13 @@ pub struct PrefillInput<'a> {
     pub last_time: &'a [&'a Set],
     pub target_reps: u32,
     pub measure: Measure,
-    /// The first weight of the machine's list, for a first Weight set.
-    pub first_on_list: Option<Grams>,
+    /// The weight of a first Weight set, see [`crate::quick::first_weight`].
+    pub first_weight: Option<Grams>,
 }
 
 /// The reps and load a set starts with: the running set's values; else last time's next set
 /// (or the last set done now); else last time's set with the same number (or its last); else
-/// the target reps and the first weight of the list (level 1 for Level). Reps are at least 1.
+/// the target reps and the first weight (level 1 for Level). Reps are at least 1.
 pub fn prefill(input: PrefillInput) -> (u32, Option<Load>) {
     let load_of = |s: &Set| match input.measure {
         Measure::Weight => s.weight.map(Load::Weight),
@@ -618,7 +618,7 @@ pub fn prefill(input: PrefillInput) -> (u32, Option<Load>) {
         return from(set);
     }
     let load = match input.measure {
-        Measure::Weight => input.first_on_list.map(Load::Weight),
+        Measure::Weight => input.first_weight.map(Load::Weight),
         Measure::Level => Some(Load::Level(Level::new(1))),
         Measure::Duration => None,
     };
@@ -1251,7 +1251,7 @@ mod tests {
             last_time: last,
             target_reps: 12,
             measure: Measure::Weight,
-            first_on_list: Some(Grams::new(5_000)),
+            first_weight: Some(Grams::new(5_000)),
         }
     }
 

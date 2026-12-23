@@ -310,18 +310,20 @@ pub fn unlink_identifier(machine: &Machine, identifier: &Identifier) -> Machine 
     out
 }
 
-/// A new machine from the name plate, named `"Maker Model"` (the maker alone when the model is
-/// empty, which stores `model: None`). Type, kind and weights come from
+/// A new machine from the name plate, named `name`, or `"Maker Model"` when `name` is empty
+/// (the maker alone when the model is empty, which stores `model: None`). An empty maker stores
+/// `maker: None`; the caller then has to give a name. Type, kind and weights come from
 /// the catalog model when it exists, else from `default_weights`.
 pub fn new_from_name_plate(
     gym: &RecordId,
     maker: &str,
     model: &str,
+    name: &str,
     catalog: &Catalog,
     ids: &dyn IdSource,
     clock: &dyn Clock,
 ) -> Machine {
-    let (maker, model) = (maker.trim(), model.trim());
+    let (maker, model, name) = (maker.trim(), model.trim(), name.trim());
     let found = catalog
         .models_of(maker)
         .into_iter()
@@ -343,12 +345,12 @@ pub fn new_from_name_plate(
     Machine {
         meta: RecordMeta::new(ids.new_id(), clock.now()),
         gym: gym.clone(),
-        name: if model.is_empty() {
-            maker.to_string()
+        name: if !name.is_empty() {
+            name.to_string()
         } else {
-            format!("{maker} {model}")
+            format!("{maker} {model}").trim().to_string()
         },
-        maker: Some(maker.to_string()),
+        maker: (!maker.is_empty()).then(|| maker.to_string()),
         model: (!model.is_empty()).then(|| model.to_string()),
         machine_type,
         exercises: Vec::new(),
@@ -621,6 +623,7 @@ mod tests {
             &RecordId::new(GYM_A),
             "Technogym",
             "Selection 700",
+            "",
             Catalog::builtin(),
             &SeqIdSource::new(),
             &FixedClock::new(Timestamp(7)),
@@ -640,6 +643,7 @@ mod tests {
             &RecordId::new(GYM_A),
             "Technogym",
             "  ",
+            "",
             Catalog::builtin(),
             &SeqIdSource::new(),
             &FixedClock::new(Timestamp(7)),
@@ -655,11 +659,27 @@ mod tests {
     }
 
     #[test]
+    fn name_plate_without_a_maker_takes_the_name() {
+        let m = new_from_name_plate(
+            &RecordId::new(GYM_A),
+            " ",
+            "",
+            " Press by the door ",
+            Catalog::builtin(),
+            &SeqIdSource::new(),
+            &FixedClock::new(Timestamp(7)),
+        );
+        assert_eq!(m.name, "Press by the door");
+        assert_eq!((m.maker, m.model), (None, None));
+    }
+
+    #[test]
     fn name_plate_known_model_uses_catalog() {
         let m = new_from_name_plate(
             &RecordId::new(GYM_A),
             "Test",
             "press",
+            "",
             &catalog(),
             &SeqIdSource::new(),
             &FixedClock::new(Timestamp(7)),

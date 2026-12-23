@@ -30,6 +30,7 @@ use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::{Plan, PlanStep};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::progression::{self, Gain, Reason as SuggestReason, SuggestInput, Suggestion};
+use pumpen_core::quick::first_weight;
 use pumpen_core::record::{Record, RecordId, RecordMeta, Timestamp};
 use pumpen_core::settings::{
     KeepChoice, MachineSetting, SettingField, SettingKind, SettingScope, SettingValue, apply_keep,
@@ -1509,10 +1510,12 @@ impl Ctx {
             last_time: &last,
             target_reps: step.target_reps,
             measure,
-            first_on_list: weight_list(snap.machine.as_ref(), snap.exercise.as_ref())
-                .values()
-                .first()
-                .copied(),
+            first_weight: Some(first_weight(
+                snap.exercise
+                    .as_ref()
+                    .map_or(ExerciseKind::Machine, |e| e.kind),
+                &weight_list(snap.machine.as_ref(), snap.exercise.as_ref()),
+            )),
         })
     }
 
