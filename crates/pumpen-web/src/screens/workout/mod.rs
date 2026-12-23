@@ -546,7 +546,7 @@ fn person_state(
     if let Some(set) = running_set(&d.sets, wid, id) {
         return Some(clock_text(elapsed_ms(set, now)));
     }
-    if step_of(d, id, cursor).is_none() {
+    if !d.workout.steps.is_empty() && step_of(d, id, cursor).is_none() {
         return Some("Done".to_string());
     }
     rest_ms(&d.sets, wid, id, now)
