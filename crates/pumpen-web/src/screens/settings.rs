@@ -10,7 +10,7 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
     AppSettings, ColorMode, DEFAULT_WEEKLY_GOAL, NavStyle, RestReminder, RestSound,
-    ScreenTransition, Suggestions, UiScale, WorkoutScreen,
+    ScreenTransition, SetLogging, Suggestions, UiScale, WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::person::validate_name;
@@ -149,6 +149,18 @@ async fn save_rest_sound(state: AppState, value: RestSound) -> Result<(), String
         .map_err(|e| e.to_string())
 }
 
+/// Saves how a set is logged in the phone-wide record.
+async fn save_set_logging(state: AppState, value: SetLogging) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.set_logging = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Saves whether the screen stays on during a workout in the phone-wide record.
 async fn save_workout_screen(state: AppState, value: WorkoutScreen) -> Result<(), String> {
     let mut settings = load_app_settings(&state).await?;
@@ -194,6 +206,15 @@ fn rest_sound_label(sound: RestSound) -> &'static str {
 }
 
 /// The choices for the screen during a workout, in the order of the chips.
+const SET_LOGGINGS: [SetLogging; 2] = [SetLogging::OneTap, SetLogging::StartStop];
+
+fn set_logging_label(logging: SetLogging) -> &'static str {
+    match logging {
+        SetLogging::OneTap => "One tap",
+        SetLogging::StartStop => "Start and stop",
+    }
+}
+
 const WORKOUT_SCREENS: [WorkoutScreen; 2] = [WorkoutScreen::KeepOn, WorkoutScreen::Normal];
 
 fn workout_screen_label(screen: WorkoutScreen) -> &'static str {
@@ -372,6 +393,8 @@ pub fn View() -> impl IntoView {
     let suggestions = RwSignal::new(Suggestions::default());
     let suggestions_open = RwSignal::new(false);
     let workout_error = RwSignal::new(String::new());
+    let set_logging = RwSignal::new(SetLogging::default());
+    let logging_open = RwSignal::new(false);
     let backup_reminder = RwSignal::new(BackupReminder::default());
     let backup_open = RwSignal::new(false);
     let backup_error = RwSignal::new(String::new());
@@ -384,6 +407,7 @@ pub fn View() -> impl IntoView {
                 rest_sound.set(settings.rest_sound);
                 workout_screen.set(settings.screen);
                 suggestions.set(settings.suggestions);
+                set_logging.set(settings.set_logging);
                 backup_reminder.set(settings.backup_reminder);
             }
             people_count.set(state.people().list().await.map_or(0, |l| l.len()));
@@ -450,6 +474,30 @@ pub fn View() -> impl IntoView {
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save_suggestions(state, value).await {
                 workout_error.set(format!("The suggestions setting could not be saved: {e}"));
+            }
+        });
+    });
+    let logging_state = state.clone();
+    let logging_labels = Signal::stored(
+        SET_LOGGINGS
+            .iter()
+            .map(|r| set_logging_label(*r).to_string())
+            .collect::<Vec<_>>(),
+    );
+    let logging_selected = Signal::derive(move || {
+        SET_LOGGINGS
+            .iter()
+            .position(|r| *r == set_logging.get())
+            .unwrap_or(0)
+    });
+    let pick_logging = Callback::new(move |i: usize| {
+        let value = SET_LOGGINGS[i];
+        set_logging.set(value);
+        workout_error.set(String::new());
+        let state = logging_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_set_logging(state, value).await {
+                workout_error.set(format!("How sets are logged could not be saved: {e}"));
             }
         });
     });
@@ -602,6 +650,14 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(move |()| suggestions_open.set(true))
                     />
                     <MenuRow
+                        title="Logging a set"
+                        icon=IconName::Dumbbell
+                        value=Signal::derive(move || {
+                            set_logging_label(set_logging.get()).to_string()
+                        })
+                        on_press=Callback::new(move |()| logging_open.set(true))
+                    />
+                    <MenuRow
                         title="Rest sound"
                         icon=IconName::Timer
                         value=Signal::derive(move || {
@@ -740,6 +796,33 @@ pub fn View() -> impl IntoView {
                             options=suggestions_labels
                             selected=suggestions_selected
                             on_select=pick_suggestions
+                        />
+                        {move || {
+                            let e = workout_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
+            <Show when=move || logging_open.get()>
+                <Dialog
+                    title="Logging a set"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| logging_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "One tap saves a finished set. Start and stop also times it."
+                        </Text>
+                        <Choice
+                            options=logging_labels
+                            selected=logging_selected
+                            on_select=pick_logging
                         />
                         {move || {
                             let e = workout_error.get();

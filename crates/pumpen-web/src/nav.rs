@@ -279,7 +279,7 @@ impl Nav {
             screen: RwSignal::new(first.clone()),
             index: RwSignal::new(0),
             change: RwSignal::new(Change::INITIAL),
-            history: StoredValue::new_local(History::new(first)),
+            history: StoredValue::new_local(History::new(first.clone())),
             moves: RwSignal::new(Vec::new()),
             handler: StoredValue::new_local(None),
             token: StoredValue::new(0),
@@ -289,6 +289,15 @@ impl Nav {
             pending_tab: StoredValue::new_local(None),
         };
         replace_entry(0);
+        // An app that opens on the running workout has Home below it, so back leads there.
+        if matches!(first, Screen::Workout(_)) {
+            nav.history.update_value(|h| {
+                *h = History::new(Screen::Home);
+                h.push(first);
+            });
+            push_entry(1);
+            nav.index.set(1);
+        }
         NAV.with(|n| n.set(Some(nav)));
         provide_context(nav);
         let handle = window_event_listener(leptos::ev::popstate, move |_| nav.on_popstate());
@@ -346,6 +355,17 @@ impl Nav {
                 replace_entry(index);
             }
             self.show(Slide::None);
+            return;
+        }
+        // Back from the workout leads to Home, whatever was opened before it (ADR 0013).
+        let now = self.history.with_value(|h| h.index);
+        if known
+            && now > 0
+            && now < before
+            && matches!(self.screen.get_untracked(), Screen::Workout(_))
+            && let Some(h) = browser_history()
+        {
+            let _ = h.go_with_delta(-(now as i32));
             return;
         }
         let slide = match self.history.with_value(|h| h.index) {
@@ -536,6 +556,15 @@ pub fn show_toast(text: impl Into<String>) {
 /// Goes back one screen, like the system back.
 pub fn back() {
     nav().back();
+}
+
+/// Goes to Home, the first screen of the history.
+pub fn back_home() {
+    let nav = nav();
+    match nav.index.get_untracked() {
+        0 => nav.replace(Screen::Home),
+        steps => nav.back_by(steps),
+    }
 }
 
 /// Goes back `steps` screens at once, like pressing the system back `steps` times.

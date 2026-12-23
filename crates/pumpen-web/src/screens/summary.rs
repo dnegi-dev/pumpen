@@ -29,6 +29,7 @@ use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::chart::{BarItem, BarList, Stat};
 use pumpen_ui::display::{CalendarCell, CalendarGrid, Table, TableColumn};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::input::Stepper;
 use pumpen_ui::input::{Choice, ValueField};
 use pumpen_ui::layout::{Gap, Page, Row, Stack};
 use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow, RowTone};
@@ -326,6 +327,102 @@ pub(crate) struct Values {
     pub(crate) on_reps: Callback<u32>,
     pub(crate) on_load: Callback<Load>,
     pub(crate) on_error: Callback<String>,
+}
+
+/// The reps as the large stepper of the workout dock.
+pub(crate) fn reps_stepper(v: Values) -> AnyView {
+    let reps = v.reps;
+    let labels: Vec<String> = (1..=REPS_MAX).map(|n| n.to_string()).collect();
+    view! {
+        <Stepper
+            labels=Signal::stored(labels)
+            selected=Signal::derive(move || {
+                let n = reps.get();
+                (1..=REPS_MAX).contains(&n).then(|| n as usize - 1)
+            })
+            on_change=Callback::new(move |i: usize| v.on_reps.run(i as u32 + 1))
+            on_edit=Callback::new(move |text: String| match parse_reps(&text) {
+                Some(n) => v.on_reps.run(n),
+                None => v.on_error.run("Enter the reps as a whole number from 1.".into()),
+            })
+            custom_label=Signal::derive(move || reps.get().to_string())
+            unit="reps"
+            inputmode="numeric"
+            decrease_label="Fewer reps"
+            increase_label="More reps"
+        />
+    }
+    .into_any()
+}
+
+/// The weight or the level as the large stepper of the workout dock; nothing for a duration.
+pub(crate) fn load_stepper(measure: Measure, weights: &WeightList, v: Values) -> AnyView {
+    let load = v.load;
+    match measure {
+        Measure::Weight => {
+            let list = weights.clone();
+            let labels: Vec<String> = list.values().iter().map(|g| format_kg_exact(*g)).collect();
+            let selected_list = list.clone();
+            view! {
+                <Stepper
+                    labels=Signal::stored(labels)
+                    selected=Signal::derive(move || match load.get() {
+                        Some(Load::Weight(g)) => weight_index(&selected_list, g),
+                        _ => None,
+                    })
+                    on_change=Callback::new(move |i: usize| {
+                        if let Some(g) = list.values().get(i) {
+                            v.on_load.run(Load::Weight(*g));
+                        }
+                    })
+                    on_edit=Callback::new(move |text: String| match parse_kg(&text) {
+                        Ok(grams) => v.on_load.run(Load::Weight(grams)),
+                        Err(e) => v.on_error.run(format!("Weight: {e}.")),
+                    })
+                    custom_label=Signal::derive(move || match load.get() {
+                        Some(Load::Weight(g)) => format_kg_exact(g),
+                        _ => "\u{2013}".to_string(),
+                    })
+                    unit="kg"
+                    inputmode="decimal"
+                    decrease_label="Less weight"
+                    increase_label="More weight"
+                />
+            }
+            .into_any()
+        }
+        Measure::Level => {
+            let labels: Vec<String> = (1..=LEVEL_MAX).map(|n| n.to_string()).collect();
+            view! {
+                <Stepper
+                    labels=Signal::stored(labels)
+                    selected=Signal::derive(move || match load.get() {
+                        Some(Load::Level(l)) if (1..=LEVEL_MAX).contains(&l.get()) => {
+                            Some(l.get() as usize - 1)
+                        }
+                        _ => None,
+                    })
+                    on_change=Callback::new(move |i: usize| {
+                        v.on_load.run(Load::Level(Level::new(i as u32 + 1)));
+                    })
+                    on_edit=Callback::new(move |text: String| match text.trim().parse::<u32>() {
+                        Ok(n) if n >= 1 => v.on_load.run(Load::Level(Level::new(n))),
+                        _ => v.on_error.run("Enter the level as a whole number from 1.".into()),
+                    })
+                    custom_label=Signal::derive(move || match load.get() {
+                        Some(Load::Level(l)) => l.get().to_string(),
+                        _ => "\u{2013}".to_string(),
+                    })
+                    unit="Level"
+                    inputmode="numeric"
+                    decrease_label="Lower level"
+                    increase_label="Higher level"
+                />
+            }
+            .into_any()
+        }
+        Measure::Duration => ().into_any(),
+    }
 }
 
 /// The reps field: stepping through the numbers, or typing one.
