@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted, partly superseded by [0013](0013-propose-first-and-one-tap-logging.md) |
+| Status | Accepted, partly superseded by [0013](0013-propose-first-and-one-tap-logging.md); the choice of a style ended with [0014](0014-remove-the-magic-button.md) |
 | Date | 2026-12-13 |
 | Deciders | dnegi-dev |
 | Resolves | — |
