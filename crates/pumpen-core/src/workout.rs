@@ -8,6 +8,7 @@ use crate::logging::Set;
 use crate::plan::{Plan, PlanStep};
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordId, RecordMeta, Timestamp, stores};
+use crate::units::Grams;
 
 /// Why a workout operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,9 +64,27 @@ pub struct Step {
     pub machine: Option<RecordId>,
     pub target_sets: u32,
     pub target_reps: u32,
+    /// Copied from the plan step, see [`PlanStep::target_weight`].
+    #[serde(default)]
+    pub target_weight: Option<Grams>,
+    /// Copied from the plan step, see [`PlanStep::target_seconds`].
+    #[serde(default)]
+    pub target_seconds: Option<u32>,
     /// The exercise this step replaced at this gym. `None` for a step as planned.
     #[serde(default)]
     pub replaces: Option<RecordId>,
+}
+
+impl Step {
+    /// The planned weight, unless the exercise of the step was replaced.
+    pub fn planned_weight(&self) -> Option<Grams> {
+        self.target_weight.filter(|_| self.replaces.is_none())
+    }
+
+    /// The planned length in seconds, unless the exercise of the step was replaced.
+    pub fn planned_seconds(&self) -> Option<u32> {
+        self.target_seconds.filter(|_| self.replaces.is_none())
+    }
 }
 
 /// A person's stay in a workout. A person who leaves and joins again gets a new entry.
@@ -131,6 +150,8 @@ impl Workout {
                     machine: machines.get(i).cloned().flatten(),
                     target_sets: s.target_sets,
                     target_reps: s.target_reps,
+                    target_weight: s.target_weight,
+                    target_seconds: s.target_seconds,
                     replaces: None,
                 })
                 .collect()
@@ -183,6 +204,8 @@ impl Workout {
             machine: step.machine,
             target_sets: step.target_sets,
             target_reps: step.target_reps,
+            target_weight: step.target_weight,
+            target_seconds: step.target_seconds,
             replaces: None,
         });
         self.meta.touch(clock.now());
@@ -455,6 +478,8 @@ mod tests {
             machine: m.map(id),
             target_sets: 3,
             target_reps: 10,
+            target_weight: None,
+            target_seconds: None,
         };
         w.add_step(step("press", Some("m1")), &ids, &clock).unwrap();
         w.add_step(step("curl", None), &ids, &clock).unwrap();
@@ -505,6 +530,8 @@ mod tests {
             machine: None,
             target_sets: 3,
             target_reps: 10,
+            target_weight: None,
+            target_seconds: None,
         }
     }
 
@@ -525,6 +552,30 @@ mod tests {
             Workout::start(id("gym-1"), plan, &machines, group, &ids, &clock),
             ids,
         )
+    }
+
+    #[test]
+    fn start_copies_the_planned_weight_and_time_until_the_exercise_is_replaced() {
+        let mut plan = plan_with(vec![plan_step("a"), plan_step("bike")]);
+        plan.steps[0].target_weight = Some(Grams::new(30_000));
+        plan.steps[1].target_seconds = Some(600);
+        let (workout, _) = start_with_group(Some(&plan), &[]);
+        let mut step = workout.steps[0].clone();
+        assert_eq!(step.planned_weight(), Some(Grams::new(30_000)));
+        assert_eq!(workout.steps[1].planned_seconds(), Some(600));
+        step.replaces = Some(id("a"));
+        assert_eq!(step.planned_weight(), None);
+    }
+
+    #[test]
+    fn a_workout_saved_without_planned_values_loads() {
+        let old = serde_json::json!({
+            "id": "w", "updated_at": 1, "gym": "g", "started_at": 1,
+            "steps": [{"id": "s", "exercise": "e", "target_sets": 3, "target_reps": 10}]
+        });
+        let old: Workout = serde_json::from_value(old).unwrap();
+        assert_eq!(old.steps[0].target_weight, None);
+        assert_eq!(old.steps[0].target_seconds, None);
     }
 
     #[test]

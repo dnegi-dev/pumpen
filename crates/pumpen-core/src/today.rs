@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::logging::Set;
+use crate::logging::{Set, elapsed_ms};
 use crate::plan::{Plan, PlanStep};
 use crate::ports::{Clock, IdSource};
 use crate::record::{RecordId, RecordMeta, Timestamp};
@@ -72,6 +72,8 @@ pub fn repeat(
             machine: machines.get(i).cloned().flatten(),
             target_sets: s.target_sets,
             target_reps: s.target_reps,
+            target_weight: s.target_weight,
+            target_seconds: s.target_seconds,
             replaces: None,
         })
         .collect();
@@ -114,11 +116,20 @@ pub fn plan_from_workout(
                 .max_by_key(|r| (done.iter().filter(|s| s.reps == Some(*r)).count(), *r))
                 .unwrap_or(1)
                 .max(1);
+            // Sets without reps were timed: the last one says how long.
+            let seconds = done
+                .iter()
+                .all(|s| s.reps.is_none())
+                .then(|| u32::try_from((elapsed_ms(last, clock.now()) + 500) / 1000).ok())
+                .flatten()
+                .filter(|s| *s > 0);
             Some(PlanStep {
                 exercise: last.exercise.clone(),
                 machine: last.machine.clone(),
                 target_sets: u32::try_from(done.len()).unwrap_or(u32::MAX),
                 target_reps: reps,
+                target_weight: None,
+                target_seconds: seconds,
             })
         })
         .collect();
@@ -221,6 +232,8 @@ mod tests {
                 machine: None,
                 target_sets: 3,
                 target_reps: 10,
+                target_weight: None,
+                target_seconds: None,
             }],
             workout_type: None,
         }
@@ -306,6 +319,8 @@ mod tests {
             machine: Some(id("old-machine")),
             target_sets: 4,
             target_reps: 8,
+            target_weight: None,
+            target_seconds: None,
             replaces: Some(id("pulldown")),
         }];
         let new = repeat(&last, id("gym2"), &[], &[id("me")], &ids, &clock);
@@ -330,6 +345,8 @@ mod tests {
                 machine: None,
                 target_sets: 5,
                 target_reps: 5,
+                target_weight: None,
+                target_seconds: None,
             };
             w.add_step(step, &ids, &clock).unwrap();
         }

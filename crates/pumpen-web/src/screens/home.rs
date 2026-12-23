@@ -127,7 +127,11 @@ fn propose(
 
 /// Who starts: the chosen people who still exist, in the order they were chosen; without a
 /// choice the active person, else the first.
-fn selection(people: &[Person], chosen: &[RecordId], active: Option<&RecordId>) -> Vec<RecordId> {
+pub(super) fn selection(
+    people: &[Person],
+    chosen: &[RecordId],
+    active: Option<&RecordId>,
+) -> Vec<RecordId> {
     let exists = |id: &RecordId| people.iter().any(|p| &p.meta.id == id);
     let chosen: Vec<RecordId> = chosen.iter().filter(|id| exists(id)).cloned().collect();
     if !chosen.is_empty() {
@@ -159,7 +163,7 @@ fn after_tap(chosen: &[RecordId], person: &RecordId) -> Vec<RecordId> {
 }
 
 /// The person whose turn it is at the start: the active one if chosen, else the first chosen.
-fn lead_of(chosen: &[RecordId], active: Option<&RecordId>) -> Option<RecordId> {
+pub(super) fn lead_of(chosen: &[RecordId], active: Option<&RecordId>) -> Option<RecordId> {
     active
         .filter(|id| chosen.contains(id))
         .or_else(|| chosen.first())
@@ -176,7 +180,11 @@ fn names_text(names: &[String]) -> String {
 }
 
 /// The gym a workout starts in: the single one, else the last used, else the first by name.
-fn gym_for(gyms: &[Gym], single: Option<&RecordId>, last: Option<&RecordId>) -> Option<RecordId> {
+pub(super) fn gym_for(
+    gyms: &[Gym],
+    single: Option<&RecordId>,
+    last: Option<&RecordId>,
+) -> Option<RecordId> {
     let known = |id: &&RecordId| {
         gyms.iter()
             .any(|g| !g.meta.is_deleted() && &&g.meta.id == id)
@@ -207,7 +215,16 @@ fn target_text(
     let last = last_time(person, &step.exercise, &none, sets);
     let before_last = progression::session_before(person, &step.exercise, &none, sets);
     let Some(first) = last.first() else {
-        return String::new();
+        // Never done: what the plan says, if it says.
+        return match (step.target_weight, step.target_seconds) {
+            (_, Some(seconds)) if measure == Measure::Duration => {
+                format!("{}\u{a0}min", (seconds + 30) / 60)
+            }
+            (Some(weight), _) if measure == Measure::Weight => {
+                format!("{}\u{a0}kg", format_kg_exact(weight))
+            }
+            _ => String::new(),
+        };
     };
     let kg = |g| format!("{}\u{a0}kg", format_kg_exact(g));
     let suggestion = suggestions
@@ -334,6 +351,8 @@ impl Loaded {
                     machine: s.machine.clone(),
                     target_sets: s.target_sets,
                     target_reps: s.target_reps,
+                    target_weight: s.target_weight,
+                    target_seconds: s.target_seconds,
                 })
                 .collect(),
         }
@@ -797,6 +816,8 @@ mod tests {
             machine: None,
             target_sets: 1,
             target_reps: 10,
+            target_weight: None,
+            target_seconds: None,
         }
     }
 

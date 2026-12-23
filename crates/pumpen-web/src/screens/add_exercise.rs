@@ -129,6 +129,10 @@ struct Ctx {
     error: RwSignal<Option<String>>,
     busy: RwSignal<bool>,
     on_pick: Callback<Picked>,
+    marked: Option<Signal<Vec<RecordId>>>,
+    bare: bool,
+    creating: RwSignal<Option<(String, String)>>,
+    query: RwSignal<String>,
 }
 
 impl Ctx {
@@ -140,6 +144,10 @@ impl Ctx {
                 // Closed while saving: nothing is added.
                 Ok(picked) => {
                     if this.busy.try_get_untracked().is_some() {
+                        // A sheet that stays open takes over what was saved, ready for more.
+                        if this.marked.is_some() {
+                            this.keep(&picked);
+                        }
                         this.on_pick.run(picked);
                     }
                 }
@@ -149,6 +157,25 @@ impl Ctx {
                 }
             }
         });
+    }
+
+    fn keep(&self, picked: &Picked) {
+        self.library.update(|l| {
+            let id = &picked.exercise.meta.id;
+            if !l.exercises.iter().any(|e| &e.meta.id == id) {
+                l.exercises.push(picked.exercise.clone());
+            }
+            if let Some(machine) = &picked.machine
+                && !l.machines.iter().any(|m| m.meta.id == machine.meta.id)
+            {
+                l.machines.push(machine.clone());
+            }
+        });
+        if self.creating.get_untracked().is_some() {
+            self.query.set(String::new());
+            self.creating.set(None);
+        }
+        self.busy.set(false);
     }
 
     async fn save(&self, exercise: Exercise, is_new: bool) -> Result<Picked, String> {
@@ -161,7 +188,7 @@ impl Ctx {
             .taken
             .try_with_value(|t| t.contains(id))
             .unwrap_or(false);
-        if taken {
+        if taken || self.bare {
             return Ok(Picked {
                 exercise,
                 machine: None,
@@ -265,11 +292,41 @@ impl Ctx {
         let letters: String = name.chars().take(2).collect();
         let tint = name.bytes().map(usize::from).sum::<usize>();
         let value = entry.last.as_ref().map(last_text).unwrap_or_default();
+        let (marked, own) = (
+            self.marked,
+            match &entry.source {
+                PickSource::Own { exercise, .. } => Some(exercise.clone()),
+                PickSource::Starter(_) => None,
+            },
+        );
+        let checked = move || {
+            marked
+                .zip(own.clone())
+                .is_some_and(|(marked, id)| marked.with(|m| m.contains(&id)))
+        };
+        let is_checked = checked.clone();
+        let value = Signal::derive(move || {
+            if is_checked() {
+                "Added".to_string()
+            } else {
+                value.clone()
+            }
+        });
+        let leading = ViewFn::from(move || {
+            let (checked, letters) = (checked.clone(), letters.clone());
+            move || {
+                if checked() {
+                    view! { <Badge text="\u{2713}".to_string() tint=tint /> }.into_any()
+                } else {
+                    view! { <Badge text=letters.clone() tint=tint /> }.into_any()
+                }
+            }
+        });
         view! {
             <MenuRow
                 title=name
-                value=Signal::stored(value)
-                leading=ViewFn::from(move || view! { <Badge text=letters.clone() tint=tint /> })
+                value=value
+                leading=leading
                 chevron=false
                 wrap=true
                 on_press=Callback::new(move |()| this.pick(&source))
@@ -354,6 +411,10 @@ impl Ctx {
 ///
 /// `person` is whose last values it shows. For the exercises in `taken` no machine is made,
 /// because the caller has them already. With `on_discard` the sheet offers "Discard workout".
+///
+/// With `marked` the sheet stays usable after a pick, to add several: the exercises in it carry
+/// a check mark, and the button that closes it reads "Done". With `bare` no machine is made at
+/// all, for a caller that only needs the exercise.
 #[component]
 pub fn AddExerciseSheet(
     gym: RecordId,
@@ -363,9 +424,14 @@ pub fn AddExerciseSheet(
     on_scan: Callback<()>,
     on_close: Callback<()>,
     #[prop(optional_no_strip)] on_discard: Option<Callback<()>>,
+    #[prop(optional, into)] marked: Option<Signal<Vec<RecordId>>>,
+    #[prop(optional)] bare: bool,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let loaded = RwSignal::new(false);
+    let query = RwSignal::new(String::new());
+    // The name and muscle guess of the exercise being created.
+    let creating: RwSignal<Option<(String, String)>> = RwSignal::new(None);
     let ctx = Ctx {
         state: state.clone(),
         gym: gym.clone(),
@@ -374,6 +440,10 @@ pub fn AddExerciseSheet(
         error: RwSignal::new(None),
         busy: RwSignal::new(false),
         on_pick,
+        marked,
+        bare,
+        creating,
+        query,
     };
     let (library, error) = (ctx.library, ctx.error);
     wasm_bindgen_futures::spawn_local(async move {
@@ -387,9 +457,6 @@ pub fn AddExerciseSheet(
             }
         }
     });
-    let query = RwSignal::new(String::new());
-    // The name and muscle guess of the exercise being created.
-    let creating: RwSignal<Option<(String, String)>> = RwSignal::new(None);
     let ctx = StoredValue::new_local(ctx);
     let list = Memo::new(move |_| {
         let query = query.get();
@@ -458,6 +525,12 @@ pub fn AddExerciseSheet(
             </Stack>
         }
     };
+    if marked.is_some() {
+        return view! {
+            <Sheet title="Add exercise" close_label="Done" on_close=on_close>{content()}</Sheet>
+        }
+        .into_any();
+    }
     match on_discard {
         Some(discard) => {
             let footer = ViewFn::from(move || {

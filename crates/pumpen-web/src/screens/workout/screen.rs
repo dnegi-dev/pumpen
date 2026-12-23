@@ -403,6 +403,7 @@ impl Ctx {
                 )
                 .last()
                 .map(|set| (elapsed_ms(set, Timestamp(0)) + 30_000) / 60_000)
+                .or_else(|| step.planned_seconds().map(|s| (i64::from(s) + 30) / 60))
             });
             self.minutes
                 .set(minutes.map_or(DEFAULT_MINUTES, |m| m.clamp(1, 180) as u32));

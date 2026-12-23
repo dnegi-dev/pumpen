@@ -39,4 +39,17 @@ The careful persona needed 55 actions. "Choose an exercise" ended in "No exercis
 
 ## Deviations
 
-none
+- The editor has no tab bar (ADR 0013 puts it on the four root screens only), so it is left by
+  Back: the tap bar, the magic button or the system back. All three ask "Save plan?". A reload
+  drops the draft.
+- Save is in the tap bar (and on the magic button), next to Back. It needs at least one exercise,
+  so a plan made from a template cannot be saved while it is still empty.
+- A plan without any exercise name to go by is called "My plan".
+- A weight of 0 takes the planned weight back.
+- A picked exercise starts with 3 × 10, a timed one with one set of 10 minutes. A scanned machine
+  stays the machine of its step; an exercise from the list gets no machine until it is trained.
+- A second tap on a checked exercise in the sheet does nothing; it is removed in the editor.
+- A step whose exercise was replaced in a workout ignores the planned weight and time, and
+  keeping the replacement in the plan clears them.
+- "Save as plan" keeps the length of the last set of a timed exercise as its planned time.
+- Today's card shows the planned weight or minutes for an exercise that was never done.
