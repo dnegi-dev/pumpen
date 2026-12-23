@@ -49,4 +49,7 @@ The editor can already move an exercise, but only with "Move up" and "Move down"
 
 ## Deviations
 
-none
+- The page scrolls along only once the finger has moved toward that edge, so picking up a row that is already there scrolls nothing. It stops when the end of the list is visible.
+- "Leaving the list" means more than 48 px outside it; the row is then shown at its old place and stays there when let go.
+- A row is passed when the leading edge of the dragged row is beyond its middle, not its own middle, so that a tall row can reach both ends.
+- The handle has no 48 px guard to the screen edge: it is at the right end of the row, as designed.
