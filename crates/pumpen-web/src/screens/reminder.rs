@@ -62,6 +62,7 @@ pub fn ReminderBanner() -> impl IntoView {
                 message="Your data is not backed up. Export it now."
                 action_label="Export"
                 on_action=on_action
+                quiet=true
             />
         </Show>
     }

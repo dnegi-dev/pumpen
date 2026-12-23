@@ -81,6 +81,6 @@ Today a set takes two taps (Start, Stop) and about three glances. While a set ru
 - "Other options" and "Finish workout now" are gone: the options are in "Machine and options", finishing is in the exercises sheet.
 - A first set on a machine exercise without a machine here creates the machine silently; a proposal for another exercise stays in "Machine and options".
 - The exercise and person on the screen are kept in `localStorage`, so a reload and "Continue" lead back to the same place.
-- Back from the workout goes to Home also when another screen was opened before it; an app that opens on a running workout puts Home below it in the history.
+- Back from the workout goes to Today also when another screen was opened before it; an app that opens on a running workout puts Today below it in the history.
 - "Log 10 min" starts a set in the past. Who saw which exercise is therefore judged by when a set ended; before, minutes logged this way hid the exercises above it.
 - `Button` got the optional prop `live` for a label that changes, `PersonChips` changes captions in place, and the dock's button row wraps at large sizes.

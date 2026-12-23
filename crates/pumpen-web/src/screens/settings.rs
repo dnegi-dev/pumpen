@@ -9,8 +9,8 @@ use pumpen_core::backup::BackupReminder;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
-    AppSettings, ColorMode, NavStyle, RestReminder, RestSound, ScreenTransition, SetLogging,
-    Suggestions, UiScale, WorkoutScreen,
+    AppSettings, ColorMode, DEFAULT_WEEKLY_GOAL, NavStyle, RestReminder, RestSound,
+    ScreenTransition, SetLogging, Suggestions, UiScale, WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::person::validate_name;
@@ -225,6 +225,26 @@ fn workout_screen_label(screen: WorkoutScreen) -> &'static str {
 }
 
 /// The reminders the owner can choose, in the order of the chips.
+/// "Off", "1 workout" or "3 workouts" a week.
+fn goal_label(goal: u8) -> String {
+    match goal {
+        0 => "Off".to_string(),
+        1 => "1 workout".to_string(),
+        n => format!("{n} workouts"),
+    }
+}
+
+async fn save_weekly_goal(state: AppState, value: u8) -> Result<(), String> {
+    let mut settings = load_app_settings(&state).await?;
+    settings.weekly_goal = value;
+    settings.meta.touch(state.clock.now());
+    state
+        .repository::<AppSettings>()
+        .put(&settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 const REST_REMINDERS: [RestReminder; 5] = [
     RestReminder::Off,
     RestReminder::S60,
@@ -360,6 +380,9 @@ pub fn View() -> impl IntoView {
     let people_count = RwSignal::new(0_usize);
     let single_gym = state.single_gym;
     let gym_list: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
+    let weekly_goal = RwSignal::new(DEFAULT_WEEKLY_GOAL);
+    let goal_open = RwSignal::new(false);
+    let goal_error = RwSignal::new(String::new());
     let rest_reminder = RwSignal::new(RestReminder::default());
     let reminder_open = RwSignal::new(false);
     let reminder_error = RwSignal::new(String::new());
@@ -379,6 +402,7 @@ pub fn View() -> impl IntoView {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(settings) = load_app_settings(&state).await {
+                weekly_goal.set(settings.weekly_goal);
                 rest_reminder.set(settings.rest_reminder);
                 rest_sound.set(settings.rest_sound);
                 workout_screen.set(settings.screen);
@@ -392,6 +416,19 @@ pub fn View() -> impl IntoView {
             own_muscles.set(muscle_groups::load(&state).await.len());
         });
     }
+    let goal_state = state.clone();
+    let pick_goal = Callback::new(move |i: usize| {
+        // The choices are in the order of the goal, 0 being off.
+        let value = u8::try_from(i).unwrap_or(DEFAULT_WEEKLY_GOAL);
+        weekly_goal.set(value);
+        goal_error.set(String::new());
+        let state = goal_state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = save_weekly_goal(state, value).await {
+                goal_error.set(format!("The weekly goal could not be saved: {e}"));
+            }
+        });
+    });
     let sound_state = state.clone();
     let sound_labels = Signal::stored(
         REST_SOUNDS
@@ -569,6 +606,12 @@ pub fn View() -> impl IntoView {
                 </MenuGroup>
                 <MenuGroup header="App">
                     <MenuRow
+                        title="Weekly goal"
+                        icon=IconName::Star
+                        value=Signal::derive(move || goal_label(weekly_goal.get()))
+                        on_press=Callback::new(move |()| goal_open.set(true))
+                    />
+                    <MenuRow
                         title="Display"
                         icon=IconName::Palette
                         value=Signal::derive(move || {
@@ -680,6 +723,33 @@ pub fn View() -> impl IntoView {
                     />
                 </MenuGroup>
             </Stack>
+            <Show when=move || goal_open.get()>
+                <Dialog
+                    title="Weekly goal"
+                    actions=vec![
+                        DialogAction::new(
+                            "Close",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| goal_open.set(false)),
+                        ),
+                    ]
+                >
+                    <Stack>
+                        <Text variant=TextVariant::Caption>
+                            "How many workouts a week you aim for. Today shows how far you are."
+                        </Text>
+                        <Choice
+                            options=Signal::stored((0..=7).map(goal_label).collect::<Vec<_>>())
+                            selected=Signal::derive(move || Some(usize::from(weekly_goal.get())))
+                            on_select=pick_goal
+                        />
+                        {move || {
+                            let e = goal_error.get();
+                            (!e.is_empty()).then(|| view! { <Banner message=e /> })
+                        }}
+                    </Stack>
+                </Dialog>
+            </Show>
             <Show when=move || reminder_open.get()>
                 <Dialog
                     title="Rest reminder"
@@ -1575,6 +1645,13 @@ fn remove_text(name: &str, used: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_weekly_goal_reads_as_off_or_workouts() {
+        assert_eq!(super::goal_label(0), "Off");
+        assert_eq!(super::goal_label(1), "1 workout");
+        assert_eq!(super::goal_label(7), "7 workouts");
+    }
+
     use super::*;
 
     #[test]

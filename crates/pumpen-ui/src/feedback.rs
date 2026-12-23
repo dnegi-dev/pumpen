@@ -23,6 +23,15 @@ pub const CSS: &str = r##"
   background: var(--pu-surface-raised);
   box-shadow: inset 4px 0 0 var(--pu-accent), inset 0 0 0 1px var(--pu-border), var(--pu-shadow-1);
 }
+.pu-banner-quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pu-border);
+  color: var(--pu-muted);
+  font-size: var(--pu-text-caption);
+}
+.pu-banner-quiet .pu-text {
+  font-size: var(--pu-text-caption);
+}
 .pu-banner-message {
   flex: 1 1 12rem;
   min-width: 0;
@@ -301,6 +310,9 @@ pub fn Banner(
     #[prop(into)] message: String,
     #[prop(optional, into)] action_label: Option<String>,
     #[prop(optional)] on_action: Option<Callback<()>>,
+    /// An outlined hint without the accent bar, for things that can wait.
+    #[prop(optional)]
+    quiet: bool,
 ) -> impl IntoView {
     let press = on_action.unwrap_or_else(|| Callback::new(|()| {}));
     let action_view = action_label.map(|label| {
@@ -309,7 +321,7 @@ pub fn Banner(
         }
     });
     view! {
-        <div class="pu-banner" role="status">
+        <div class="pu-banner" class:pu-banner-quiet=quiet role="status">
             <div class="pu-banner-message">
                 <Text>{message}</Text>
             </div>

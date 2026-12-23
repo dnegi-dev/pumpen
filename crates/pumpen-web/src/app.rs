@@ -7,13 +7,15 @@ use leptos::prelude::*;
 use pumpen_core::logging::{NavStyle, ScreenTransition};
 use pumpen_ui::bottom_bar::BottomBar;
 use pumpen_ui::feedback::Toast;
+use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Page, Stack};
 use pumpen_ui::magic_button::MagicButton;
 use pumpen_ui::motion::{Mode, Transition};
 use pumpen_ui::style::Styles;
+use pumpen_ui::tab_bar::{Tab, TabBar};
 use pumpen_ui::text::{Heading, Text};
 
-use crate::nav::{Nav, Screen};
+use crate::nav::{Nav, Screen, TABS, open_tab};
 use crate::screens;
 use crate::state::AppState;
 
@@ -55,8 +57,9 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// Provides the state and navigation, shows the current screen and, below it, the magic button or
-/// the tap bar, as the Navigation setting says (ADR 0012), in the workout too.
+/// Provides the state and navigation, shows the current screen and, below it, the tab bar on the
+/// four root screens, else the magic button or the tap bar as the Navigation setting says
+/// (ADR 0012 and 0013), in the workout too.
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let hold_time = state.hold_time;
@@ -86,6 +89,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
         >
         {move || match current.get() {
             Screen::Home => screens::home::View().into_any(),
+            Screen::More => screens::more::View().into_any(),
             Screen::FirstStart => screens::first_start::View().into_any(),
             Screen::Identify(_) => screens::identify::View().into_any(),
             Screen::Machines(_) => screens::machines::View().into_any(),
@@ -120,7 +124,22 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
         <Toast message=nav.toast_message() />
         {move || {
             // Rebuilt on every screen change, so a bar never outlives the screen it shows.
-            if nav_style.get() != NavStyle::Bar {
+            if let Some(tab) = current.with(|s| s.tab()) {
+                // The root screens have the tab bar, in every navigation style (ADR 0013).
+                view! {
+                    <TabBar
+                        tabs=vec![
+                            Tab::new("Today", IconName::Home),
+                            Tab::new("Plans", IconName::List),
+                            Tab::new("Progress", IconName::Chart),
+                            Tab::new("More", IconName::More),
+                        ]
+                        current=tab
+                        on_select=Callback::new(|i: usize| open_tab(TABS[i].clone()))
+                    />
+                }
+                .into_any()
+            } else if nav_style.get() != NavStyle::Bar {
                 view! {
                     <MagicButton
                         moves=nav.moves()

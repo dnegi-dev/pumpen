@@ -125,6 +125,29 @@ pub enum Screen {
     SettingsPart(SettingsPart),
     Privacy,
     Imprint,
+    /// The fourth tab: the way to what is not used every day.
+    More,
+}
+
+/// The root screens, in the order of the tab bar: Today, Plans, Progress, More.
+pub const TABS: [Screen; 4] = [Screen::Home, Screen::Plans, Screen::History, Screen::More];
+
+impl Screen {
+    /// The place of a root screen on the tab bar; `None` for every other screen.
+    pub fn tab(&self) -> Option<usize> {
+        TABS.iter().position(|t| t == self)
+    }
+}
+
+/// What it takes to show a tab. The tabs replace each other in the history, so that the system
+/// back leads from a tab to Today and from Today out of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabMove {
+    Stay,
+    Push,
+    Replace,
+    /// Go back this many entries first, then put the tab over the first one.
+    Rewind(usize),
 }
 
 /// The screens opened so far and the one shown. Plain data, so it is tested natively.
@@ -158,6 +181,30 @@ impl History {
         self.entries[self.index] = screen;
     }
 
+    /// How to get to the tab `target` from here.
+    fn tab_move(&self, target: &Screen) -> TabMove {
+        let home = self.entries.first() == Some(&Screen::Home);
+        match self.index {
+            _ if self.current() == target => TabMove::Stay,
+            0 if *self.current() == Screen::Home => TabMove::Push,
+            0 => TabMove::Replace,
+            1 if home && *target != Screen::Home => TabMove::Replace,
+            n => TabMove::Rewind(n),
+        }
+    }
+
+    /// After a rewind: Today becomes the first entry, with `target` over it unless it is Today.
+    /// Returns whether an entry was added.
+    fn settle_tab(&mut self, target: Screen) -> bool {
+        self.entries.truncate(self.index + 1);
+        self.entries[self.index] = Screen::Home;
+        let pushed = target != Screen::Home;
+        if pushed {
+            self.push(target);
+        }
+        pushed
+    }
+
     /// Moves to `index`. An index this session never saw (an entry from before a reload)
     /// starts over at Home; the `bool` says whether the index was known.
     fn go_to(&mut self, index: usize) -> bool {
@@ -186,6 +233,8 @@ pub struct Nav {
     bar: RwSignal<Option<Bar>>,
     bar_token: StoredValue<u32>,
     toast: RwSignal<Option<String>>,
+    /// The tab to show once the browser has gone back to the first entry.
+    pending_tab: StoredValue<Option<Screen>, LocalStorage>,
 }
 
 /// What a screen put on the tap bar.
@@ -237,6 +286,7 @@ impl Nav {
             bar: RwSignal::new(None),
             bar_token: StoredValue::new(0),
             toast: RwSignal::new(None),
+            pending_tab: StoredValue::new_local(None),
         };
         replace_entry(0);
         // An app that opens on the running workout has Home below it, so back leads there.
@@ -292,6 +342,21 @@ impl Nav {
         if !known {
             replace_entry(0);
         }
+        if let Some(target) = self.pending_tab.try_update_value(Option::take).flatten() {
+            let pushed = self
+                .history
+                .try_update_value(|h| h.settle_tab(target))
+                .unwrap_or(false);
+            let index = self.history.with_value(|h| h.index);
+            if pushed {
+                replace_entry(index - 1);
+                push_entry(index);
+            } else {
+                replace_entry(index);
+            }
+            self.show(Slide::None);
+            return;
+        }
         // Back from the workout leads to Home, whatever was opened before it (ADR 0013).
         let now = self.history.with_value(|h| h.index);
         if known
@@ -321,6 +386,23 @@ impl Nav {
         self.show(Slide::Forward);
     }
 
+    fn open_tab(&self, target: Screen) {
+        match self.history.with_value(|h| h.tab_move(&target)) {
+            TabMove::Stay => {}
+            TabMove::Push => self.navigate(target),
+            TabMove::Replace => {
+                self.history.update_value(|h| h.replace(target));
+                self.show(Slide::None);
+            }
+            TabMove::Rewind(steps) => {
+                if let Some(h) = browser_history() {
+                    self.pending_tab.set_value(Some(target));
+                    let _ = h.go_with_delta(-(steps as i32));
+                }
+            }
+        }
+    }
+
     /// Goes back `steps` screens at once; one browser move, so no screen in between flashes.
     fn back_by(&self, steps: usize) {
         if steps > 0
@@ -334,6 +416,11 @@ impl Nav {
     }
 
     fn replace(&self, screen: Screen) {
+        // Today is the root: nothing is left behind it for the system back.
+        if screen == Screen::Home && self.index.get_untracked() > 0 {
+            self.open_tab(screen);
+            return;
+        }
         self.history.update_value(|h| h.replace(screen));
         self.show(Slide::None);
     }
@@ -447,6 +534,11 @@ fn nav() -> Nav {
 /// Opens `screen` and adds a history entry, so the system back returns here.
 pub fn navigate(screen: Screen) {
     nav().navigate(screen);
+}
+
+/// Shows the tab `screen`, see [`TABS`].
+pub fn open_tab(screen: Screen) {
+    nav().open_tab(screen);
 }
 
 /// Opens `screen` in place of the current one, without a history entry. For a screen the user
@@ -636,6 +728,48 @@ mod tests {
         h.push(Screen::PlanWizard);
         assert!(h.go_to(1));
         assert_eq!(h.current(), &Screen::Plans);
+    }
+
+    #[test]
+    fn the_tabs_replace_each_other_over_today() {
+        let mut h = History::new(Screen::Home);
+        assert_eq!(h.tab_move(&Screen::Home), TabMove::Stay);
+        assert_eq!(h.tab_move(&Screen::Plans), TabMove::Push);
+        h.push(Screen::Plans);
+        assert_eq!(h.tab_move(&Screen::More), TabMove::Replace);
+        h.replace(Screen::More);
+        assert_eq!(h.tab_move(&Screen::Home), TabMove::Rewind(1));
+        assert!(h.go_to(0));
+        assert!(!h.settle_tab(Screen::Home));
+        assert_eq!((h.index, h.current()), (0, &Screen::Home));
+    }
+
+    #[test]
+    fn a_tab_from_deeper_down_goes_back_to_today_first() {
+        let mut h = History::new(Screen::Home);
+        h.push(Screen::StartWorkout);
+        h.push(workout("w"));
+        assert_eq!(h.tab_move(&Screen::Home), TabMove::Rewind(2));
+        assert!(h.go_to(0));
+        assert!(h.settle_tab(Screen::History));
+        assert_eq!((h.index, h.current()), (1, &Screen::History));
+        assert!(h.go_to(0));
+        assert_eq!(h.current(), &Screen::Home);
+    }
+
+    #[test]
+    fn an_app_opened_in_a_workout_still_gets_today_as_the_first_entry() {
+        let mut h = History::new(workout("w"));
+        assert_eq!(h.tab_move(&Screen::Home), TabMove::Replace);
+        h.replace(Screen::Home);
+        assert_eq!(h.tab_move(&Screen::Plans), TabMove::Push);
+    }
+
+    #[test]
+    fn only_the_four_root_screens_are_tabs() {
+        assert_eq!(Screen::Home.tab(), Some(0));
+        assert_eq!(Screen::More.tab(), Some(3));
+        assert_eq!(Screen::Settings.tab(), None);
     }
 
     #[test]
