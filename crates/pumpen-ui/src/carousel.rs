@@ -39,6 +39,9 @@ pub const CSS: &str = r##"
   transition: transform var(--pu-ease), opacity var(--pu-ease);
   pointer-events: none;
 }
+.pu-carousel-tappable .pu-carousel-item {
+  pointer-events: auto;
+}
 .pu-carousel-captioned {
   height: 9rem;
 }
@@ -129,6 +132,23 @@ fn item_style(offset: i64, drag_dy: Option<f64>) -> String {
     )
 }
 
+/// Whether a press that ended at `up` stayed where it started.
+fn is_tap(down: Point, up: Point) -> bool {
+    (up.x - down.x).hypot(up.y - down.y) < 10.0
+}
+
+/// The index of the avatar at a point of the screen.
+fn item_at(at: Point) -> Option<usize> {
+    web_sys::window()?
+        .document()?
+        .element_from_point(at.x as f32, at.y as f32)?
+        .closest(".pu-carousel-item")
+        .ok()??
+        .get_attribute("data-index")?
+        .parse()
+        .ok()
+}
+
 /// A row of avatars. Swipe left or right to turn it (`selected` changes by one, no wrap). Drag the
 /// selected avatar down or up and hold until the ring is full, then lift: `on_swipe_down` or
 /// `on_swipe_up` gets its index. Lifting earlier snaps it back. Swipes that start within 48 CSS px of
@@ -140,6 +160,9 @@ pub fn Carousel(
     #[prop(into)] hold_ms: Signal<u32>,
     #[prop(into)] on_swipe_down: Callback<usize>,
     #[prop(into)] on_swipe_up: Callback<usize>,
+    /// A tap on an avatar, with its index.
+    #[prop(optional, into)]
+    on_tap: Option<Callback<usize>>,
 ) -> impl IntoView {
     // The same avatar stays selected when the list changes; if it is gone, `selected` is clamped.
     let selected_key = StoredValue::new(None::<String>);
@@ -266,6 +289,14 @@ pub fn Carousel(
         s.update(p, now_ms());
         let outcome = s.release(now_ms());
         end();
+        if let Some(on_tap) = on_tap
+            && is_tap(start.get_value(), p)
+            && let Some(index) = item_at(p)
+            && index < len
+        {
+            on_tap.run(index);
+            return;
+        }
         match swipe {
             Some(Direction::Left) if index + 1 < len => selected.set(index + 1),
             Some(Direction::Right) if index > 0 => selected.set(index - 1),
@@ -282,6 +313,7 @@ pub fn Carousel(
     view! {
         <div
             class="pu-carousel"
+            class:pu-carousel-tappable=on_tap.is_some()
             class:pu-carousel-captioned=move || items.with(|l| l.iter().any(|i| i.caption.is_some()))
             on:pointerdown=on_down
             on:pointermove=on_move
@@ -315,6 +347,7 @@ pub fn Carousel(
                     view! {
                         <div
                             class="pu-carousel-item"
+                            data-index=move || (selected.get() as i64 + offset.get()).to_string()
                             class:pu-carousel-item-dragging=move || is_selected.get() && drag.get().is_some()
                             style=style
                         >

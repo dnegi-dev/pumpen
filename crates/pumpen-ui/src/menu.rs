@@ -130,6 +130,25 @@ pub const CSS: &str = r##"
 .pu-menu-chevron {
   color: var(--pu-muted);
 }
+.pu-menu-row-wrap {
+  gap: min(var(--pu-gap-m), 8px);
+  padding-left: min(var(--pu-pad), 12px);
+  padding-right: min(var(--pu-pad), 12px);
+}
+.pu-menu-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--pu-gap-s);
+  min-width: 0;
+}
+.pu-menu-text > .pu-menu-value {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+}
 .pu-menu-row-danger,
 .pu-menu-row-danger .pu-icon {
   color: var(--pu-danger);
@@ -263,6 +282,9 @@ pub fn MenuRow(
     #[prop(optional)] leading: Option<ViewFn>,
     #[prop(optional)] tone: RowTone,
     #[prop(default = true)] chevron: bool,
+    /// The value goes below the title when both do not fit side by side, and is never cut.
+    #[prop(optional)]
+    wrap: bool,
 ) -> impl IntoView {
     let leading_view = leading.map(|view| view.run());
     let icon_view = icon.map(|name| view! { <Icon name=name size=IconSize::Small /> });
@@ -276,10 +298,24 @@ pub fn MenuRow(
             </span>
         }
     });
+    let title_view = view! { <span class="pu-menu-title">{title}</span> };
+    let text = if wrap {
+        view! { <span class="pu-menu-text">{title_view} {value_view}</span> }.into_any()
+    } else {
+        view! {
+            {title_view}
+            {value_view}
+        }
+        .into_any()
+    };
     view! {
-        <button type="button" class=tone.class() on:click=move |_| on_press.run(())>
-            {icon_view} {leading_view} <span class="pu-menu-title">{title}</span> {value_view}
-            {chevron_view}
+        <button
+            type="button"
+            class=tone.class()
+            class:pu-menu-row-wrap=wrap
+            on:click=move |_| on_press.run(())
+        >
+            {icon_view} {leading_view} {text} {chevron_view}
         </button>
     }
 }

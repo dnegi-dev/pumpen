@@ -49,6 +49,87 @@ pub const CSS: &str = r##"
   outline: 3px solid var(--pu-accent);
   outline-offset: 2px;
 }
+.pu-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pu-gap-s) var(--pu-gap-m);
+  min-width: 0;
+}
+.pu-title-row > .pu-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pu-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--pu-space-1) var(--pu-gap-m);
+}
+.pu-split-start {
+  font-weight: 700;
+}
+.pu-split-end {
+  color: var(--pu-muted);
+  font-size: var(--pu-text-caption);
+}
+.pu-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pu-gap-s);
+}
+.pu-button-row > .pu-button {
+  flex: 1 1 8rem;
+  padding: 0 var(--pu-space-1);
+}
+.pu-feature {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pu-gap-s);
+  min-width: 0;
+  padding: var(--pu-pad);
+  border-radius: var(--pu-radius-l);
+  background: var(--pu-accent);
+  color: var(--pu-accent-fg);
+  box-shadow: var(--pu-shadow-2);
+  overflow-wrap: anywhere;
+}
+.pu-feature-quiet {
+  background: var(--pu-surface);
+  color: var(--pu-fg);
+  box-shadow: inset 0 0 0 1px var(--pu-border);
+}
+.pu-feature p, .pu-feature ul, .pu-feature h2 {
+  margin: 0;
+  padding: 0;
+}
+.pu-feature-overline, .pu-feature-foot {
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+}
+.pu-feature-title {
+  font-size: var(--pu-text-large);
+  line-height: var(--pu-leading-large);
+}
+.pu-feature-rows {
+  list-style: none;
+}
+.pu-feature-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--pu-gap-m);
+}
+.pu-feature-value {
+  margin-left: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .pu-section {
   display: flex;
   flex-direction: column;
@@ -131,6 +212,82 @@ pub fn Card(
 }
 
 /// A heading with the cards (or other content) under it.
+/// A level-1 heading with something small at the end of its line, which wraps below when there
+/// is no room.
+#[component]
+pub fn TitleRow(#[prop(into)] title: Signal<String>, children: Children) -> impl IntoView {
+    view! {
+        <div class="pu-title-row">
+            <Heading level=1>{move || title.get()}</Heading>
+            {children()}
+        </div>
+    }
+}
+
+/// A strong text at the start and a quiet one at the end of a line. An empty one is left out.
+#[component]
+pub fn SplitText(
+    #[prop(into)] start: String,
+    #[prop(into, optional)] end: String,
+) -> impl IntoView {
+    view! {
+        <div class="pu-split">
+            <span class="pu-split-start">{start}</span>
+            {(!end.is_empty()).then(|| view! { <span class="pu-split-end">{end}</span> })}
+        </div>
+    }
+}
+
+/// Buttons side by side that share the width, and wrap when they do not fit.
+#[component]
+pub fn ButtonRow(children: Children) -> impl IntoView {
+    view! { <div class="pu-button-row">{children()}</div> }
+}
+
+/// One line of a `FeatureCard`: a text and a value at the end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FeatureRow {
+    pub text: String,
+    pub value: String,
+}
+
+/// The one card a page leads with, filled with the accent color, or `quiet` as a plain card:
+/// an `overline`, a `title`, a few rows and a `foot` line. Empty parts are left out.
+#[component]
+pub fn FeatureCard(
+    #[prop(into, optional)] overline: String,
+    #[prop(into)] title: String,
+    #[prop(optional)] rows: Vec<FeatureRow>,
+    #[prop(into, optional)] foot: String,
+    #[prop(optional)] quiet: bool,
+) -> impl IntoView {
+    let line = |class: &'static str, text: String| {
+        (!text.is_empty()).then(|| view! { <p class=class>{text}</p> })
+    };
+    let rows_view = (!rows.is_empty()).then(|| {
+        let items = rows
+            .into_iter()
+            .map(|row| {
+                view! {
+                    <li class="pu-feature-row">
+                        <span>{row.text}</span>
+                        <span class="pu-feature-value">{row.value}</span>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! { <ul class="pu-feature-rows">{items}</ul> }
+    });
+    view! {
+        <div class="pu-feature" class:pu-feature-quiet=quiet>
+            {line("pu-feature-overline", overline)}
+            <h2 class="pu-feature-title">{title}</h2>
+            {rows_view}
+            {line("pu-feature-foot", foot)}
+        </div>
+    }
+}
+
 #[component]
 pub fn Section(#[prop(into)] title: String, children: Children) -> impl IntoView {
     view! {

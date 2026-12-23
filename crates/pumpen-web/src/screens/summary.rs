@@ -65,12 +65,6 @@ pub(crate) fn date_text(at: Timestamp, with_weekday: bool) -> String {
     )
 }
 
-/// The weekday of a moment in the phone's time zone, as `Tue`.
-pub(crate) fn weekday_text(at: Timestamp) -> String {
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at.0 as f64));
-    WEEKDAYS[date.get_day() as usize % 7].to_string()
-}
-
 /// A number with a no-break space between the thousands: `4 250`.
 fn thousands(n: u64) -> String {
     let digits = n.to_string();

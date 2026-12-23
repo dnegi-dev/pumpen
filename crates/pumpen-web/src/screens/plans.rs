@@ -1,24 +1,23 @@
 //! Screen `plans`. Task #145.
 //!
 //! The saved plans, by name, each with its number of exercises. A row opens the plan in the
-//! wizard; Next "New plan" opens an empty wizard.
+//! wizard; the button "New plan" opens an empty wizard.
 
 use leptos::prelude::*;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::week_template::TEMPLATES;
 use pumpen_core::workout_type::{WorkoutType, type_name};
-use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::EmptyState;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow};
 use pumpen_ui::swipe_row::SwipeRow;
-use pumpen_ui::text::{ButtonVariant, PageTitle, Text};
+use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text};
 
 use super::{plan, workout_types};
-use crate::nav::{Screen, history_back, navigate, show_toast, use_bar};
+use crate::nav::{Screen, navigate, show_toast};
 use crate::state::AppState;
 
 /// "1 exercise" or "5 exercises".
@@ -73,10 +72,6 @@ pub fn View() -> impl IntoView {
         plan::start_new();
         navigate(Screen::PlanWizard);
     });
-    use_bar(
-        Signal::derive(|| Some(history_back())),
-        Signal::derive(move || Some(BarAction::new("New plan", new_plan))),
-    );
     let delete_dialog = move || {
         let target = deleting.get()?;
         let confirm = {
@@ -124,6 +119,7 @@ pub fn View() -> impl IntoView {
                 {move || error.get().map(|message| view! { <Banner message=message /> })}
                 <MenuGroup>
                     <MenuRow
+                        wrap=true
                         title="Week plan templates"
                         icon=IconName::List
                         value=Signal::stored(format!("{} templates", TEMPLATES.len()))
@@ -162,6 +158,7 @@ pub fn View() -> impl IntoView {
                                         })
                                     >
                                         <MenuRow
+                        wrap=true
                                             title=title
                                             value=Signal::stored(value)
                                             on_press=Callback::new(move |()| {
@@ -176,6 +173,7 @@ pub fn View() -> impl IntoView {
                         view! { <MenuGroup>{rows}</MenuGroup> }.into_any()
                     }
                 }}
+                <Button label="New plan" large=true on_press=new_plan />
                 {delete_dialog}
             </Stack>
         </Page>

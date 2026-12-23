@@ -393,7 +393,7 @@ pub fn View() -> impl IntoView {
     view! {
         <Page scroll=true>
             <Stack gap=Gap::Large>
-                <PageTitle title="History" />
+                <PageTitle title="Progress" />
                 {content}
             </Stack>
         </Page>

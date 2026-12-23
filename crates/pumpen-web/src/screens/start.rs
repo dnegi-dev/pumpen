@@ -1,19 +1,21 @@
-//! Screen `start`. Owned by task #42.
+//! Screen `start`. Owned by task #42. Opened from Today as "Choose gym and people" (#306).
 //!
-//! Gym (by position or picked) -> today's group in the avatar carousel -> plan -> the tap
-//! bar's Next starts the workout (ADR 0012).
+//! Gym (by position or picked) -> today's group, by a tap on a face (in the magic button styles
+//! also by a swipe in the carousel) -> plan -> the tap bar's Next starts the workout (ADR 0012).
+//! [`begin`] is the one way a workout is started, here and on Today.
 
 use leptos::prelude::*;
 use pumpen_core::adapt;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
-use pumpen_core::logging::{AppSettings, DEFAULT_WEEKLY_GOAL};
+use pumpen_core::logging::{AppSettings, DEFAULT_WEEKLY_GOAL, NavStyle};
 use pumpen_core::machine::Machine;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
 use pumpen_core::workout::Workout;
+use pumpen_ui::avatar::{AvatarChip, AvatarToggles};
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
@@ -77,7 +79,7 @@ fn set_in_group(group: &mut Vec<RecordId>, person: &RecordId, in_group: bool) ->
 }
 
 /// The people in `group`, in the order of `people`.
-fn group_in_order(people: &[Person], group: &[RecordId]) -> Vec<RecordId> {
+pub(super) fn group_in_order(people: &[Person], group: &[RecordId]) -> Vec<RecordId> {
     people
         .iter()
         .filter(|p| group.contains(&p.meta.id))
@@ -88,6 +90,67 @@ fn group_in_order(people: &[Person], group: &[RecordId]) -> Vec<RecordId> {
 /// Whether nobody is in the group yet.
 fn kept_is_empty(group: &RwSignal<Vec<RecordId>>) -> bool {
     group.with_untracked(Vec::is_empty)
+}
+
+thread_local! {
+    /// The plan this screen opens with, set by Today.
+    static NEXT_PLAN: std::cell::RefCell<Option<RecordId>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the next opening of this screen start with `plan` chosen.
+pub(super) fn preselect_plan(plan: Option<RecordId>) {
+    NEXT_PLAN.with(|p| *p.borrow_mut() = plan);
+}
+
+/// The machine of `gym` for each step of `plan` that has its exercise, never one of another gym.
+pub(super) fn machines_for(
+    plan: &Plan,
+    gym: &RecordId,
+    exercises: &[Exercise],
+    machines: &[Machine],
+) -> Vec<Option<RecordId>> {
+    adapt::resolve(plan, &adapt::fit_plan(plan, gym, exercises, machines))
+}
+
+/// Saves `workout` and opens it with `lead` as the person whose turn it is. A running workout
+/// is never replaced: then that one is opened and `workout` is dropped. After `Ok` the calling
+/// screen is gone, so none of its signals may be written.
+pub(super) async fn begin(
+    state: &AppState,
+    workout: Workout,
+    lead: Option<Person>,
+) -> Result<(), String> {
+    if let Some(running) = state.active_workout.get_untracked() {
+        navigate(Screen::Workout(running));
+        return Ok(());
+    }
+    let id = workout.meta.id.clone();
+    state
+        .repository::<Workout>()
+        .put(&workout)
+        .await
+        .map_err(|e| format!("The workout could not be saved: {e}"))?;
+    save_last_gym(state, workout.gym.clone()).await;
+    if let Some(person) = lead {
+        state.set_active_person(Some(person));
+    }
+    state.active_workout.set(Some(id.clone()));
+    state.today_group.set(Vec::new());
+    navigate(Screen::Workout(id));
+    Ok(())
+}
+
+/// Remembers `gym` as the one to start with next time.
+async fn save_last_gym(state: &AppState, gym: RecordId) {
+    let existing = state
+        .repository::<AppSettings>()
+        .list()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .next();
+    let settings = with_last_gym(existing, gym, &state.ids, state.clock.now());
+    let _ = state.repository::<AppSettings>().put(&settings).await;
 }
 
 /// Everything the screen reads from the database, loaded once.
@@ -156,7 +219,7 @@ pub fn View() -> impl IntoView {
     let picking = RwSignal::new(false);
     let group = RwSignal::new(Vec::<RecordId>::new());
     let selected = RwSignal::new(0usize);
-    let plan = RwSignal::new(None::<RecordId>);
+    let plan = RwSignal::new(NEXT_PLAN.with(|p| p.borrow_mut().take()));
     let new_gym_name = RwSignal::new(String::new());
     let message = RwSignal::new(None::<String>);
     let starting = RwSignal::new(false);
@@ -233,6 +296,28 @@ pub fn View() -> impl IntoView {
             .collect::<Vec<_>>()
     });
 
+    let chips = Signal::derive(move || {
+        people
+            .get()
+            .iter()
+            .map(|p| AvatarChip {
+                name: p.name.clone(),
+                caption: String::new(),
+                initials: initials(&p.name),
+                color: p.color.clone(),
+                image: p.photo.clone(),
+            })
+            .collect::<Vec<_>>()
+    });
+    let on = Signal::derive(move || {
+        let group = group.get();
+        people
+            .get()
+            .iter()
+            .map(|p| group.contains(&p.meta.id))
+            .collect::<Vec<_>>()
+    });
+
     let today_group = state.today_group;
     let change_group = move |index: usize, in_group: bool| {
         let Some(id) = people.with(|list| list.get(index).map(|p| p.meta.id.clone())) else {
@@ -244,6 +329,16 @@ pub fn View() -> impl IntoView {
         today_group.set(group.get_untracked());
         message.set(None);
     };
+
+    // A tap on a face adds or takes out.
+    let tap_person = Callback::new(move |index: usize| {
+        let id = people.with_untracked(|list| list.get(index).map(|p| p.meta.id.clone()));
+        if let Some(id) = id {
+            let in_group = group.with_untracked(|g| g.contains(&id));
+            selected.set(index);
+            change_group(index, !in_group);
+        }
+    });
 
     // Picks an existing gym; saves the position fix on it when it has none.
     let pick_gym = {
@@ -268,9 +363,14 @@ pub fn View() -> impl IntoView {
                     let _ = state.gyms().put(&gym).await;
                 });
             }
-            chosen_gym.set(Some(id));
+            chosen_gym.set(Some(id.clone()));
             picking.set(false);
             message.set(None);
+            // Today proposes this gym from now on, also when nothing is started here.
+            let state = state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                save_last_gym(&state, id).await;
+            });
         }
     };
 
@@ -313,6 +413,10 @@ pub fn View() -> impl IntoView {
             if starting.get_untracked() {
                 return;
             }
+            if let Some(running) = state.active_workout.get_untracked() {
+                navigate(Screen::Workout(running));
+                return;
+            }
             let Some(data) = loaded.get_untracked() else {
                 return;
             };
@@ -323,7 +427,7 @@ pub fn View() -> impl IntoView {
             let ids = group_in_order(&data.people, &group.get_untracked());
             if ids.is_empty() {
                 message.set(Some(
-                    "Swipe a person down to add them to today's group.".to_string(),
+                    "Tap a person to add them to today's group.".to_string(),
                 ));
                 return;
             }
@@ -331,10 +435,8 @@ pub fn View() -> impl IntoView {
             let chosen_plan = plan
                 .get_untracked()
                 .and_then(|id| data.plans.iter().find(|p| p.meta.id == id));
-            // Each step gets the machine of this gym that has its exercise, never one of another gym.
             let resolved = chosen_plan.map_or_else(Vec::new, |plan| {
-                let fits = adapt::fit_plan(plan, &gym, &data.exercises, &data.machines);
-                adapt::resolve(plan, &fits)
+                machines_for(plan, &gym, &data.exercises, &data.machines)
             });
             let workout = Workout::start(
                 gym.clone(),
@@ -353,27 +455,10 @@ pub fn View() -> impl IntoView {
                 .cloned();
             let state = state.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let id = workout.meta.id.clone();
-                if let Err(e) = state.repository::<Workout>().put(&workout).await {
-                    message.set(Some(format!("The workout could not be saved: {e}")));
+                if let Err(e) = begin(&state, workout, lead).await {
+                    message.set(Some(e));
                     starting.set(false);
-                    return;
                 }
-                let existing = state
-                    .repository::<AppSettings>()
-                    .list()
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .next();
-                let settings = with_last_gym(existing, gym, &state.ids, state.clock.now());
-                let _ = state.repository::<AppSettings>().put(&settings).await;
-                if let Some(person) = lead {
-                    state.set_active_person(Some(person));
-                }
-                state.active_workout.set(Some(id.clone()));
-                state.today_group.set(Vec::new());
-                navigate(Screen::Workout(id));
             });
         }
     };
@@ -492,16 +577,38 @@ pub fn View() -> impl IntoView {
                     }}
                     {move || (!fixed_gym()).then(&gym_section)}
                     <Heading>"Today's group"</Heading>
-                    <Text variant=TextVariant::Caption>
-                        "Swipe a person down to add them, up to take them out. Hold to confirm."
-                    </Text>
-                    <Carousel
-                        items=items
-                        selected=selected
-                        hold_ms=state.hold_time
-                        on_swipe_down=Callback::new(move |i| change_group(i, true))
-                        on_swipe_up=Callback::new(move |i| change_group(i, false))
-                    />
+                    {
+                        let nav_style = state.nav_style;
+                        let hold_time = state.hold_time;
+                        move || {
+                            if nav_style.get() == NavStyle::Bar {
+                                view! {
+                                    <AvatarToggles
+                                        chips=chips
+                                        on=on
+                                        on_toggle=tap_person
+                                        named=true
+                                    />
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <Text variant=TextVariant::Caption>
+                                        "Tap a person to add or take them out, or swipe down or up and hold."
+                                    </Text>
+                                    <Carousel
+                                        items=items
+                                        selected=selected
+                                        hold_ms=hold_time
+                                        on_swipe_down=Callback::new(move |i| change_group(i, true))
+                                        on_swipe_up=Callback::new(move |i| change_group(i, false))
+                                        on_tap=tap_person
+                                    />
+                                }
+                                    .into_any()
+                            }
+                        }
+                    }
                     <MenuGroup>
                         <MenuRow
                             title="People"
