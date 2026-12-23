@@ -2,7 +2,9 @@
 //! functions, no I/O.
 
 use crate::exercise::Exercise;
-use crate::exercise_catalog::{STARTERS, StarterExercise};
+use crate::exercise_catalog::{
+    Hit, STARTERS, StarterExercise, fold, hit, is_named, match_name, own_words,
+};
 use crate::kinds::{ExerciseKind, MachineType};
 use crate::logging::{Set, elapsed_ms};
 use crate::machine::Machine;
@@ -129,13 +131,16 @@ pub enum PickSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickEntry {
     pub name: String,
+    /// The search word the query found it by, when its name does not match.
+    pub also: Option<String>,
     /// The key of the first muscle group.
     pub muscle: Option<String>,
     pub last: Option<LastValue>,
     pub source: PickSource,
 }
 
-/// The entries of one muscle group, by name.
+/// The entries of one muscle group: own ones that are no starter by name, then in the order of
+/// [`STARTERS`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickGroup {
     /// `None` for exercises without a known muscle group.
@@ -153,7 +158,8 @@ pub enum PickList {
         /// All others: built-in groups first, then own groups.
         groups: Vec<PickGroup>,
     },
-    /// With a query: names that start with it, then names that contain it.
+    /// With a query: names that start with it, then names that contain it, then hits in search
+    /// words.
     Found(Vec<PickEntry>),
 }
 
@@ -186,6 +192,7 @@ pub fn pick_list(
             let set = last_set(&e.meta.id);
             let entry = PickEntry {
                 name: e.name.clone(),
+                also: None,
                 muscle: e.muscles.first().cloned(),
                 last: set.map(|s| LastValue {
                     reps: s.reps,
@@ -201,13 +208,11 @@ pub fn pick_list(
             (set.and_then(|s| s.stopped_at), entry)
         })
         .collect();
-    let in_library = |name: &str| {
-        let name = name.to_lowercase();
-        live().any(|e| e.name.trim().to_lowercase() == name)
-    };
-    entries.extend(STARTERS.iter().filter(|s| !in_library(s.name)).map(|s| {
+    let in_library = |starter: &StarterExercise| live().any(|e| is_named(starter, &e.name));
+    entries.extend(STARTERS.iter().filter(|s| !in_library(s)).map(|s| {
         let entry = PickEntry {
             name: s.name.to_string(),
+            also: None,
             muscle: s.muscles.first().map(|m| (*m).to_string()),
             last: None,
             source: PickSource::Starter(s),
@@ -216,15 +221,31 @@ pub fn pick_list(
     }));
     entries.sort_by_key(|(_, e)| e.name.to_lowercase());
 
-    let query = query.trim().to_lowercase();
+    let query = fold(query);
     if !query.is_empty() {
-        let mut found: Vec<PickEntry> = entries
+        let mut found: Vec<(Hit, PickEntry)> = entries
             .into_iter()
-            .map(|(_, e)| e)
-            .filter(|e| e.name.to_lowercase().contains(&query))
+            .filter_map(|(_, mut e)| {
+                let words = match &e.source {
+                    PickSource::Starter(s) => s.also.to_vec(),
+                    PickSource::Own { exercise, .. } => live()
+                        .find(|x| &x.meta.id == exercise)
+                        .map(own_words)
+                        .unwrap_or_default(),
+                };
+                let (at, word) = hit(&query, &e.name, words)?;
+                // A word start inside counts like any other place inside.
+                let at = match at {
+                    Hit::Word => Hit::Inside,
+                    Hit::AlsoWord => Hit::AlsoInside,
+                    at => at,
+                };
+                e.also = word.map(str::to_string);
+                Some((at, e))
+            })
             .collect();
-        found.sort_by_key(|e| !e.name.to_lowercase().starts_with(&query));
-        return PickList::Found(found);
+        found.sort_by_key(|(at, _)| *at);
+        return PickList::Found(found.into_iter().map(|(_, e)| e).collect());
     }
 
     let (mut done, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(at, _)| at.is_some());
@@ -232,6 +253,13 @@ pub fn pick_list(
     let older = done.split_off(done.len().min(RECENT_MAX));
     let mut others: Vec<PickEntry> = older.into_iter().chain(rest).map(|(_, e)| e).collect();
     others.sort_by_key(|e| e.name.to_lowercase());
+    // The place in the starter list; own exercises that are none of them come first. The sort is
+    // stable, so those stay by name.
+    others.sort_by_key(|e| {
+        match_name(&e.name)
+            .and_then(|m| STARTERS.iter().position(|s| s.name == m.name))
+            .map_or(0, |at| at + 1)
+    });
 
     let own = muscles
         .iter()
@@ -276,7 +304,6 @@ fn machine_for<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exercise_catalog::match_name;
     use crate::kinds::Measure;
     use crate::logging::{Load, PrefillInput, prefill};
     use crate::testing::{FixedClock, SeqIdSource};
@@ -373,8 +400,11 @@ mod tests {
         };
         let starters: Vec<&str> = STARTERS
             .iter()
+            .filter(|s| {
+                s.name.to_lowercase().contains("leg")
+                    || s.also.iter().any(|a| a.to_lowercase().contains("leg"))
+            })
             .map(|s| s.name)
-            .filter(|n| n.to_lowercase().contains("leg"))
             .collect();
         let fresh = names(pick("Leg", &[], &[]));
         assert_eq!(fresh.len(), starters.len());
@@ -383,9 +413,59 @@ mod tests {
         assert_eq!(own, fresh);
         // Names that start with the query come before those that only contain it.
         let curls = names(pick("barbell", &[], &[]));
-        assert_eq!(curls, ["Barbell curl", "Barbell row"]);
+        assert_eq!(curls[..2], ["Barbell curl", "Barbell row"]);
         let press = names(pick("row", &[], &[]));
         assert!(press.contains(&"Seated row".to_string()));
+    }
+
+    #[test]
+    fn a_search_word_finds_after_the_names_and_says_so() {
+        let found = |query: &str, own: &[Exercise]| match pick(query, own, &[]) {
+            PickList::Found(entries) => entries,
+            PickList::Browse { .. } => panic!("expected a flat list"),
+        };
+        let presses = found("beinpresse", &[]);
+        assert_eq!(presses[0].name, "Leg press");
+        assert_eq!(presses[0].also.as_deref(), Some("Beinpresse"));
+        assert_eq!(found("adduktoren", &[])[0].name, "Hip adduction");
+        let words: Vec<bool> = found("press", &[])
+            .iter()
+            .map(|e| e.also.is_some())
+            .collect();
+        assert!(words.is_sorted());
+        assert!(words.contains(&false) && words.contains(&true));
+        let mut own = exercise("Leg press");
+        own.name = "Beinpresse".into();
+        let names: Vec<String> = found("presse", &[own.clone()])
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert!(names.contains(&"Beinpresse".to_string()));
+        assert!(!names.contains(&"Leg press".to_string()));
+        assert_eq!(found("leg press", &[own])[0].name, "Leg press calf raise");
+    }
+
+    #[test]
+    fn a_group_lists_own_exercises_and_then_the_starter_order() {
+        let mut own = exercise("Bench press");
+        own.name = "Zercher press".into();
+        let mut picked = exercise("Push-up");
+        picked.meta.id = id("picked");
+        let PickList::Browse { groups, .. } = pick("", &[own, picked], &[]) else {
+            panic!("expected groups");
+        };
+        let chest: Vec<&str> = groups[0].entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            chest[..6],
+            [
+                "Zercher press",
+                "Bench press",
+                "Incline bench press",
+                "Chest press",
+                "Dumbbell fly",
+                "Push-up"
+            ]
+        );
     }
 
     #[test]
@@ -416,6 +496,14 @@ mod tests {
         let others: usize = groups.iter().map(|g| g.entries.len()).sum();
         assert_eq!(others, STARTERS.len() - 3);
         assert_eq!(groups[0].muscle.as_deref(), Some("chest"));
+    }
+
+    #[test]
+    fn hip_adduction_counts_under_adductors() {
+        let adduction = exercise("Hip adduction");
+        let sets = [set("Hip adduction", "me", 10, 8)];
+        let split = crate::trends::muscle_split(&sets, &[adduction]);
+        assert_eq!(split.groups, vec![("adductors".to_string(), 1)]);
     }
 
     #[test]

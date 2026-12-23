@@ -6,7 +6,7 @@
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
-use pumpen_core::exercise_catalog::match_name;
+use pumpen_core::exercise_catalog::{finds, match_name};
 use pumpen_core::kinds::ExerciseKind;
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{BUILTIN, MuscleGroup};
@@ -85,14 +85,13 @@ pub(crate) fn show_filter(count: usize) -> bool {
     count > FILTER_ABOVE
 }
 
-/// The live exercises whose name contains `query`, ignoring case and surrounding spaces. An
-/// empty query keeps all.
+/// The live exercises `query` finds by their name or a search word, see [`finds`]. An empty
+/// query keeps all.
 pub(crate) fn filtered<'a>(exercises: &'a [Exercise], query: &str) -> Vec<&'a Exercise> {
-    let q = query.trim().to_lowercase();
     exercises
         .iter()
         .filter(|e| !e.meta.is_deleted())
-        .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+        .filter(|e| finds(query, e))
         .collect()
 }
 

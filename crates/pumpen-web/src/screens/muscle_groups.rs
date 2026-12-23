@@ -146,9 +146,9 @@ mod tests {
     #[test]
     fn options_are_built_in_then_own() {
         let list = options(&[own("g1", "Neck")]);
-        assert_eq!(list.len(), 13);
+        assert_eq!(list.len(), 14);
         assert_eq!(list[0], ("chest".to_string(), "Chest".to_string()));
-        assert_eq!(list[12], ("g1".to_string(), "Neck".to_string()));
+        assert_eq!(list[13], ("g1".to_string(), "Neck".to_string()));
     }
 
     #[test]

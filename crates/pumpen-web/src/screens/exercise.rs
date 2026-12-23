@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use leptos::prelude::*;
 use pumpen_core::exercise::{Exercise, MUSCLES_MAX};
-use pumpen_core::exercise_catalog::{StarterExercise, suggest};
+use pumpen_core::exercise_catalog::{StarterExercise, found_by, suggest};
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::Set as LoggedSet;
@@ -806,9 +806,11 @@ pub fn New() -> impl IntoView {
                                             ),
                                             kind_text(s.kind).to_lowercase(),
                                         );
+                                        let also = found_by(&name.get(), s).unwrap_or_default();
                                         view! {
                                             <MenuRow
                                                 title=s.name
+                                                detail=also
                                                 value=Signal::stored(detail)
                                                 chevron=false
                                                 on_press=Callback::new(move |()| pick.run(s))
