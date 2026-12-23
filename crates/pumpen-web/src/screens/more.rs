@@ -33,6 +33,7 @@ pub fn View() -> impl IntoView {
     let exercises = RwSignal::new(String::new());
     let machines = RwSignal::new(String::new());
     let gyms = RwSignal::new(String::new());
+    let gym_name = RwSignal::new(String::new());
     let people = RwSignal::new(String::new());
     let single_gym = state.single_gym;
     set_next_gym(None);
@@ -49,6 +50,10 @@ pub fn View() -> impl IntoView {
         }
         if let Ok(list) = state.repository::<Gym>().list().await {
             gyms.try_set(count_text(list.len(), "gym", "gyms"));
+            let single = single_gym.get_untracked();
+            if let Some(gym) = list.iter().find(|g| Some(&g.meta.id) == single.as_ref()) {
+                gym_name.try_set(gym.name.clone());
+            }
         }
         if let Ok(list) = state.people().list().await {
             people.try_set(count_text(list.len(), "person", "people"));
@@ -74,10 +79,10 @@ pub fn View() -> impl IntoView {
                     {row("Exercises", IconName::Plates, exercises, Screen::Exercises)}
                     {row("Machines", IconName::Scan, machines, Screen::Machines(None))}
                     {move || {
-                        single_gym
-                            .get()
-                            .is_none()
-                            .then(|| row("Gyms", IconName::Pin, gyms, Screen::Gyms))
+                        match single_gym.get() {
+                            Some(id) => row("Gym", IconName::Pin, gym_name, Screen::Gym(id)),
+                            None => row("Gyms", IconName::Pin, gyms, Screen::Gyms),
+                        }
                     }}
                     {row("People", IconName::Person, people, Screen::People)}
                 </MenuGroup>

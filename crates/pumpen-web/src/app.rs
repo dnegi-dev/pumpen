@@ -124,7 +124,10 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
         <Toast message=nav.toast_message() />
         {move || {
             // Rebuilt on every screen change, so a bar never outlives the screen it shows.
-            if let Some(tab) = current.with(|s| s.tab()) {
+            if current.with(|s| *s == Screen::FirstStart) {
+                // One screen with its own buttons and nothing to go back to.
+                ().into_any()
+            } else if let Some(tab) = current.with(|s| s.tab()) {
                 // The root screens have the tab bar, in every navigation style (ADR 0013).
                 view! {
                     <TabBar
