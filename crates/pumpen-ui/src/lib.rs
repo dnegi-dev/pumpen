@@ -17,6 +17,7 @@ pub mod input;
 pub mod layout;
 pub mod menu;
 pub mod motion;
+pub mod reorder;
 pub mod sheet;
 pub mod style;
 pub mod swipe_row;

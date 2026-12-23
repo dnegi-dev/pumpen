@@ -27,6 +27,7 @@ use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, Stepper, TextField};
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::reorder::{ReorderItem, ReorderList, ReorderRow};
 use pumpen_ui::sheet::Sheet;
 use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text};
@@ -506,12 +507,19 @@ pub fn View() -> impl IntoView {
             }
         }
     };
-    let rows = move || {
+    // How the list looks: without rows, with one, or with rows to reorder.
+    let shape = Memo::new(move |_| editor.plan(|p| p.steps.len().min(2)));
+    let clock = state.clock;
+    let reorder = Callback::new(move |(from, to): (usize, usize)| {
+        commit_typing();
+        editor.change(|p| {
+            let _ = move_step(p, from, to, &clock);
+        });
+    });
+    let step_rows = move || {
         let steps = editor.plan(|p| p.steps.clone());
-        if steps.is_empty() {
-            return view! { <Text>"Add the exercises of this plan."</Text> }.into_any();
-        }
-        let rows = editor.library.with(|l| {
+        let many = steps.len() > 1;
+        editor.library.with(|l| {
             steps
                 .iter()
                 .enumerate()
@@ -519,19 +527,35 @@ pub fn View() -> impl IntoView {
                     let title = l.name(&step.exercise);
                     let value = target_text(step, l.measure(&step.exercise));
                     view! {
-                        <SwipeRow label="Remove" on_swipe=Callback::new(move |()| removing.set(Some(i)))>
-                            <MenuRow
-                                title=title
-                                value=Signal::stored(value)
-                                on_press=Callback::new(move |()| editing.set(Some(i)))
-                            />
-                        </SwipeRow>
+                        <ReorderItem>
+                            <SwipeRow label="Remove" on_swipe=Callback::new(move |()| removing.set(Some(i)))>
+                                <ReorderRow label=title.clone() handle=many>
+                                    <MenuRow
+                                        title=title
+                                        value=Signal::stored(value)
+                                        chevron={!many}
+                                        on_press=Callback::new(move |()| editing.set(Some(i)))
+                                    />
+                                </ReorderRow>
+                            </SwipeRow>
+                        </ReorderItem>
                     }
                 })
                 .collect_view()
-        });
-        view! { <MenuGroup footer="Tap an exercise to set its targets.">{rows}</MenuGroup> }
-            .into_any()
+        })
+    };
+    let rows = move || {
+        let footer = match shape.get() {
+            0 => return view! { <Text>"Add the exercises of this plan."</Text> }.into_any(),
+            1 => "Tap an exercise to set its targets.",
+            _ => "Drag \u{2261} to change the order. Tap an exercise to set its targets.",
+        };
+        view! {
+            <MenuGroup footer=footer>
+                <ReorderList on_move=reorder>{step_rows}</ReorderList>
+            </MenuGroup>
+        }
+        .into_any()
     };
     let type_value = Signal::derive(move || {
         let key = editor.plan(|p| p.workout_type.clone());
