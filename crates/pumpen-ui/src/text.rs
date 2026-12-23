@@ -91,6 +91,10 @@ h1.pu-heading {
   color: var(--pu-danger-fg);
   box-shadow: var(--pu-shadow-1);
 }
+.pu-button-large {
+  min-height: 3.75rem;
+  font-weight: 700;
+}
 .pu-button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -243,18 +247,21 @@ impl ButtonVariant {
     }
 }
 
-/// A button at least 48 CSS px high. `on_press` runs on a tap, unless the button is disabled.
+/// A button at least 48 CSS px high, or 60 px and bold with `large`. `on_press` runs on a tap,
+/// unless the button is disabled.
 #[component]
 pub fn Button(
     #[prop(into)] label: String,
     on_press: Callback<()>,
     #[prop(optional)] variant: ButtonVariant,
     #[prop(into, optional)] disabled: Signal<bool>,
+    #[prop(optional)] large: bool,
 ) -> impl IntoView {
     view! {
         <button
             type="button"
             class=variant.class()
+            class:pu-button-large=large
             disabled=move || disabled.get()
             on:click=move |_| on_press.run(())
         >
@@ -323,5 +330,18 @@ mod css_tests {
         assert!(trailing.contains("flex-wrap: wrap"));
         assert!(trailing.contains("margin-left: auto"));
         assert!(CSS.contains(".pu-list-trailing > .pu-row {"));
+    }
+
+    #[test]
+    fn large_buttons_are_60_px_high_and_bold() {
+        let rule = CSS
+            .split(".pu-button-large {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(rule.contains("min-height: 3.75rem"));
+        assert!(rule.contains("font-weight: 700"));
     }
 }

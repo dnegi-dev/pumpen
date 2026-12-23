@@ -39,4 +39,9 @@ All in `pumpen-ui`, no domain words, CSS in the module's `CSS` constant. New mod
 
 ## Deviations
 
-none
+- `ButtonVariant::Tonal` existed already; only the `large` size is new.
+- The light `--pu-reward` is `#805300`, a little darker than the prototype's amber.
+- A sheet lies above the bar and the magic button but below the toast, so that a toast raised from inside a sheet is seen.
+- `Sheet` ignores Escape while a `Dialog` lies above it.
+- Tabs that do not fit side by side wrap to a second row (seen only with 5 tabs at 200 %).
+- A done day of `WeekStrip` shows the check mark in place of its number, as in the prototype.

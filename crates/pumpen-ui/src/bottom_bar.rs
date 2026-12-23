@@ -50,7 +50,7 @@ fn reserve_value(height: i32) -> String {
 
 /// Keeps `--pu-bar-reserve` on the root element equal to the real height of `bar`, also while
 /// the bar wraps. Returns the observer and its callback; the property is removed on cleanup.
-fn watch_height(
+pub(crate) fn watch_height(
     bar: web_sys::HtmlElement,
 ) -> Option<(web_sys::ResizeObserver, Closure<dyn FnMut()>)> {
     let root = web_sys::window()?.document()?.document_element()?;
@@ -66,6 +66,37 @@ fn watch_height(
     let resize = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()).ok()?;
     resize.observe(&observed);
     Some((resize, callback))
+}
+
+/// Reports the height of the panel behind `node` as `--pu-bar-reserve` while it is mounted.
+pub(crate) fn reserve_height<E>(node: NodeRef<E>)
+where
+    E: leptos::html::ElementType + 'static,
+    E::Output: Clone + Into<web_sys::HtmlElement> + JsCast + 'static,
+{
+    let watch = StoredValue::<
+        Option<(web_sys::ResizeObserver, Closure<dyn FnMut()>)>,
+        LocalStorage,
+    >::new_local(None);
+    Effect::new(move |_| {
+        if let Some(el) = node.get() {
+            watch.set_value(watch_height(el.into()));
+        }
+    });
+    on_cleanup(move || {
+        watch.try_with_value(|w| {
+            if let Some((resize, _)) = w {
+                resize.disconnect();
+            }
+        });
+        if let Some(root) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = root.style().remove_property("--pu-bar-reserve");
+        }
+    });
 }
 
 /// One button of a `BottomBar`.
@@ -119,30 +150,7 @@ pub fn BottomBar(
     #[prop(into)] next: Signal<Option<BarAction>>,
 ) -> impl IntoView {
     let node = NodeRef::<leptos::html::Nav>::new();
-    let watch = StoredValue::<
-        Option<(web_sys::ResizeObserver, Closure<dyn FnMut()>)>,
-        LocalStorage,
-    >::new_local(None);
-    Effect::new(move |_| {
-        if let Some(el) = node.get() {
-            let html: &web_sys::HtmlElement = &el;
-            watch.set_value(watch_height(html.clone()));
-        }
-    });
-    on_cleanup(move || {
-        watch.try_with_value(|w| {
-            if let Some((resize, _)) = w {
-                resize.disconnect();
-            }
-        });
-        if let Some(root) = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.document_element())
-            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
-        {
-            let _ = root.style().remove_property("--pu-bar-reserve");
-        }
-    });
+    reserve_height(node);
     view! {
         <nav class="pu-bar" node_ref=node>
             <div class="pu-bar-slot">

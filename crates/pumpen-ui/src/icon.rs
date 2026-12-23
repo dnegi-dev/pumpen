@@ -141,6 +141,18 @@ pub enum IconName {
     Plates,
     /// A map pin.
     Pin,
+    /// A house.
+    Home,
+    /// Bars on two axes.
+    Chart,
+    /// Three dots in a row.
+    More,
+    /// A head and shoulders.
+    Person,
+    /// A five-pointed star.
+    Star,
+    /// An arrow that turns back.
+    Undo,
 }
 
 impl IconName {
@@ -176,6 +188,16 @@ impl IconName {
             IconName::Pin => {
                 "M12 21s-6-5.3-6-10.5a6 6 0 0 1 12 0C18 15.7 12 21 12 21zM12 12.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"
             }
+            IconName::Home => "M3 11l9-7 9 7M5.5 10v10h13V10M10 20v-6h4v6",
+            IconName::Chart => "M4 4v16h16M8 16v-4M12.5 16V8M17 16v-6",
+            IconName::More => {
+                "M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"
+            }
+            IconName::Person => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0",
+            IconName::Star => {
+                "M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"
+            }
+            IconName::Undo => "M9 5l-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-3",
             IconName::Plates => {
                 "M4 7c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 7v5c0 1.1 3.6 2 8 2s8-.9 8-2V7M4 12v5c0 1.1 3.6 2 8 2s8-.9 8-2v-5"
             }
@@ -272,7 +294,7 @@ pub fn Tile(
 mod tests {
     use super::{CSS, IconName};
 
-    const ALL: [IconName; 20] = [
+    const ALL: [IconName; 26] = [
         IconName::Dumbbell,
         IconName::Scan,
         IconName::List,
@@ -293,6 +315,12 @@ mod tests {
         IconName::Info,
         IconName::Plates,
         IconName::Pin,
+        IconName::Home,
+        IconName::Chart,
+        IconName::More,
+        IconName::Person,
+        IconName::Star,
+        IconName::Undo,
     ];
 
     #[test]
