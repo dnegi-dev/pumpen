@@ -39,4 +39,12 @@ The first start has five steps (welcome, person, another person, same gym, gym n
 
 ## Deviations
 
-none
+- The exercise list of #305 was not merged: "Start training" opens the empty workout of today,
+  where "Add exercise" leads to the add options. Criterion 1 is met in full only with #305.
+- On a phone that already has a gym (data without a person), no "My gym" is made; a single gym
+  becomes the single one, with several the setting stays.
+- The first start has no tap bar, in any style: its buttons are on the page and there is nothing
+  to go back to.
+- The gym screen had no address search. It is now in its "Location" dialog, with the hint and the
+  link to the privacy notice.
+- "The single place that renames" the gym: the name field under Settings > Gym is removed.

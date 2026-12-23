@@ -7,6 +7,7 @@
 use leptos::prelude::*;
 use pumpen_core::adapt::{Fit, fit_plan};
 use pumpen_core::exercise::Exercise;
+use pumpen_core::geocode::{GeocodeError, may_request};
 use pumpen_core::gym::{self, GeoPoint, Gym, confirm_position};
 use pumpen_core::machine::Machine;
 use pumpen_core::person::validate_name;
@@ -18,12 +19,12 @@ use pumpen_ui::icon::IconName;
 use pumpen_ui::input::TextField;
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
-use pumpen_ui::text::{ButtonVariant, Heading, PageTitle, Text, TextVariant};
+use pumpen_ui::text::{Button, ButtonVariant, Heading, PageTitle, Text, TextVariant};
 
 use super::gyms::{FIX_TIMEOUT_MS, machines_text};
 use super::identify::set_next_gym;
 use crate::nav::{Nav, Screen, back, navigate, show_toast};
-use crate::platform::geo;
+use crate::platform::{geo, geocode};
 use crate::state::AppState;
 
 /// How many steps of a plan have an exercise that is not here.
@@ -89,6 +90,15 @@ fn gym_id() -> Option<RecordId> {
     })
 }
 
+/// Why the address search did not give a position.
+fn search_failed_text(error: &GeocodeError) -> String {
+    match error {
+        GeocodeError::Offline => "No connection. Try again later.".to_string(),
+        GeocodeError::Timeout => "The search took too long. Try again later.".to_string(),
+        other => format!("The address search failed: {other}."),
+    }
+}
+
 /// The hub of one gym.
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
@@ -107,6 +117,10 @@ pub fn View() -> impl IntoView {
     let name_error = RwSignal::new(String::new());
     let locating = RwSignal::new(false);
     let locating_busy = RwSignal::new(false);
+    let address = RwSignal::new(String::new());
+    let found_text = RwSignal::new(None::<String>);
+    // Start of the last address request in ms, for the one-per-second limit.
+    let last_lookup = RwSignal::new(None::<u64>);
     let fits_open = RwSignal::new(false);
     let removing = RwSignal::new(false);
     {
@@ -210,6 +224,39 @@ pub fn View() -> impl IntoView {
                 }
             }
             locating_busy.try_set(false);
+        });
+    });
+    let clock = state.clock;
+    // One address search per tap, at most one per second. Nothing is sent while typing.
+    let find_position = Callback::new(move |()| {
+        let typed = address.get_untracked().trim().to_string();
+        if typed.is_empty() {
+            found_text.set(Some("Type an address first.".to_string()));
+            return;
+        }
+        let now = js_sys::Date::now() as u64;
+        if !may_request(last_lookup.get_untracked(), now) {
+            return;
+        }
+        let Some(mut g) = current.get_untracked() else {
+            return;
+        };
+        last_lookup.set(Some(now));
+        found_text.set(None);
+        wasm_bindgen_futures::spawn_local(async move {
+            match geocode::find_position(&typed).await {
+                Ok(Some(point)) => {
+                    confirm_position(&mut g, point, clock.now());
+                    locating.try_set(false);
+                    save.run((g, "Location saved"));
+                }
+                Ok(None) => {
+                    found_text.try_set(Some("Nothing found, try a more exact address".to_string()));
+                }
+                Err(e) => {
+                    found_text.try_set(Some(search_failed_text(&e)));
+                }
+            }
         });
     });
     let clear_position = Callback::new(move |()| {
@@ -403,9 +450,29 @@ pub fn View() -> impl IntoView {
                     actions
                 }
             >
-                <Text>
-                    "pumpen picks this gym when you start a workout nearby. The position stays on this phone."
-                </Text>
+                <Stack gap=Gap::Small>
+                    <Text>
+                        "pumpen picks this gym when you start a workout nearby. The position stays on this phone."
+                    </Text>
+                    <TextField
+                        label="Address or place"
+                        value=address
+                        on_input=Callback::new(move |v: String| {
+                            found_text.set(None);
+                            address.set(v);
+                        })
+                        inputmode="search"
+                        enterkeyhint="search"
+                    />
+                    <Button label="Find position" variant=ButtonVariant::Tonal on_press=find_position />
+                    <Text variant=TextVariant::Caption>"Sends this address to OpenStreetMap."</Text>
+                    <Button
+                        label="Privacy notice"
+                        variant=ButtonVariant::Plain
+                        on_press=Callback::new(|()| navigate(Screen::Privacy))
+                    />
+                    {move || found_text.get().map(|text| view! { <Text>{text}</Text> })}
+                </Stack>
             </Dialog>
         </Show>
         <Show when=move || fits_open.get()>
