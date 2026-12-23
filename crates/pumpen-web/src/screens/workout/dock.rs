@@ -114,9 +114,6 @@ impl Ctx {
             view! { {message} {timer} }
         });
         let fields = self.fields();
-        if self.state.nav_style.get_untracked() != NavStyle::Bar {
-            return view! { <Dock top=top>{fields}</Dock> }.into_any();
-        }
         let c = self.clone();
         let side = ViewFn::from(move || {
             let c = c.clone();
@@ -136,6 +133,10 @@ impl Ctx {
                 })
             }
         });
+        // The magic button does what the main button does, and lies where that would be.
+        if self.state.nav_style.get_untracked() != NavStyle::Bar {
+            return view! { <Dock top=top side=side floating=true>{fields}</Dock> }.into_any();
+        }
         let c = self.clone();
         let label = Memo::new(move |_| {
             let main = c.main_now(true);

@@ -331,7 +331,7 @@ pub fn View() -> impl IntoView {
             <Stack>
                 <Row justify=Justify::Between>
                     <Button
-                        label="\u{2039} Today"
+                        label="\u{2039}\u{a0}Today"
                         variant=ButtonVariant::Plain
                         on_press=Callback::new(|()| back_home())
                     />
@@ -503,20 +503,9 @@ impl Ctx {
         if !snap.data.workout.is_running() {
             return view! { <Text>"This workout is finished."</Text> }.into_any();
         }
-        // In the magic button styles the exercises open from the page, not from the dock.
-        let exercises = (self.state.nav_style.get_untracked() != NavStyle::Bar).then(|| {
-            let this = self.clone();
-            view! {
-                <Button
-                    label="Exercises"
-                    variant=ButtonVariant::Plain
-                    on_press=Callback::new(move |()| this.open_sheet())
-                />
-            }
-        });
         if !snap.active {
             let text = format!("{} is not in the workout.", snap.person.name);
-            return view! { <Stack><Text>{text}</Text>{exercises}</Stack> }.into_any();
+            return view! { <Text>{text}</Text> }.into_any();
         }
         let Some(step) = snap.step.clone() else {
             let empty = snap.data.workout.steps.is_empty();
@@ -542,8 +531,7 @@ impl Ctx {
                     />
                 }
             });
-            let exercises = (!empty).then_some(exercises);
-            return view! { <Stack><Text>{text}</Text>{add}{exercises}</Stack> }.into_any();
+            return view! { <Stack><Text>{text}</Text>{add}</Stack> }.into_any();
         };
         let name = exercise_name(&snap.data, &step.exercise);
         let person = snap.person.meta.id.clone();
@@ -627,7 +615,6 @@ impl Ctx {
                 {rows}
                 {more}
                 {options}
-                {exercises}
             </Stack>
         }
         .into_any()
