@@ -256,6 +256,10 @@ pub fn Button(
     #[prop(optional)] variant: ButtonVariant,
     #[prop(into, optional)] disabled: Signal<bool>,
     #[prop(optional)] large: bool,
+    /// A label that changes while the button is shown; it is used in place of `label` and the
+    /// button stays the same element.
+    #[prop(optional)]
+    live: Option<Signal<String>>,
 ) -> impl IntoView {
     view! {
         <button
@@ -265,7 +269,7 @@ pub fn Button(
             disabled=move || disabled.get()
             on:click=move |_| on_press.run(())
         >
-            {label}
+            {move || live.map_or_else(|| label.clone(), |l| l.get())}
         </button>
     }
 }

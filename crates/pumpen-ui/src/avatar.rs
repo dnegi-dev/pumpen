@@ -187,12 +187,16 @@ pub fn PersonChips(
     #[prop(into)] selected: Signal<Option<usize>>,
     on_select: Callback<usize>,
 ) -> impl IntoView {
+    // Only the number of chips decides what is built; a caption that counts down changes in
+    // place, so a tap is never lost to a rebuilt button.
+    let count = Memo::new(move |_| chips.with(Vec::len));
     let items = move || {
-        chips
-            .get()
-            .into_iter()
-            .enumerate()
-            .map(|(i, chip)| {
+        (0..count.get())
+            .map(|i| {
+                let chip = Memo::new(move |_| chips.with(|c| c.get(i).cloned().unwrap_or_default()));
+                let look = Memo::new(move |_| {
+                    chip.with(|c| (c.image.clone(), c.initials.clone(), c.color.clone()))
+                });
                 let is_selected = move || selected.get() == Some(i);
                 view! {
                     <button
@@ -203,10 +207,15 @@ pub fn PersonChips(
                         on:click=move |_| on_select.run(i)
                     >
                         <span aria-hidden="true">
-                            <Avatar image=chip.image initials=chip.initials color=chip.color />
+                            {move || {
+                                let (image, initials, color) = look.get();
+                                view! { <Avatar image=image initials=initials color=color /> }
+                            }}
                         </span>
-                        <span class="pu-avatar-chip-name">{chip.name}</span>
-                        <span class="pu-avatar-chip-caption">{chip.caption}</span>
+                        <span class="pu-avatar-chip-name">{move || chip.with(|c| c.name.clone())}</span>
+                        <span class="pu-avatar-chip-caption">
+                            {move || chip.with(|c| c.caption.clone())}
+                        </span>
                     </button>
                 }
             })
