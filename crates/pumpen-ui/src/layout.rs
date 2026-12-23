@@ -158,6 +158,10 @@ html, body {
   display: flex;
   min-width: 0;
 }
+/* A button beside other things keeps its longest word inside. */
+.pu-row > .pu-button {
+  min-width: min-content;
+}
 .pu-stack {
   flex-direction: column;
 }
