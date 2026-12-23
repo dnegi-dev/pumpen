@@ -1,4 +1,4 @@
-//! Avatar: a round image, or initials on a color. Generic, no domain words (ADR 0010).
+//! Avatar: a round image, or initials on a color, and a row of avatars to pick from. Generic, no domain words (ADR 0010).
 
 use leptos::prelude::*;
 
@@ -26,6 +26,58 @@ pub const CSS: &str = r##"
 .pu-avatar-dimmed {
   filter: grayscale(1);
   opacity: 0.45;
+}
+.pu-avatar-chips {
+  display: flex;
+  gap: var(--pu-space-2);
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: var(--pu-space-1);
+}
+.pu-avatar-chip {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--pu-space-1);
+  min-width: max(48px, 4rem);
+  max-width: 9rem;
+  padding: var(--pu-space-1);
+  border: 0;
+  border-radius: var(--pu-radius-m);
+  background: transparent;
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pu-avatar-chip .pu-avatar {
+  margin: var(--pu-space-1);
+}
+.pu-avatar-chip-selected .pu-avatar {
+  box-shadow: 0 0 0 2px var(--pu-bg), 0 0 0 5px var(--pu-accent-text);
+}
+.pu-avatar-chip-selected {
+  font-weight: 700;
+}
+.pu-avatar-chip:focus-visible {
+  outline: 3px solid var(--pu-accent);
+  outline-offset: -3px;
+}
+.pu-avatar-chip-name, .pu-avatar-chip-caption {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pu-avatar-chip-caption {
+  font-weight: 400;
+  color: var(--pu-muted);
 }
 .pu-avatar-img {
   width: 100%;
@@ -77,5 +129,62 @@ pub fn Avatar(
         <div class=class class:pu-avatar-dimmed=dimmed style=style>
             {content}
         </div>
+    }
+}
+
+/// One entry of `PersonChips`: an avatar with a `name` and a quiet `caption` below.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AvatarChip {
+    pub name: String,
+    pub caption: String,
+    pub initials: String,
+    pub color: String,
+    pub image: Option<String>,
+}
+
+/// A row of avatars to tap; the `selected` one has a ring. It scrolls sideways when it is full.
+#[component]
+pub fn PersonChips(
+    #[prop(into)] chips: Signal<Vec<AvatarChip>>,
+    #[prop(into)] selected: Signal<Option<usize>>,
+    on_select: Callback<usize>,
+) -> impl IntoView {
+    let items = move || {
+        chips
+            .get()
+            .into_iter()
+            .enumerate()
+            .map(|(i, chip)| {
+                let is_selected = move || selected.get() == Some(i);
+                view! {
+                    <button
+                        type="button"
+                        class="pu-avatar-chip"
+                        class:pu-avatar-chip-selected=is_selected
+                        aria-pressed=move || is_selected().to_string()
+                        on:click=move |_| on_select.run(i)
+                    >
+                        <span aria-hidden="true">
+                            <Avatar image=chip.image initials=chip.initials color=chip.color />
+                        </span>
+                        <span class="pu-avatar-chip-name">{chip.name}</span>
+                        <span class="pu-avatar-chip-caption">{chip.caption}</span>
+                    </button>
+                }
+            })
+            .collect_view()
+    };
+    view! { <div class="pu-avatar-chips">{items}</div> }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CSS;
+
+    #[test]
+    fn chips_scroll_sideways_and_mark_the_selected_one() {
+        assert!(CSS.contains("overflow-x: auto"));
+        assert!(CSS.contains(".pu-avatar-chip-selected .pu-avatar"));
+        assert!(CSS.contains("min-width: max(48px"));
     }
 }

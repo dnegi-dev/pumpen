@@ -148,10 +148,10 @@ html, body {
   bottom: var(--pu-bottom-reserve);
   background: linear-gradient(to top, var(--pu-bg), transparent);
 }
-:root:has(.pu-bar, .pu-tabbar) {
+:root:has(.pu-bar, .pu-tabbar, .pu-dock) {
   --pu-bottom-reserve: var(--pu-bar-reserve);
 }
-:root:has(.pu-bar, .pu-tabbar) .pu-page {
+:root:has(.pu-bar, .pu-tabbar, .pu-dock) .pu-page {
   padding-bottom: calc(var(--pu-pad) + var(--pu-bar-reserve));
 }
 .pu-stack, .pu-row {
@@ -592,6 +592,7 @@ mod tests {
             crate::badge::CSS,
             crate::tab_bar::CSS,
             crate::sheet::CSS,
+            crate::dock::CSS,
             crate::display::CSS,
         ];
         for css in modules {

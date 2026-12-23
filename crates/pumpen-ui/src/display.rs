@@ -168,6 +168,90 @@ button.pu-cal-cell:focus-visible {
     color: var(--pu-muted);
   }
 }
+.pu-setlist {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pu-fg);
+}
+.pu-setlist > li + li {
+  box-shadow: 0 -1px 0 var(--pu-border);
+}
+.pu-setrow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--pu-gap-s) var(--pu-space-3);
+  width: 100%;
+  min-height: var(--pu-touch);
+  margin: 0;
+  padding: var(--pu-space-2);
+  border: 0;
+  border-radius: var(--pu-radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--pu-text-body);
+  line-height: var(--pu-leading-body);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+button.pu-setrow {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button.pu-setrow:active {
+  background: var(--pu-accent-tint);
+}
+button.pu-setrow:focus-visible {
+  outline: 3px solid var(--pu-accent);
+  outline-offset: -3px;
+}
+.pu-setrow-mark {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--pu-outline);
+  border-radius: 50%;
+  font-size: var(--pu-text-caption);
+  line-height: 1;
+}
+.pu-setrow-done .pu-setrow-mark {
+  border-color: var(--pu-success);
+  background: var(--pu-success);
+  color: var(--pu-success-fg);
+  font-weight: 700;
+}
+.pu-setrow-current .pu-setrow-mark {
+  border: 3px solid var(--pu-accent-text);
+  color: var(--pu-accent-text);
+  font-weight: 700;
+}
+.pu-setrow-current {
+  font-weight: 700;
+}
+.pu-setrow-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 var(--pu-space-3);
+  min-width: 0;
+}
+.pu-setrow-detail {
+  margin-left: auto;
+  font-size: var(--pu-text-caption);
+  font-weight: 400;
+  color: var(--pu-muted);
+}
 .pu-week {
   container-type: inline-size;
   display: grid;
@@ -330,6 +414,97 @@ pub fn WeekStrip(
             {items}
         </div>
     }
+}
+
+/// The mark at the start of a `SetList` row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SetMark {
+    /// Filled, with a check mark.
+    Done,
+    /// The one in progress: a thick ring.
+    Current,
+    /// Not reached yet.
+    #[default]
+    Open,
+}
+
+impl SetMark {
+    fn class(self) -> &'static str {
+        match self {
+            SetMark::Done => "pu-setrow pu-setrow-done",
+            SetMark::Current => "pu-setrow pu-setrow-current",
+            SetMark::Open => "pu-setrow pu-setrow-open",
+        }
+    }
+
+    /// What the mark shows: a check mark, or the row's number counted from 1.
+    fn glyph(self, index: usize) -> String {
+        match self {
+            SetMark::Done => "\u{2713}".to_string(),
+            _ => (index + 1).to_string(),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            SetMark::Done => "Done",
+            SetMark::Current => "Current",
+            SetMark::Open => "Open",
+        }
+    }
+}
+
+/// One row of a `SetList`: the main `text` and a quiet `detail` on the right. With `on_press`
+/// the whole row is a button.
+#[derive(Clone, Debug, Default)]
+pub struct SetRow {
+    pub mark: SetMark,
+    pub text: String,
+    pub detail: String,
+    pub on_press: Option<Callback<()>>,
+}
+
+/// Numbered rows of steps with what is done, current and open.
+#[component]
+pub fn SetList(#[prop(into)] rows: Signal<Vec<SetRow>>) -> impl IntoView {
+    let items = move || {
+        rows.get()
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let mark = row.mark;
+                let current = (mark == SetMark::Current).then_some("step");
+                let content = view! {
+                    <span class="pu-setrow-mark" role="img" aria-label=mark.name()>
+                        {mark.glyph(index)}
+                    </span>
+                    <span class="pu-setrow-text">
+                        <span>{row.text}</span>
+                        <span class="pu-setrow-detail">{row.detail}</span>
+                    </span>
+                };
+                let line = match row.on_press {
+                    Some(on_press) => view! {
+                        <button
+                            type="button"
+                            class=mark.class()
+                            aria-current=current
+                            on:click=move |_| on_press.run(())
+                        >
+                            {content}
+                        </button>
+                    }
+                    .into_any(),
+                    None => view! {
+                        <div class=mark.class() aria-current=current>{content}</div>
+                    }
+                    .into_any(),
+                };
+                view! { <li>{line}</li> }
+            })
+            .collect_view()
+    };
+    view! { <ul class="pu-setlist">{items}</ul> }
 }
 
 /// Days per row of a `CalendarGrid`.
@@ -618,5 +793,14 @@ mod tests {
         let both = week_day_class(&day(true, true));
         assert!(both.contains("pu-week-done") && both.contains("pu-week-today"));
         assert!(CSS.contains("repeat(7, minmax(0, 1fr))"));
+    }
+
+    #[test]
+    fn set_marks_show_a_check_or_the_number() {
+        assert_eq!(SetMark::Done.glyph(0), "\u{2713}");
+        assert_eq!(SetMark::Current.glyph(1), "2");
+        assert_eq!(SetMark::Open.glyph(2), "3");
+        assert!(SetMark::Done.class().contains("pu-setrow-done"));
+        assert!(CSS.contains(".pu-setrow {"));
     }
 }

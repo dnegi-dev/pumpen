@@ -34,6 +34,7 @@ pub fn stylesheet() -> String {
     css.push_str(crate::badge::CSS);
     css.push_str(crate::tab_bar::CSS);
     css.push_str(crate::sheet::CSS);
+    css.push_str(crate::dock::CSS);
     css
 }
 
