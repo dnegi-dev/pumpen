@@ -205,6 +205,43 @@ pub fn stop_set(set: &mut Set, measure: Measure, clock: &dyn Clock) -> Result<()
     Ok(())
 }
 
+/// What was done in a set that is logged after the fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SetValues {
+    pub reps: Option<u32>,
+    pub load: Option<Load>,
+    /// How long it took, only for [`Measure::Duration`].
+    pub length_ms: i64,
+}
+
+/// Logs a finished set in one call, like [`start_set`], [`update_values`] and [`stop_set`].
+/// It starts and stops now; a set measured by `Duration` starts `length_ms` earlier.
+#[allow(clippy::too_many_arguments)]
+pub fn log_set_now(
+    workout: &Workout,
+    person: &RecordId,
+    step: &RecordId,
+    exercise: &RecordId,
+    machine: Option<RecordId>,
+    snapshot: SettingSnapshot,
+    measure: Measure,
+    values: SetValues,
+    sets: &[Set],
+    ids: &dyn IdSource,
+    clock: &dyn Clock,
+) -> Result<Set, LogError> {
+    let mut set = start_set(
+        workout, person, step, exercise, machine, snapshot, sets, ids, clock,
+    )?;
+    update_values(&mut set, measure, values.reps, values.load, clock)?;
+    stop_set(&mut set, measure, clock)?;
+    if measure == Measure::Duration {
+        let length = values.length_ms.max(0);
+        set.started_at = Timestamp(set.started_at.0.saturating_sub(length));
+    }
+    Ok(set)
+}
+
 /// The first step of the workout that has no live set and no live skip of the person.
 pub fn current_step<'a>(
     workout: &'a Workout,
@@ -691,6 +728,31 @@ pub enum Suggestions {
     Hide,
 }
 
+/// How a set is logged during a workout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetLogging {
+    /// One tap logs a finished set.
+    #[default]
+    OneTap,
+    /// A tap starts the set and another stops it.
+    StartStop,
+}
+
+/// The weekly goal of new and older settings.
+pub const DEFAULT_WEEKLY_GOAL: u8 = 2;
+/// The highest weekly goal: every day.
+pub const MAX_WEEKLY_GOAL: u8 = 7;
+
+fn default_weekly_goal() -> u8 {
+    DEFAULT_WEEKLY_GOAL
+}
+
+fn weekly_goal_up_to_max<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let goal = u64::deserialize(d)?;
+    Ok(goal.min(u64::from(MAX_WEEKLY_GOAL)) as u8)
+}
+
 /// The one phone-wide record: who is active after a set, and backup bookkeeping.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -724,6 +786,14 @@ pub struct AppSettings {
     pub screen: WorkoutScreen,
     #[serde(default)]
     pub suggestions: Suggestions,
+    /// Trained days per week to aim for, 0 (off) to [`MAX_WEEKLY_GOAL`].
+    #[serde(
+        default = "default_weekly_goal",
+        deserialize_with = "weekly_goal_up_to_max"
+    )]
+    pub weekly_goal: u8,
+    #[serde(default)]
+    pub set_logging: SetLogging,
 }
 
 impl Record for AppSettings {
@@ -756,6 +826,8 @@ impl AppSettings {
             rest_sound: RestSound::default(),
             screen: WorkoutScreen::default(),
             suggestions: Suggestions::default(),
+            weekly_goal: DEFAULT_WEEKLY_GOAL,
+            set_logging: SetLogging::default(),
         }
     }
 }
@@ -1520,5 +1592,71 @@ mod tests {
         );
         let new = AppSettings::new(&SeqIdSource::new(), &FixedClock::new(Timestamp(1)));
         assert_eq!(new.rest_sound, RestSound::Off);
+    }
+
+    #[test]
+    fn settings_saved_before_the_goal_get_the_defaults() {
+        let old: AppSettings = serde_json::from_str(r#"{"id":"x","updated_at":1}"#).unwrap();
+        assert_eq!((old.weekly_goal, old.set_logging), (2, SetLogging::OneTap));
+        let high: AppSettings = serde_json::from_str(
+            r#"{"id":"x","updated_at":1,"weekly_goal":900,"set_logging":"start_stop"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (high.weekly_goal, high.set_logging),
+            (7, SetLogging::StartStop)
+        );
+    }
+
+    #[test]
+    fn one_call_logs_a_finished_set() {
+        let ids = SeqIdSource::new();
+        let clock = FixedClock::new(Timestamp(100_000));
+        let w = workout(&["a"], 1);
+        let st = &w.steps[0];
+        let log = |w: &Workout, person: &str, measure, values, sets: &[Set]| {
+            log_set_now(
+                w,
+                &id(person),
+                &st.id,
+                &st.exercise,
+                None,
+                SettingSnapshot::default(),
+                measure,
+                values,
+                sets,
+                &ids,
+                &clock,
+            )
+        };
+        let values = SetValues {
+            reps: Some(10),
+            load: Some(Load::Weight(Grams::new(20_000))),
+            length_ms: 0,
+        };
+        let set = log(&w, "a", Measure::Weight, values, &[]).unwrap();
+        assert_eq!(set.stopped_at, Some(Timestamp(100_000)));
+        assert_eq!(set.started_at, Timestamp(100_000));
+        assert_eq!(set.weight, Some(Grams::new(20_000)));
+        assert_eq!(
+            log(&w, "b", Measure::Weight, values, &[]),
+            Err(LogError::NotActive(id("b")))
+        );
+        let running = [start(&w, "a", 0, &[]).unwrap()];
+        assert_eq!(
+            log(&w, "a", Measure::Weight, values, &running),
+            Err(LogError::AlreadyRunning(id("a")))
+        );
+        assert_eq!(
+            log(&w, "a", Measure::Weight, SetValues::default(), &[]),
+            Err(LogError::RepsMissing)
+        );
+        let timed = SetValues {
+            length_ms: 60_000,
+            ..SetValues::default()
+        };
+        let set = log(&w, "a", Measure::Duration, timed, &[]).unwrap();
+        assert_eq!(set.started_at, Timestamp(40_000));
+        assert_eq!(set.stopped_at, Some(Timestamp(100_000)));
     }
 }
