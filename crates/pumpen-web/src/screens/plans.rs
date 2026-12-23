@@ -11,13 +11,14 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::logging::AppSettings;
 use pumpen_core::machine::Machine;
+use pumpen_core::muscle::MuscleGroup;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::RecordId;
 use pumpen_core::today::next_plan;
 use pumpen_core::trends::Day;
 use pumpen_core::workout::Workout;
-use pumpen_ui::card::{EmptyState, PressCard};
+use pumpen_ui::card::{ButtonRow, Card, EmptyState, PressCard};
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Gap, Page, Stack};
@@ -26,6 +27,7 @@ use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text};
 
 use super::home::{gym_for, lead_of, selection};
+use super::muscle_groups;
 use super::plan::{self, exercise_names};
 use super::start::{begin, group_in_order, machines_for, preselect_plan};
 use super::trends::local_day;
@@ -129,6 +131,8 @@ struct Loaded {
     plans: Vec<Plan>,
     workouts: Vec<Workout>,
     names: HashMap<RecordId, String>,
+    exercises: Vec<Exercise>,
+    muscles: Vec<MuscleGroup>,
 }
 
 /// The Plans screen.
@@ -155,27 +159,25 @@ pub fn View() -> impl IntoView {
                 .list()
                 .await
                 .unwrap_or_default();
-            let names = state
-                .exercises()
-                .list()
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .map(|e| (e.meta.id, e.name))
+            let exercises = state.exercises().list().await.unwrap_or_default();
+            let names = exercises
+                .iter()
+                .map(|e| (e.meta.id.clone(), e.name.clone()))
                 .collect();
+            let muscles = muscle_groups::load(&state).await;
             loaded.try_set(Some(Loaded {
                 plans,
                 workouts,
                 names,
+                exercises,
+                muscles,
             }));
         });
     }
+    let replacing = RwSignal::new(None::<Option<Plan>>);
     let new_plan = {
         let state = state.clone();
-        Callback::new(move |()| {
-            plan::start_new(&state);
-            navigate(Screen::PlanWizard);
-        })
+        Callback::new(move |()| plan::edit(&state, None, replacing))
     };
     let delete_dialog = {
         let state = state.clone();
@@ -191,6 +193,12 @@ pub fn View() -> impl IntoView {
                         let now = state.clock.now();
                         match state.repository::<Plan>().soft_delete(&id, now).await {
                             Ok(()) => {
+                                // Unsaved changes of a deleted plan go with it.
+                                state.plan_draft.update(|d| {
+                                    if d.as_ref().is_some_and(|d| d.plan.meta.id == id) {
+                                        *d = None;
+                                    }
+                                });
                                 loaded.try_update(|l| {
                                     if let Some(l) = l {
                                         l.plans.retain(|p| p.meta.id != id);
@@ -247,6 +255,7 @@ pub fn View() -> impl IntoView {
                 plans,
                 workouts,
                 names,
+                ..
             } = data;
             plans
                 .into_iter()
@@ -274,8 +283,7 @@ pub fn View() -> impl IntoView {
                     let button = if saved.steps.is_empty() {
                         let (state, plan) = (state.clone(), saved.clone());
                         let edit = Callback::new(move |()| {
-                            plan::start_with(&state, plan.clone());
-                            navigate(Screen::PlanWizard);
+                            plan::edit(&state, Some(plan.clone()), replacing)
                         });
                         view! {
                             <Button label="Add exercises" variant=ButtonVariant::Tonal on_press=edit />
@@ -327,11 +335,66 @@ pub fn View() -> impl IntoView {
                 .into_any()
         }
     };
+    let draft = state.plan_draft;
+    let discarding = RwSignal::new(false);
+    let unsaved = move || {
+        let data = loaded.get()?;
+        let plan = draft.with(|d| {
+            d.as_ref()
+                .filter(|d| d.is_changed())
+                .map(|d| d.plan.clone())
+        })?;
+        let mut name = plan.name.trim().to_string();
+        if name.is_empty() {
+            name = plan::proposed_name(&plan.steps, &data.exercises, &data.muscles);
+        }
+        let go_on = Callback::new(|()| navigate(Screen::PlanWizard));
+        Some(view! {
+            <Card>
+                <Text>{format!("Unsaved plan: {name}")}</Text>
+                <ButtonRow>
+                    <Button label="Continue" on_press=go_on />
+                    <Button
+                        label="Discard"
+                        variant=ButtonVariant::Plain
+                        on_press=Callback::new(move |()| discarding.set(true))
+                    />
+                </ButtonRow>
+            </Card>
+        })
+    };
+    let discard_dialog = move || {
+        discarding.get().then(|| {
+            view! {
+                <Dialog
+                    title="Discard the unsaved plan?"
+                    actions=vec![
+                        DialogAction::new(
+                            "Keep",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| discarding.set(false)),
+                        ),
+                        DialogAction::new(
+                            "Discard",
+                            ButtonVariant::Danger,
+                            Callback::new(move |()| {
+                                discarding.set(false);
+                                draft.set(None);
+                            }),
+                        ),
+                    ]
+                >
+                    <Text>"Its changes are not saved anywhere else."</Text>
+                </Dialog>
+            }
+        })
+    };
     view! {
         <Page scroll=true>
             <Stack gap=Gap::Large>
                 <PageTitle title="Plans" />
                 {move || error.get().map(|message| view! { <Banner message=message /> })}
+                {unsaved}
                 <Stack>{cards}</Stack>
                 <Button label="New plan" large=true on_press=new_plan />
                 <MenuGroup>
@@ -342,6 +405,8 @@ pub fn View() -> impl IntoView {
                     />
                 </MenuGroup>
                 {delete_dialog}
+                {discard_dialog}
+                <plan::ReplaceDraft asking=replacing />
             </Stack>
         </Page>
     }

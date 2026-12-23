@@ -247,7 +247,7 @@ impl Ctx {
                     adjust,
                     selected,
                 }));
-                this.after_set(&set, &person, &t.step.id, question, true);
+                this.after_set(&set, &person, &t.step.id, question);
             }
             this.busy.set(false);
         });
@@ -260,7 +260,6 @@ impl Ctx {
         person: &RecordId,
         step: &RecordId,
         question: Option<Ask>,
-        undo: bool,
     ) {
         let (number, name) = self.data.with_untracked(|d| {
             d.as_ref().map_or((0, None), |d| {
@@ -277,8 +276,8 @@ impl Ctx {
             None => (logged_text(number, name.as_deref()), ToastTone::Plain),
         };
         match question {
-            Some(_) => self.held_note.set_value(Some((note.0, undo, note.1))),
-            None => self.show_note(note.0, undo, note.1),
+            Some(_) => self.held_note.set_value(Some((note.0, true, note.1))),
+            None => self.show_note(note.0, true, note.1),
         }
         self.ask.set(question);
         self.turn_to_next(person);
@@ -342,6 +341,9 @@ impl Ctx {
             return;
         };
         let person = t.snap.person.meta.id.clone();
+        // What Undo puts back after "Stop set".
+        let cursor = self.cursor.with_untracked(|c| c.get(&person).cloned());
+        let adjust = self.adjust.with_untracked(|a| a.get(&person).copied());
         self.busy.set(true);
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -378,6 +380,8 @@ impl Ctx {
                     this.cursor.update(|c| {
                         c.insert(person.clone(), t.step.id.clone());
                     });
+                    this.started
+                        .set_value(Some((set.meta.id.clone(), cursor, adjust)));
                     this.adjust.update(|a| {
                         a.remove(&person);
                     });
@@ -423,6 +427,19 @@ impl Ctx {
             .as_ref()
             .zip(snap.step.as_ref())
             .and_then(|(machine, step)| self.question(&person, machine, step));
+        // After a reload the place from before the start is not known; the step is.
+        let (cursor, adjust) = match self.started.try_update_value(Option::take).flatten() {
+            Some((id, cursor, adjust)) if id == set.meta.id => (cursor, adjust),
+            _ => (Some(step.clone()), None),
+        };
+        let undo = Undo {
+            set: set.clone(),
+            reps: self.reps.get_untracked(),
+            load: self.load.get_untracked(),
+            cursor,
+            adjust,
+            selected: self.selected.get_untracked(),
+        };
         self.busy.set(true);
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -430,7 +447,8 @@ impl Ctx {
                 if short {
                     this.show_note("Too short, not logged".to_string(), false, ToastTone::Plain);
                 } else {
-                    this.after_set(&set, &person, &step, question, false);
+                    this.undo.set_value(Some(undo));
+                    this.after_set(&set, &person, &step, question);
                 }
             }
             this.busy.set(false);

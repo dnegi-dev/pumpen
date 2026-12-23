@@ -97,10 +97,16 @@ fn clock_text(ms: i64) -> String {
     format!("{}:{:02}", total / 60, total % 60)
 }
 
-/// How long a workout or a person's part took: `52 min`.
+/// How long a workout or a person's part took: `52 min`, `< 1 min` under a minute.
 pub(crate) fn minutes_text(ms: i64) -> String {
-    format!("{} min", ms.max(0) / 60_000)
+    match ms.max(0) / 60_000 {
+        0 => SHORT_TEXT.to_string(),
+        minutes => format!("{minutes} min"),
+    }
 }
+
+/// What a length under a minute reads as.
+pub(crate) const SHORT_TEXT: &str = "<\u{a0}1\u{a0}min";
 
 /// A longer time: `1 h 40 min` above 59 minutes, else `40 min`.
 fn hours_text(ms: i64) -> String {
@@ -108,7 +114,7 @@ fn hours_text(ms: i64) -> String {
     if minutes > 59 {
         format!("{} h {} min", minutes / 60, minutes % 60)
     } else {
-        format!("{minutes} min")
+        minutes_text(ms)
     }
 }
 
@@ -242,7 +248,11 @@ fn headline_text(goal: u8, before: u32, with: u32, bests: usize, name: &str) -> 
 /// The line under the headline: `2 of 2 training days this week`.
 fn goal_text(days: u32, goal: u8, current: bool) -> String {
     let week = if current { "this" } else { "that" };
-    format!("{days} of {goal} training days {week} week")
+    if days > u32::from(goal) {
+        format!("{days} training days {week} week, goal {goal}")
+    } else {
+        format!("{days} of {goal} training days {week} week")
+    }
 }
 
 /// What a new best is, in words: `Lat pulldown 55 kg, 5 kg more`.
@@ -296,12 +306,15 @@ fn number_items(
     bests: usize,
     duration_ms: i64,
 ) -> Vec<(String, &'static str)> {
-    let minutes = (duration_ms.max(0) / 60_000).to_string();
+    let (minutes, unit) = match duration_ms.max(0) / 60_000 {
+        0 => ("<\u{a0}1".to_string(), "min"),
+        minutes => (minutes.to_string(), "minutes"),
+    };
     let mut items = vec![(sets.to_string(), if sets == 1 { "set" } else { "sets" })];
     let weighted = volume.filter(|grams| *grams > 0);
     match weighted {
         Some(grams) => items.push((thousands((grams + 500) / 1000), "kg moved")),
-        None => items.push((minutes.clone(), "minutes")),
+        None => items.push((minutes.clone(), unit)),
     }
     if bests > 0 {
         items.push((
@@ -309,7 +322,7 @@ fn number_items(
             if bests == 1 { "new best" } else { "new bests" },
         ));
     } else if weighted.is_some() {
-        items.push((minutes, "minutes"));
+        items.push((minutes, unit));
     }
     items
 }
@@ -1146,7 +1159,6 @@ struct Ui {
     /// The name of the plan being saved, while its dialog is open, and whose sets it takes.
     naming: RwSignal<Option<String>>,
     saving_for: RwSignal<Option<RecordId>>,
-    saved: RwSignal<bool>,
     /// Why starting the workout again failed.
     message: RwSignal<Option<String>>,
     /// Whether the headline already came in, so a fixed set does not replay it.
@@ -1186,7 +1198,6 @@ pub fn WorkoutSummary(
         removing: RwSignal::new(false),
         naming: RwSignal::new(None),
         saving_for: RwSignal::new(None),
-        saved: RwSignal::new(false),
         message: RwSignal::new(None),
         appeared: StoredValue::new(false),
         editable,
@@ -1427,13 +1438,27 @@ fn name_dialog(data: RwSignal<Option<Result<Loaded, String>>>, ui: Ui) -> AnyVie
             error.set(Some(e.to_string()));
             return;
         }
+        // The workout is one of the plan's from now on, so it is offered only once.
+        let mut workout = loaded.workout.clone();
+        workout.plan = Some(plan.meta.id.clone());
+        workout.meta.touch(state.clock.now());
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            match state.repository::<Plan>().put(&plan).await {
+            match state.db().put_pair(&plan, &workout).await {
                 Ok(()) => {
                     show_toast("Saved under Plans");
-                    ui.saved.try_set(true);
                     ui.naming.try_set(None);
+                    data.try_update(|d| {
+                        if let Some(Ok(d)) = d {
+                            if let Some(w) =
+                                d.workouts.iter_mut().find(|w| w.meta.id == workout.meta.id)
+                            {
+                                *w = workout.clone();
+                            }
+                            d.workout = workout;
+                            d.plan = Some(plan);
+                        }
+                    });
                 }
                 Err(e) => {
                     error.try_set(Some(format!("The plan could not be saved: {e}")));
@@ -1651,19 +1676,14 @@ fn summary_view(data: &Loaded, views: Vec<(RecordId, PersonView)>, ui: Ui) -> An
             let person = person.clone();
             let name = view.plan_name.clone();
             view! {
-                <Show when=move || !ui.saved.get()>
-                    <Button
-                        label="Save as plan"
-                        variant=ButtonVariant::Tonal
-                        on_press=Callback::new({
-                            let (person, name) = (person.clone(), name.clone());
-                            move |()| {
-                                ui.saving_for.set(Some(person.clone()));
-                                ui.naming.set(Some(name.clone()));
-                            }
-                        })
-                    />
-                </Show>
+                <Button
+                    label="Save as plan"
+                    variant=ButtonVariant::Tonal
+                    on_press=Callback::new(move |()| {
+                        ui.saving_for.set(Some(person.clone()));
+                        ui.naming.set(Some(name.clone()));
+                    })
+                />
             }
         });
         let again = editable.then(|| {
@@ -1840,6 +1860,19 @@ mod tests {
     use pumpen_core::units::{Grams, Level};
 
     #[test]
+    fn a_length_under_a_minute_says_so() {
+        assert_eq!(minutes_text(20_000), "<\u{a0}1\u{a0}min");
+        assert_eq!(minutes_text(60_000), "1 min");
+        assert_eq!(number_items(1, None, 0, 20_000)[1].0, "<\u{a0}1");
+    }
+
+    #[test]
+    fn a_passed_goal_names_days_and_goal() {
+        assert_eq!(goal_text(3, 2, true), "3 training days this week, goal 2");
+        assert_eq!(goal_text(1, 2, true), "1 of 2 training days this week");
+    }
+
+    #[test]
     fn reps_must_be_a_positive_whole_number() {
         assert_eq!(parse_reps(" 12 "), Some(12));
         assert_eq!(parse_reps("0"), None);
@@ -1967,7 +2000,7 @@ mod tests {
         assert_eq!(hours_text(59 * 60_000), "59 min");
         assert_eq!(hours_text(60 * 60_000), "1 h 0 min");
         assert_eq!(hours_text(100 * 60_000), "1 h 40 min");
-        assert_eq!(hours_text(-5), "0 min");
+        assert_eq!(hours_text(-5), SHORT_TEXT);
     }
 
     #[test]

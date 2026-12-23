@@ -75,10 +75,70 @@ pub(super) fn start_new(state: &AppState) {
 
 /// Makes the editor open `plan`. Call before navigating to [`Screen::PlanWizard`].
 pub(super) fn start_with(state: &AppState, plan: Plan) {
-    state.plan_draft.set(Some(PlanDraft {
-        plan: plan.clone(),
-        original: Some(plan),
-    }));
+    // Unsaved changes of this very plan are continued.
+    let kept = state.plan_draft.with_untracked(|d| {
+        d.as_ref()
+            .is_some_and(|d| d.plan.meta.id == plan.meta.id && d.is_changed())
+    });
+    if !kept {
+        state.plan_draft.set(Some(PlanDraft {
+            plan: plan.clone(),
+            original: Some(plan),
+        }));
+    }
+}
+
+/// Opens the editor with a new plan (`None`) or with `target`. When that would drop unsaved
+/// changes of another plan, `asking` gets the target and [`ReplaceDraft`] asks first.
+pub(super) fn edit(state: &AppState, target: Option<Plan>, asking: RwSignal<Option<Option<Plan>>>) {
+    let lost = state.plan_draft.with_untracked(|d| {
+        d.as_ref().is_some_and(|d| {
+            d.is_changed()
+                && match &target {
+                    Some(plan) => plan.meta.id != d.plan.meta.id,
+                    None => d.original.is_some(),
+                }
+        })
+    });
+    if lost {
+        asking.set(Some(target));
+        return;
+    }
+    match target {
+        Some(plan) => start_with(state, plan),
+        None => start_new(state),
+    }
+    navigate(Screen::PlanWizard);
+}
+
+/// The question of [`edit`] before unsaved changes are thrown away.
+#[component]
+pub(super) fn ReplaceDraft(asking: RwSignal<Option<Option<Plan>>>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    move || {
+        let target = asking.get()?;
+        let state = state.clone();
+        let discard = Callback::new(move |()| {
+            asking.set(None);
+            state.plan_draft.set(None);
+            edit(&state, target.clone(), asking);
+        });
+        Some(view! {
+            <Dialog
+                title="Discard the unsaved plan?"
+                actions=vec![
+                    DialogAction::new(
+                        "Keep",
+                        ButtonVariant::Plain,
+                        Callback::new(move |()| asking.set(None)),
+                    ),
+                    DialogAction::new("Discard", ButtonVariant::Danger, discard),
+                ]
+            >
+                <Text>"Another plan has changes that are not saved yet."</Text>
+            </Dialog>
+        })
+    }
 }
 
 /// "3 × 12 · 30 kg", "10 min" or "2 × 10 min".
@@ -509,6 +569,9 @@ pub fn View() -> impl IntoView {
                     }
                 });
             });
+            let on_unpick = Callback::new(move |id: RecordId| {
+                editor.change(|p| p.steps.retain(|s| s.exercise != id));
+            });
             let on_scan = Callback::new(move |()| {
                 adding.set(false);
                 navigate(Screen::Identify(IdentifyIntent::PickScan));
@@ -520,6 +583,7 @@ pub fn View() -> impl IntoView {
                     marked=marked
                     bare=true
                     on_pick=on_pick
+                    on_unpick=on_unpick
                     on_scan=on_scan
                     on_close=Callback::new(move |()| adding.set(false))
                 />

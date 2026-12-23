@@ -283,7 +283,11 @@ fn foot_text(more: usize, minutes: Option<u32>, gym: Option<&str>) -> String {
 
 /// "1 of 2 this week".
 pub(super) fn week_text(days: u32, goal: u8) -> String {
-    format!("{days} of {goal} this week")
+    if days > u32::from(goal) {
+        format!("{days} this week, goal {goal}")
+    } else {
+        format!("{days} of {goal} this week")
+    }
 }
 
 /// "4 weeks in a row", from the second week on. Nothing is said when a streak ends.

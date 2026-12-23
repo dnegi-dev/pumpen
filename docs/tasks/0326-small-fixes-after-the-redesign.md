@@ -54,4 +54,10 @@ Each point comes from the "Deviations" of those specs or from the final run thro
 
 ## Deviations
 
-none
+- Point 7: with no name and no exercise the form still shows two messages, one at each field, as they are two errors. Fixed is the storage or code error, which showed at the top and above "Create machine".
+- Point 3: after a reload between "Start set" and "Stop set", "Undo" removes the set but does not bring back a changed rest time.
+- Point 4: since a draft now survives, opening the editor for another plan asks "Discard the unsaved plan?" first. "Discard" on the Plans tab asks too.
+- Point 6: the workout header and the finish question also say "< 1 min".
+- Point 9: the week card on Today and Progress says "3 this week, goal 2" as well.
+- Point 10: in a workout from a plan, an exercise added during the workout is not counted as open. Once the plan is deleted, all count.
+- Point 13: when the screen is narrower than 18rem the workout toast is shown at the top, where it covers "Today" for its few seconds. The exercise name in the workout is also a little smaller there, so it is not broken inside a word.

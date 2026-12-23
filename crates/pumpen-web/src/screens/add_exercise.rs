@@ -106,8 +106,8 @@ fn new_name(query: &str, list: &PickList) -> Option<String> {
 }
 
 /// What a new exercise probably trains: the muscle of an exercise whose name shares a word with
-/// it, else the first built-in group.
-fn guess_muscle(name: &str, list: &PickList) -> String {
+/// it, `None` when no name does.
+fn guess_muscle(name: &str, list: &PickList) -> Option<String> {
     let all = entries(list);
     name.to_lowercase()
         .split_whitespace()
@@ -118,7 +118,6 @@ fn guess_muscle(name: &str, list: &PickList) -> String {
                 .filter(|e| e.name.to_lowercase().contains(word))
                 .find_map(|e| e.muscle.clone())
         })
-        .unwrap_or_else(|| BUILTIN[0].key.to_string())
 }
 
 /// The new exercise that was asked for. A timed one needs no machine.
@@ -139,7 +138,10 @@ struct Ctx {
     on_pick: Callback<Picked>,
     marked: Option<Signal<Vec<RecordId>>>,
     bare: bool,
-    creating: RwSignal<Option<(String, String)>>,
+    creating: RwSignal<Option<(String, Option<String>)>>,
+    /// The exercises checked by a tap in this sheet, which a second tap takes back.
+    added: RwSignal<Vec<RecordId>>,
+    on_unpick: Option<Callback<RecordId>>,
     query: RwSignal<String>,
     /// The muscle groups that show all their entries.
     open: RwSignal<Vec<Option<String>>>,
@@ -155,8 +157,12 @@ impl Ctx {
                 Ok(picked) => {
                     if this.busy.try_get_untracked().is_some() {
                         // A sheet that stays open takes over what was saved, ready for more.
-                        if this.marked.is_some() {
+                        if let Some(marked) = this.marked {
                             this.keep(&picked);
+                            let id = picked.exercise.meta.id.clone();
+                            if !marked.with_untracked(|m| m.contains(&id)) {
+                                this.added.update(|a| a.push(id));
+                            }
                         }
                         this.on_pick.run(picked);
                     }
@@ -246,6 +252,16 @@ impl Ctx {
     }
 
     fn pick(&self, source: &PickSource) {
+        if let (Some(on_unpick), PickSource::Own { exercise, .. }) = (self.on_unpick, source)
+            && self.added.with_untracked(|a| a.contains(exercise))
+            && self
+                .marked
+                .is_some_and(|m| m.with_untracked(|m| m.contains(exercise)))
+        {
+            self.added.update(|a| a.retain(|id| id != exercise));
+            on_unpick.run(exercise.clone());
+            return;
+        }
         if !self.lock() {
             return;
         }
@@ -396,7 +412,12 @@ impl Ctx {
     }
 
     /// The two questions about a new exercise, both filled in.
-    fn form(&self, name: String, guess: &str, on_back: Callback<()>) -> impl IntoView + use<> {
+    fn form(
+        &self,
+        name: String,
+        guess: Option<&str>,
+        on_back: Callback<()>,
+    ) -> impl IntoView + use<> {
         let (keys, names): (Vec<String>, Vec<String>) = self.library.with_untracked(|l| {
             BUILTIN
                 .iter()
@@ -409,14 +430,19 @@ impl Ctx {
                 )
                 .unzip()
         });
-        let muscle = RwSignal::new(keys.iter().position(|k| k == guess).unwrap_or(0));
+        let muscle = RwSignal::new(keys.iter().position(|k| Some(k.as_str()) == guess));
         let measure = RwSignal::new(0usize);
         let label = format!("Create \"{name}\"");
         let this = self.clone();
+        let error = self.error;
         let create = Callback::new(move |()| {
+            let Some(chosen) = muscle.get_untracked() else {
+                error.set(Some("Choose what it trains.".to_string()));
+                return;
+            };
             this.create(Draft {
                 name: name.clone(),
-                muscle: keys[muscle.get_untracked()].clone(),
+                muscle: keys[chosen].clone(),
                 measure: measure_at(measure.get_untracked()),
             });
         });
@@ -424,8 +450,11 @@ impl Ctx {
             <Text>"What does it train?"</Text>
             <Choice
                 options=names
-                selected=Signal::derive(move || Some(muscle.get()))
-                on_select=Callback::new(move |i: usize| muscle.set(i))
+                selected=Signal::derive(move || muscle.get())
+                on_select=Callback::new(move |i: usize| {
+                    error.set(None);
+                    muscle.set(Some(i));
+                })
             />
             <Text>"Measured by"</Text>
             <Choice
@@ -444,6 +473,9 @@ impl Ctx {
 /// `person` is whose last values it shows. For the exercises in `taken` no machine is made,
 /// because the caller has them already. With `on_discard` the sheet offers "Discard workout".
 ///
+/// `extra` is shown above the search. With `on_unpick`, a second tap on an exercise that was
+/// checked in this sheet takes it back.
+///
 /// With `marked` the sheet stays usable after a pick, to add several: the exercises in it carry
 /// a check mark, and the button that closes it reads "Done". With `bare` no machine is made at
 /// all, for a caller that only needs the exercise.
@@ -458,12 +490,14 @@ pub fn AddExerciseSheet(
     #[prop(optional_no_strip)] on_discard: Option<Callback<()>>,
     #[prop(optional, into)] marked: Option<Signal<Vec<RecordId>>>,
     #[prop(optional)] bare: bool,
+    #[prop(optional_no_strip)] extra: Option<ViewFn>,
+    #[prop(optional, into)] on_unpick: Option<Callback<RecordId>>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let loaded = RwSignal::new(false);
     let query = RwSignal::new(String::new());
     // The name and muscle guess of the exercise being created.
-    let creating: RwSignal<Option<(String, String)>> = RwSignal::new(None);
+    let creating: RwSignal<Option<(String, Option<String>)>> = RwSignal::new(None);
     let ctx = Ctx {
         state: state.clone(),
         gym: gym.clone(),
@@ -475,6 +509,8 @@ pub fn AddExerciseSheet(
         marked,
         bare,
         creating,
+        added: RwSignal::new(Vec::new()),
+        on_unpick,
         query,
         open: RwSignal::new(Vec::new()),
     };
@@ -552,9 +588,10 @@ pub fn AddExerciseSheet(
                 {move || match creating.get() {
                     Some((name, guess)) => {
                         let back = Callback::new(move |()| creating.set(None));
-                        ctx.with_value(|c| c.form(name, &guess, back)).into_any()
+                        ctx.with_value(|c| c.form(name, guess.as_deref(), back))
+                            .into_any()
                     }
-                    None => search().into_any(),
+                    None => view! { {extra.as_ref().map(ViewFn::run)} {search()} }.into_any(),
                 }}
             </Stack>
         }
@@ -618,8 +655,12 @@ mod tests {
     #[test]
     fn the_muscle_is_guessed_from_a_shared_word() {
         let list = PickList::Found(vec![entry("Shoulder press", "shoulders")]);
-        assert_eq!(guess_muscle("Incline press", &list), "shoulders");
-        assert_eq!(guess_muscle("Hip thrust", &list), "chest");
+        assert_eq!(
+            guess_muscle("Incline press", &list).as_deref(),
+            Some("shoulders")
+        );
+        assert_eq!(guess_muscle("Hip thrust", &list), None);
+        assert_eq!(guess_muscle("Zercher", &list), None);
     }
 
     #[test]

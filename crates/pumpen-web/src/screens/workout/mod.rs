@@ -60,6 +60,8 @@ use pumpen_ui::sheet::Sheet;
 use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
+use crate::screens::summary::minutes_text;
+
 use crate::nav::{IdentifyIntent, Nav, Screen, back_home, navigate, replace, show_toast};
 use crate::screens::add_exercise::{AddExerciseSheet, Picked};
 use crate::screens::exercises::group_by_muscle;
@@ -495,10 +497,22 @@ fn measure_of(exercises: &[Exercise], id: &RecordId) -> Measure {
         .map_or(Measure::Weight, |e| e.measure)
 }
 
-/// The planned sets nobody has logged or skipped yet, over everyone in the workout.
-fn open_sets(d: &Data) -> usize {
+/// A started set: its id, and the exercise and rest change of the person before the start.
+type Started = (RecordId, Option<RecordId>, Option<i64>);
+
+/// Whether `step` is one the plan asked for. Without the plan (it was deleted) all steps count.
+fn planned(plan: Option<&Plan>, step: &Step) -> bool {
+    let asked = step.replaces.as_ref().unwrap_or(&step.exercise);
+    plan.is_none_or(|p| p.steps.iter().any(|s| &s.exercise == asked))
+}
+
+/// The planned sets nobody has logged or skipped yet, over everyone in the workout. `None`
+/// without a plan: there the number of sets is only a proposal.
+fn open_sets(d: &Data) -> Option<usize> {
+    d.workout.plan.as_ref()?;
     let wid = &d.workout.meta.id;
-    d.workout
+    let open = d
+        .workout
         .active_participants()
         .into_iter()
         .map(|person| {
@@ -506,12 +520,13 @@ fn open_sets(d: &Data) -> usize {
                 .steps
                 .iter()
                 .filter(|step| {
-                    !d.skips.iter().any(|k| {
-                        !k.meta.is_deleted()
-                            && &k.workout == wid
-                            && &k.person == person
-                            && k.step == step.id
-                    })
+                    planned(d.plan.as_ref(), step)
+                        && !d.skips.iter().any(|k| {
+                            !k.meta.is_deleted()
+                                && &k.workout == wid
+                                && &k.person == person
+                                && k.step == step.id
+                        })
                 })
                 .map(|step| {
                     (step.target_sets as usize)
@@ -519,7 +534,8 @@ fn open_sets(d: &Data) -> usize {
                 })
                 .sum::<usize>()
         })
-        .sum()
+        .sum();
+    Some(open)
 }
 
 /// What a person is doing, under their face: the running set, the rest, or "Done".
@@ -668,6 +684,8 @@ struct Ctx {
     /// A toast that waits until the question about the settings is answered.
     held_note: StoredValue<Option<(String, bool, ToastTone)>>,
     undo: StoredValue<Option<actions::Undo>>,
+    /// The running set this screen started, with the step and rest change from before.
+    started: StoredValue<Option<Started>>,
     /// The last press of the main button that counted.
     last_press: StoredValue<Option<Timestamp>>,
     /// The person and step the shown values belong to.
@@ -708,6 +726,7 @@ impl Ctx {
             toast_tone: RwSignal::new(ToastTone::Plain),
             held_note: StoredValue::new(None),
             undo: StoredValue::new(None),
+            started: StoredValue::new(None),
             last_press: StoredValue::new(None),
             values_for: StoredValue::new(None),
             pending: StoredValue::new(None),
@@ -1869,9 +1888,9 @@ impl Ctx {
                     people.push(&p.person);
                 }
             }
-            let minutes = ((now.0 - d.workout.started_at.0) / 60_000).max(0);
+            let time = minutes_text(now.0 - d.workout.started_at.0);
             let mut lines = vec![format!(
-                "{minutes} min \u{b7} {} {} \u{b7} {} {}",
+                "{time} \u{b7} {} {} \u{b7} {} {}",
                 people.len(),
                 if people.len() == 1 {
                     "person"

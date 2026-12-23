@@ -972,12 +972,15 @@ fn LinkStep(
     let create_state = state.clone();
     let create_identifier = identifier.clone();
     let create_gym = gym.clone();
+    // Shown once, next to "Create machine".
+    let create_error = RwSignal::new(None::<String>);
     let create = Callback::new(move |()| {
         if busy.get_untracked() {
             return;
         }
         let (maker_text, model_text) = (maker.get_untracked(), model.get_untracked());
         error.set(None);
+        create_error.set(None);
         name_error.set(String::new());
         exercise_error.set(String::new());
         let typed_name = machine_name.get_untracked().trim().to_string();
@@ -1061,7 +1064,7 @@ fn LinkStep(
             match result {
                 Ok(id) => finish(intent, id),
                 Err(message) => {
-                    error.set(Some(message));
+                    create_error.set(Some(message));
                     busy.set(false);
                 }
             }
@@ -1220,7 +1223,7 @@ fn LinkStep(
             <Disclosure label="More details" open=more>
                 {details.with_value(|d| d())}
             </Disclosure>
-            {move || error.get().map(|message| view! { <Banner message=message /> })}
+            {move || create_error.get().map(|message| view! { <Banner message=message /> })}
             <Button label="Create machine" on_press=create disabled=busy />
         }
     };

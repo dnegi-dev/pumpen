@@ -49,7 +49,49 @@ pub struct PlanDraft {
     pub original: Option<Plan>,
 }
 
+/// Where an unsaved plan is kept, so a reload does not lose it.
+const DRAFT_KEY: &str = "pumpen.plan_draft";
+
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// Keeps `draft` while it has something to lose and drops the kept one otherwise.
+pub fn keep_draft(draft: Option<&PlanDraft>) {
+    let Some(storage) = local_storage() else {
+        return;
+    };
+    // A full or locked storage only means the draft does not survive a reload.
+    let _ = match draft.filter(|d| d.is_changed()) {
+        Some(draft) => storage.set_item(DRAFT_KEY, &draft.to_text()),
+        None => storage.remove_item(DRAFT_KEY),
+    };
+}
+
+/// The draft kept before the reload; a damaged one is dropped.
+fn kept_draft() -> Option<PlanDraft> {
+    let storage = local_storage()?;
+    let text = storage.get_item(DRAFT_KEY).ok().flatten()?;
+    let draft = PlanDraft::from_text(&text);
+    if draft.is_none() {
+        let _ = storage.remove_item(DRAFT_KEY);
+    }
+    draft
+}
+
 impl PlanDraft {
+    fn to_text(&self) -> String {
+        serde_json::json!({ "plan": self.plan, "original": self.original }).to_string()
+    }
+
+    /// `None` when `text` is not a draft.
+    fn from_text(text: &str) -> Option<Self> {
+        let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let plan = serde_json::from_value(value.get_mut("plan")?.take()).ok()?;
+        let original = serde_json::from_value(value.get_mut("original")?.take()).ok()?;
+        Some(Self { plan, original })
+    }
+
     /// Whether leaving would lose something.
     pub fn is_changed(&self) -> bool {
         match &self.original {
@@ -94,7 +136,7 @@ impl AppState {
             single_gym: RwSignal::new(single_gym),
             active_workout: RwSignal::new(running),
             today_group: RwSignal::new(Vec::new()),
-            plan_draft: RwSignal::new(None),
+            plan_draft: RwSignal::new(kept_draft()),
         };
         state.set_active_person(first);
         Ok((state, screen))
@@ -190,5 +232,31 @@ mod tests {
         assert_eq!(running_workout(&workouts), Some(RecordId::new("new")));
         assert_eq!(running_workout(&workouts[..1]), None);
         assert_eq!(running_workout(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+    use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
+
+    #[test]
+    fn a_draft_comes_back_and_a_damaged_one_is_dropped() {
+        let plan = Plan {
+            meta: RecordMeta::new(RecordId::new("p"), Timestamp(1)),
+            name: "Push day".to_string(),
+            steps: Vec::new(),
+            workout_type: None,
+        };
+        for original in [None, Some(plan.clone())] {
+            let draft = PlanDraft {
+                plan: plan.clone(),
+                original,
+            };
+            assert_eq!(PlanDraft::from_text(&draft.to_text()), Some(draft));
+        }
+        for damaged in ["", "{", "7", "{}", r#"{"plan":1,"original":null}"#] {
+            assert_eq!(PlanDraft::from_text(damaged), None, "{damaged}");
+        }
     }
 }

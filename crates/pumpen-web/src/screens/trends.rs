@@ -30,6 +30,7 @@ use pumpen_ui::menu::Disclosure;
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
 use super::history::{chosen_person, open_detail};
+use super::summary::SHORT_TEXT;
 use crate::state::AppState;
 
 const NBSP: char = '\u{a0}';
@@ -125,6 +126,8 @@ pub(super) fn duration_text(ms: i64) -> String {
     let minutes = ms.max(0) / 60_000;
     if minutes >= 60 {
         format!("{}{NBSP}h {}{NBSP}min", minutes / 60, minutes % 60)
+    } else if minutes == 0 && ms > 0 {
+        SHORT_TEXT.to_string()
     } else {
         format!("{minutes}{NBSP}min")
     }

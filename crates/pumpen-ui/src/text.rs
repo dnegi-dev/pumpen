@@ -12,7 +12,8 @@ pub const CSS: &str = r##"
   letter-spacing: -0.01em;
 }
 h1.pu-heading {
-  font-size: var(--pu-text-display);
+  overflow-wrap: anywhere;
+  font-size: min(var(--pu-text-display), 14vw);
   line-height: var(--pu-leading-display);
   font-weight: 800;
   letter-spacing: -0.02em;

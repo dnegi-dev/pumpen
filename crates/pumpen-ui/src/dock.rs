@@ -149,7 +149,7 @@ pub const CSS: &str = r##"
   font-size: min(var(--pu-text-caption), 4.8vw);
 }
 :root:has(.pu-dock) .pu-page h1 {
-  font-size: min(var(--pu-text-display), 12vw);
+  font-size: min(var(--pu-text-display), 11vw);
 }
 :root:has(.pu-dock) .pu-avatar-chip .pu-avatar {
   width: min(4rem, 18vw);
@@ -161,6 +161,18 @@ pub const CSS: &str = r##"
   padding-inline: min(var(--pu-pad), 16px);
   padding-block: min(var(--pu-gap-s), 8px);
   font-size: min(var(--pu-text-caption), 4.3vw);
+}
+/* With a large text size there is no room above the panel: the toast goes to the top, where it
+   covers the way back for a few seconds rather than what was just changed. `--pu-narrow` is huge
+   when the screen is narrower than 18rem and negative else. */
+:root:has(.pu-dock) .pu-toast {
+  --pu-narrow: calc((18rem - 100vw) * 1000);
+  bottom: clamp(
+    calc(var(--pu-bar-reserve, 0px) + var(--pu-gap-m)),
+    var(--pu-narrow),
+    calc(100dvh - env(safe-area-inset-top, 0px) - 8px)
+  );
+  translate: 0 clamp(0px, var(--pu-narrow), 100%);
 }
 :root:has(.pu-dock) .pu-toast-with-action {
   column-gap: min(var(--pu-gap-m), 16px);
