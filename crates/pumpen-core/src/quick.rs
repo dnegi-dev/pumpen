@@ -7,7 +7,7 @@ use crate::exercise_catalog::{
 };
 use crate::kinds::{ExerciseKind, MachineType};
 use crate::logging::{Set, elapsed_ms};
-use crate::machine::Machine;
+use crate::machine::{Machine, free_name};
 use crate::muscle::{BUILTIN, MuscleGroup};
 use crate::ports::{Clock, IdSource};
 use crate::record::{RecordId, RecordMeta, Timestamp};
@@ -62,20 +62,20 @@ pub fn ensure_machine(
         return None;
     }
     let mut machine = quick_machine(gym, exercise, ids, clock);
-    let taken = |name: &str| {
-        let name = name.to_lowercase();
-        machines
-            .iter()
-            .any(|m| !m.meta.is_deleted() && &m.gym == gym && m.name.trim().to_lowercase() == name)
-    };
-    if taken(&machine.name) {
-        let base = machine.name.clone();
-        machine.name = (2..)
-            .map(|n| format!("{base} {n}"))
-            .find(|n| !taken(n))
-            .unwrap_or(base);
-    }
+    machine.name = free_name(&machine.name, gym, machines);
     Some(machine)
+}
+
+/// The live exercise of `existing` that counts as this starter: the one with its name, else one
+/// with a search word of it as its name.
+pub fn library_exercise<'a>(
+    starter: &StarterExercise,
+    existing: &'a [Exercise],
+) -> Option<&'a Exercise> {
+    let live = || existing.iter().filter(|e| !e.meta.is_deleted());
+    live()
+        .find(|e| fold(&e.name) == fold(starter.name))
+        .or_else(|| live().find(|e| is_named(starter, &e.name)))
 }
 
 /// A new exercise from a starter entry; the caller saves it.
@@ -380,6 +380,20 @@ mod tests {
         unlinked.exercises.clear();
         let second = ensure_machine(&press, &id("gym"), &[unlinked], &ids, &clock()).unwrap();
         assert_eq!(second.name, "Leg press 2");
+    }
+
+    #[test]
+    fn a_starter_is_taken_from_the_library_by_its_name_or_a_search_word() {
+        let starter = match_name("Leg press").unwrap();
+        let mut german = exercise("Leg press");
+        german.name = "Beinpresse".into();
+        let both = [german.clone(), exercise("Leg press")];
+        assert_eq!(library_exercise(starter, &both).unwrap().name, "Leg press");
+        assert_eq!(
+            library_exercise(starter, &[german]).unwrap().name,
+            "Beinpresse"
+        );
+        assert_eq!(library_exercise(starter, &[exercise("Leg curl")]), None);
     }
 
     #[test]
