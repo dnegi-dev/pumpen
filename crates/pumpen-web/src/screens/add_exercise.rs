@@ -87,6 +87,14 @@ fn entries(list: &PickList) -> Vec<&PickEntry> {
     }
 }
 
+/// Entries a muscle group shows before "Show all".
+const GROUP_SHOWN: usize = 5;
+
+/// How many of the `total` entries of a muscle group are listed.
+fn shown_of(total: usize, open: bool) -> usize {
+    if open { total } else { total.min(GROUP_SHOWN) }
+}
+
 /// The name to offer as a new exercise: the query, unless an exercise is called just that.
 fn new_name(query: &str, list: &PickList) -> Option<String> {
     let name = query.trim();
@@ -133,6 +141,8 @@ struct Ctx {
     bare: bool,
     creating: RwSignal<Option<(String, String)>>,
     query: RwSignal<String>,
+    /// The muscle groups that show all their entries.
+    open: RwSignal<Vec<Option<String>>>,
 }
 
 impl Ctx {
@@ -326,6 +336,7 @@ impl Ctx {
             <MenuRow
                 title=name
                 value=value
+                detail=entry.also.clone().unwrap_or_default()
                 leading=leading
                 chevron=false
                 on_press=Callback::new(move |()| this.pick(&source))
@@ -336,6 +347,28 @@ impl Ctx {
     fn group(&self, header: String, rows: &[PickEntry]) -> impl IntoView + use<> {
         let rows = rows.iter().map(|e| self.row(e)).collect_view();
         view! { <MenuGroup header=header>{rows}</MenuGroup> }
+    }
+
+    /// A muscle group: its first entries, and a row that opens the rest.
+    fn muscle_group(
+        &self,
+        header: String,
+        key: Option<String>,
+        rows: &[PickEntry],
+    ) -> impl IntoView + use<> {
+        let (open, total) = (self.open, rows.len());
+        let shown = shown_of(total, open.with(|o| o.contains(&key)));
+        let first = rows[..shown].iter().map(|e| self.row(e)).collect_view();
+        let more = (shown < total).then(|| {
+            view! {
+                <MenuRow
+                    title=format!("Show all ({total})")
+                    chevron=false
+                    on_press=Callback::new(move |()| open.update(|o| o.push(key.clone())))
+                />
+            }
+        });
+        view! { <MenuGroup header=header>{first} {more}</MenuGroup> }
     }
 
     fn list(&self, list: &PickList) -> AnyView {
@@ -354,7 +387,7 @@ impl Ctx {
                             .and_then(|m| muscle_name(m, &muscles))
                             .unwrap_or("Other")
                             .to_string();
-                        self.group(name, &g.entries)
+                        self.muscle_group(name, g.muscle.clone(), &g.entries)
                     })
                     .collect_view();
                 view! { {recent} {groups} }.into_any()
@@ -443,6 +476,7 @@ pub fn AddExerciseSheet(
         bare,
         creating,
         query,
+        open: RwSignal::new(Vec::new()),
     };
     let (library, error) = (ctx.library, ctx.error);
     wasm_bindgen_futures::spawn_local(async move {
@@ -486,6 +520,7 @@ pub fn AddExerciseSheet(
             />
             <Button label="Scan" variant=ButtonVariant::Tonal on_press=on_scan />
             {move || {
+                ctx.with_value(|c| c.open.track());
                 loaded
                     .get()
                     .then(|| {
@@ -562,6 +597,7 @@ mod tests {
     fn entry(name: &str, muscle: &str) -> PickEntry {
         PickEntry {
             name: name.to_string(),
+            also: None,
             muscle: Some(muscle.to_string()),
             last: None,
             source: PickSource::Own {
@@ -584,6 +620,13 @@ mod tests {
         let list = PickList::Found(vec![entry("Shoulder press", "shoulders")]);
         assert_eq!(guess_muscle("Incline press", &list), "shoulders");
         assert_eq!(guess_muscle("Hip thrust", &list), "chest");
+    }
+
+    #[test]
+    fn a_group_shows_five_until_it_is_opened() {
+        assert_eq!(shown_of(3, false), 3);
+        assert_eq!(shown_of(14, false), 5);
+        assert_eq!(shown_of(14, true), 14);
     }
 
     #[test]

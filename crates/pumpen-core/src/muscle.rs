@@ -1,4 +1,4 @@
-//! Muscle groups: twelve built-in ones and the owner's own. Task #171.
+//! Muscle groups: thirteen built-in ones and the owner's own. Task #171.
 //!
 //! An exercise names what it trains by keys: the built-in key (`chest`) or the id of an own
 //! group. Built-in groups are constants and are not stored. Own groups are records in the store
@@ -24,7 +24,7 @@ pub struct BuiltinMuscle {
 }
 
 /// The built-in groups in display order. Their keys never change.
-pub const BUILTIN: [BuiltinMuscle; 12] = [
+pub const BUILTIN: [BuiltinMuscle; 13] = [
     BuiltinMuscle {
         key: "chest",
         name: "Chest",
@@ -74,6 +74,11 @@ pub const BUILTIN: [BuiltinMuscle; 12] = [
         key: "hamstrings",
         name: "Hamstrings",
         types: &["legs", "lower", "full_body"],
+    },
+    BuiltinMuscle {
+        key: "adductors",
+        name: "Adductors",
+        types: &["legs", "lower"],
     },
     BuiltinMuscle {
         key: "calves",
@@ -261,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn the_twelve_built_in_groups_have_stable_keys_and_no_record() {
+    fn the_thirteen_built_in_groups_have_stable_keys_and_no_record() {
         let keys: Vec<_> = BUILTIN.iter().map(|b| b.key).collect();
         assert_eq!(
             keys,
@@ -276,13 +281,14 @@ mod tests {
                 "glutes",
                 "quads",
                 "hamstrings",
+                "adductors",
                 "calves",
                 "cardio"
             ]
         );
         assert_eq!(muscle_name("hamstrings", &[]), Some("Hamstrings"));
         assert_eq!(BUILTIN[0].types, ["push", "upper", "full_body"]);
-        assert_eq!(BUILTIN[10].types, ["legs", "lower"]);
+        assert_eq!(BUILTIN[11].types, ["legs", "lower"]);
         let repo = InMemoryRepository::<MuscleGroup>::new();
         assert!(block_on(repo.list_all()).unwrap().is_empty());
     }
