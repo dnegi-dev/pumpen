@@ -855,6 +855,8 @@ mod tests {
                 machine: None,
                 target_sets: 3,
                 target_reps: 10,
+                target_weight: None,
+                target_seconds: None,
             };
             w.add_step(step, &ids, &clock).unwrap();
         }
@@ -1305,6 +1307,29 @@ mod tests {
         dur.measure = Measure::Duration;
         dur.target_reps = 0;
         assert_eq!(prefill(dur), (1, None));
+    }
+
+    #[test]
+    fn the_planned_weight_is_only_for_someone_without_a_last_value() {
+        let planned = |last: &[&Set]| {
+            let mut input = input(&[], last);
+            input.first_weight = Some(Grams::new(30_000));
+            prefill(input)
+        };
+        assert_eq!(planned(&[]), (12, Some(Load::Weight(Grams::new(30_000)))));
+        let last = mk(
+            "1",
+            "old",
+            "press",
+            1_000,
+            Some(5_000),
+            Some(8),
+            Some(45_000),
+        );
+        assert_eq!(
+            planned(&[&last]),
+            (8, Some(Load::Weight(Grams::new(45_000))))
+        );
     }
 
     #[test]

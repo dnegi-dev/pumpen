@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordId, RecordMeta, stores};
+use crate::units::Grams;
 
 /// Why a plan operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,12 @@ pub struct PlanStep {
     pub machine: Option<RecordId>,
     pub target_sets: u32,
     pub target_reps: u32,
+    /// The weight to start with for someone who never did the exercise.
+    #[serde(default)]
+    pub target_weight: Option<Grams>,
+    /// How long a timed exercise is meant to take, per set. Its `target_reps` is not used.
+    #[serde(default)]
+    pub target_seconds: Option<u32>,
 }
 
 /// A reusable ordered list of exercises. Workouts copy its steps when they start.
@@ -160,6 +167,8 @@ mod tests {
             machine: None,
             target_sets: 3,
             target_reps: 10,
+            target_weight: None,
+            target_seconds: None,
         }
     }
 
@@ -269,12 +278,26 @@ mod tests {
     }
 
     #[test]
+    fn planned_weight_and_time_survive_and_old_plans_have_none() {
+        let mut p = plan(vec![step("a"), step("bike")]);
+        p.steps[0].target_weight = Some(Grams::new(30_000));
+        p.steps[1].target_seconds = Some(600);
+        let back: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        let old = serde_json::json!({"exercise": "e", "target_sets": 3, "target_reps": 10});
+        let old: PlanStep = serde_json::from_value(old).unwrap();
+        assert_eq!((old.target_weight, old.target_seconds), (None, None));
+    }
+
+    #[test]
     fn plan_serde_round_trip() {
         let mut p = plan(vec![PlanStep {
             exercise: RecordId::new("e1"),
             machine: Some(RecordId::new("m1")),
             target_sets: 4,
             target_reps: 8,
+            target_weight: None,
+            target_seconds: None,
         }]);
         p.meta.soft_delete(Timestamp(9));
         let json = serde_json::to_value(&p).unwrap();

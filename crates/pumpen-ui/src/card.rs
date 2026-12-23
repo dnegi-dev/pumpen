@@ -161,6 +161,25 @@ pub const CSS: &str = r##"
   line-height: var(--pu-leading-body);
   color: var(--pu-muted);
 }
+.pu-card-head {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pu-card-head-text {
+  display: block;
+  color: var(--pu-muted);
+}
 .pu-empty-action {
   margin-top: var(--pu-gap-s);
 }
@@ -208,6 +227,27 @@ pub fn Card(
         }
         .into_any(),
         None => view! { <div class="pu-card">{body}</div> }.into_any(),
+    }
+}
+
+/// A card with a tappable head and buttons below it: the `title` with a quiet `end` on its
+/// line, and a muted `text`; a tap on them runs `on_press`. The `children` are the buttons.
+#[component]
+pub fn PressCard(
+    #[prop(into)] title: String,
+    #[prop(into, optional)] end: String,
+    #[prop(into, optional)] text: String,
+    on_press: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <div class="pu-card">
+            <button type="button" class="pu-card-head" on:click=move |_| on_press.run(())>
+                <SplitText start=title end=end />
+                {(!text.is_empty()).then(|| view! { <span class="pu-card-head-text">{text}</span> })}
+            </button>
+            <div class="pu-card-body">{children()}</div>
+        </div>
     }
 }
 

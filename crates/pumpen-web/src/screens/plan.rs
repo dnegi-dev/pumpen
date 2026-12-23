@@ -1,302 +1,398 @@
-//! Screen `plan`. Owned by task #44.
+//! Screen `plan`, the plan editor. Owned by task #44, rebuilt as one screen by task #309.
 //!
-//! The plan wizard: name, then add exercises (each step picks an exercise from the library, or
-//! identifies a machine with the identify screen and picks one of its exercises), then order and
-//! remove, then review and save. The
-//! Plans screen opens it for a new plan or for a saved one (at step 1); the first step of a saved
-//! plan has a red row that deletes it. The tap bar moves between steps: Back and Next and, on
-//! the last step, Save, which goes back to the Plans screen (ADR 0012).
+//! Name, exercises and type on one page. "Add exercise" opens the sheet of #305, which stays
+//! open to add several; a tap on an exercise opens a sheet with its targets. The draft lives in
+//! `AppState` until it is saved or discarded, and leaving with changes asks first. The tap bar
+//! has Back and Save (ADR 0012).
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
+use pumpen_core::gym::{Gym, order_for_picking};
+use pumpen_core::kinds::Measure;
+use pumpen_core::logging::{AppSettings, Load};
 use pumpen_core::machine::Machine;
-use pumpen_core::plan::{Plan, PlanStep, add_step, move_step, remove_step, validate};
+use pumpen_core::muscle::{MuscleGroup, muscle_name};
+use pumpen_core::plan::{Plan, PlanStep, move_step, remove_step, validate};
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
+use pumpen_core::units::Grams;
+use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::bottom_bar::BarAction;
+use pumpen_ui::card::ButtonRow;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
-use pumpen_ui::input::{Choice, TextField, ValueField};
-use pumpen_ui::layout::{Gap, Page, Row, Stack};
+use pumpen_ui::input::{Choice, Stepper, TextField};
+use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
+use pumpen_ui::sheet::Sheet;
 use pumpen_ui::swipe_row::SwipeRow;
-use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
-use pumpen_ui::wizard::StepView;
+use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text};
 
-use crate::nav::{IdentifyIntent, Screen, back, navigate, show_toast, use_bar};
-use crate::screens::exercises::group_by_muscle;
+use crate::nav::{
+    IdentifyIntent, Screen, back, history_back, navigate, open_tab, show_toast, use_bar,
+    use_leave_guard,
+};
+use crate::screens::add_exercise::{AddExerciseSheet, Picked};
 use crate::screens::identify::take_picked_machine;
 use crate::screens::muscle_groups;
+use crate::screens::summary::{Values, load_stepper, plan_name_for, reps_stepper, weight_list};
+use crate::screens::workout::commit_typing;
 use crate::screens::workout_types::{self, AddTypeDialog};
-use crate::state::AppState;
+use crate::state::{AppState, PlanDraft};
 
-const STEP_TITLES: [&str; 4] = [
-    "Name",
-    "Add exercises",
-    "Order and remove",
-    "Review and save",
-];
-const LAST_STEP: usize = STEP_TITLES.len() - 1;
 const DEFAULT_SETS: u32 = 3;
 const DEFAULT_REPS: u32 = 10;
-const MAX_TARGET: u32 = 99;
+const DEFAULT_SECONDS: u32 = 600;
+const MAX_SETS: u32 = 20;
+const MAX_MINUTES: u32 = 180;
 
-/// An exercise that was just chosen, with the machine it was identified on if it came from a
-/// scan, and the targets of the step it will become.
+fn empty_plan(state: &AppState) -> Plan {
+    Plan {
+        meta: RecordMeta::new(state.ids.new_id(), state.clock.now()),
+        name: String::new(),
+        steps: Vec::new(),
+        workout_type: None,
+    }
+}
+
+/// Makes the editor start with a new plan, keeping an unsaved new one. Call before navigating
+/// to [`Screen::PlanWizard`].
+pub(super) fn start_new(state: &AppState) {
+    let kept = state.plan_draft.with_untracked(|d| {
+        d.as_ref()
+            .is_some_and(|d| d.original.is_none() && d.is_changed())
+    });
+    if !kept {
+        state.plan_draft.set(Some(PlanDraft {
+            plan: empty_plan(state),
+            original: None,
+        }));
+    }
+}
+
+/// Makes the editor open `plan`. Call before navigating to [`Screen::PlanWizard`].
+pub(super) fn start_with(state: &AppState, plan: Plan) {
+    state.plan_draft.set(Some(PlanDraft {
+        plan: plan.clone(),
+        original: Some(plan),
+    }));
+}
+
+/// "3 × 12 · 30 kg", "10 min" or "2 × 10 min".
+pub(super) fn target_text(step: &PlanStep, measure: Measure) -> String {
+    let sets = step.target_sets;
+    if measure == Measure::Duration {
+        return match step.target_seconds {
+            Some(seconds) => {
+                let minutes = format!("{}\u{a0}min", (seconds + 30) / 60);
+                if sets > 1 {
+                    format!("{sets} \u{d7} {minutes}")
+                } else {
+                    minutes
+                }
+            }
+            None if sets == 1 => "1 set".to_string(),
+            None => format!("{sets} sets"),
+        };
+    }
+    let text = format!("{sets} \u{d7} {}", step.target_reps);
+    match step.target_weight {
+        Some(weight) if measure == Measure::Weight => {
+            format!("{text} \u{b7} {}\u{a0}kg", format_kg_exact(weight))
+        }
+        _ => text,
+    }
+}
+
+/// The name an unnamed plan gets: the two muscles most of its exercises train.
+pub(super) fn proposed_name(
+    steps: &[PlanStep],
+    exercises: &[Exercise],
+    own: &[MuscleGroup],
+) -> String {
+    let mut count: Vec<(&str, usize)> = Vec::new();
+    for step in steps {
+        let muscle = exercises
+            .iter()
+            .find(|e| e.meta.id == step.exercise)
+            .and_then(|e| e.muscles.first())
+            .and_then(|key| muscle_name(key, own));
+        if let Some(muscle) = muscle {
+            match count.iter_mut().find(|(name, _)| *name == muscle) {
+                Some((_, n)) => *n += 1,
+                None => count.push((muscle, 1)),
+            }
+        }
+    }
+    // Stable: among equals the muscle that came first leads.
+    count.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let muscles: Vec<String> = count.iter().map(|(name, _)| name.to_string()).collect();
+    plan_name_for(&muscles)
+}
+
+/// The step a pick adds: three sets of ten, or one of ten minutes for a timed exercise.
+fn new_step(exercise: &Exercise, machine: Option<RecordId>) -> PlanStep {
+    let timed = exercise.measure == Measure::Duration;
+    PlanStep {
+        exercise: exercise.meta.id.clone(),
+        machine,
+        target_sets: if timed { 1 } else { DEFAULT_SETS },
+        target_reps: if timed { 1 } else { DEFAULT_REPS },
+        target_weight: None,
+        target_seconds: timed.then_some(DEFAULT_SECONDS),
+    }
+}
+
 #[derive(Clone)]
-struct Pending {
-    /// The machine of the step; `None` for an exercise chosen from the library.
-    machine: Option<RecordId>,
-    /// The heading: the machine's name, or the exercise's name without a machine.
-    machine_name: String,
-    options: Vec<(RecordId, String)>,
-    chosen: Option<usize>,
-    sets: u32,
-    reps: u32,
+struct Library {
+    exercises: Vec<Exercise>,
+    machines: Vec<Machine>,
+    muscles: Vec<MuscleGroup>,
+    /// The gym whose machines say which weights there are.
+    gym: RecordId,
 }
 
-/// The plan being built. It outlives the screen while the identify screen is open.
-#[derive(Clone)]
-struct Draft {
-    plan: Plan,
-    step: usize,
-    exercise_names: HashMap<String, String>,
-    /// The primary muscle's name per exercise id, for steps without a machine.
-    exercise_muscles: HashMap<String, String>,
-    machine_names: HashMap<String, String>,
-    pending: Option<Pending>,
-    /// True when the plan was opened from the list, so it can be deleted.
-    saved: bool,
-}
-
-thread_local! {
-    static SAVED: RefCell<Option<Draft>> = const { RefCell::new(None) };
-    static AWAITING_PICK: Cell<bool> = const { Cell::new(false) };
-    static OPEN: RefCell<Option<Plan>> = const { RefCell::new(None) };
-}
-
-/// Makes the next wizard start empty, at the name step. Call before navigating to the wizard.
-pub(crate) fn start_new() {
-    OPEN.with(|o| *o.borrow_mut() = None);
-}
-
-/// Makes the next wizard open `plan` at step 1. Call before navigating to the wizard.
-pub(crate) fn start_with(plan: Plan) {
-    OPEN.with(|o| *o.borrow_mut() = Some(plan));
-}
-
-fn new_draft(state: &AppState) -> Draft {
-    Draft {
-        plan: Plan {
-            meta: RecordMeta::new(state.ids.new_id(), state.clock.now()),
-            name: String::new(),
-            steps: Vec::new(),
-            workout_type: None,
-        },
-        step: 0,
-        exercise_names: HashMap::new(),
-        exercise_muscles: HashMap::new(),
-        machine_names: HashMap::new(),
-        pending: None,
-        saved: false,
-    }
-}
-
-/// The numbers 1 to `MAX_TARGET` as labels for a `ValueField`.
-fn number_labels() -> Vec<String> {
-    (1..=MAX_TARGET).map(|n| n.to_string()).collect()
-}
-
-/// A typed target, if it is a number from 1 to `MAX_TARGET`.
-fn parse_target(text: &str) -> Option<u32> {
-    text.trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|n| (1..=MAX_TARGET).contains(n))
-}
-
-fn exercise_name(draft: &Draft, step: &PlanStep) -> String {
-    draft
-        .exercise_names
-        .get(step.exercise.as_str())
-        .cloned()
-        .unwrap_or_else(|| "Unknown exercise".to_string())
-}
-
-fn step_subtitle(draft: &Draft, step: &PlanStep) -> String {
-    let targets = format!("{} x {}", step.target_sets, step.target_reps);
-    match &step.machine {
-        Some(machine) => match draft.machine_names.get(machine.as_str()) {
-            Some(name) => format!("{targets}, {name}"),
-            None => targets,
-        },
-        // No machine: the machine is chosen per gym, so say what the step trains.
-        None => match draft.exercise_muscles.get(step.exercise.as_str()) {
-            Some(muscle) => format!("{targets}, {muscle}"),
-            None => targets,
-        },
-    }
-}
-
-/// What may not happen when the user moves on from `step`, if anything.
-fn refusal(draft: &Draft, step: usize) -> Option<&'static str> {
-    if draft.plan.name.trim().is_empty() {
-        return Some("Give the plan a name first.");
-    }
-    if step >= 1 && draft.pending.is_some() {
-        return Some("Add this exercise to the plan or cancel it first.");
-    }
-    if step >= 1 && draft.plan.steps.is_empty() {
-        return Some("Add at least one exercise first.");
-    }
-    None
-}
-
-/// Loads the names of the exercises and machines the steps of `plan` refer to.
-async fn load_names(state: &AppState, draft: &mut Draft) {
-    let exercises = state.exercises().list().await.unwrap_or_default();
-    let machines = state
-        .repository::<Machine>()
+async fn load(state: &AppState) -> Library {
+    let gyms: Vec<Gym> = state.gyms().list().await.unwrap_or_default();
+    let last = state
+        .repository::<AppSettings>()
         .list()
         .await
-        .unwrap_or_default();
-    let own = muscle_groups::load(state).await;
-    for e in exercises {
-        if let Some(muscle) = e
-            .muscles
-            .first()
-            .and_then(|key| pumpen_core::muscle::muscle_name(key, &own))
-        {
-            draft
-                .exercise_muscles
-                .insert(e.meta.id.as_str().to_string(), muscle.to_string());
-        }
-        draft
-            .exercise_names
-            .insert(e.meta.id.as_str().to_string(), e.name);
-    }
-    for m in machines {
-        draft
-            .machine_names
-            .insert(m.meta.id.as_str().to_string(), m.name);
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .and_then(|s| s.last_gym);
+    let gym = state
+        .single_gym
+        .get_untracked()
+        .or(last)
+        .filter(|id| gyms.iter().any(|g| &g.meta.id == id))
+        .or_else(|| {
+            order_for_picking(&gyms, None)
+                .first()
+                .map(|g| g.meta.id.clone())
+        })
+        .unwrap_or_else(|| RecordId::new(""));
+    Library {
+        exercises: state.exercises().list().await.unwrap_or_default(),
+        machines: state
+            .repository::<Machine>()
+            .list()
+            .await
+            .unwrap_or_default(),
+        muscles: muscle_groups::load(state).await,
+        gym,
     }
 }
 
-/// Turns a machine the identify screen handed back into a pending step.
-async fn pending_for(state: &AppState, id: &RecordId) -> Result<Pending, String> {
-    let machine = state
-        .repository::<Machine>()
-        .get(id)
-        .await
-        .map_err(|e| format!("Could not read the machine: {e}"))?
-        .ok_or_else(|| "That machine was not found.".to_string())?;
-    let exercises: Vec<Exercise> = state.exercises().list().await.unwrap_or_default();
-    let options: Vec<(RecordId, String)> = machine
-        .exercises
-        .iter()
-        .filter_map(|ex| exercises.iter().find(|e| &e.meta.id == ex))
-        .map(|e| (e.meta.id.clone(), e.name.clone()))
-        .collect();
-    if options.is_empty() {
-        return Err(format!("{} has no exercise yet.", machine.name));
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            exercises: Vec::new(),
+            machines: Vec::new(),
+            muscles: Vec::new(),
+            gym: RecordId::new(""),
+        }
     }
-    Ok(Pending {
-        machine: Some(machine.meta.id),
-        machine_name: machine.name,
-        chosen: (options.len() == 1).then_some(0),
-        options,
-        sets: DEFAULT_SETS,
-        reps: DEFAULT_REPS,
-    })
 }
 
-/// The Plan wizard screen.
-#[allow(non_snake_case)]
-pub fn View() -> impl IntoView {
-    let state = expect_context::<AppState>();
+impl Library {
+    fn exercise(&self, id: &RecordId) -> Option<&Exercise> {
+        self.exercises.iter().find(|e| &e.meta.id == id)
+    }
 
-    // Coming back from the identify screen: continue the draft and take the picked machine.
-    let awaiting = AWAITING_PICK.with(|a| a.replace(false));
-    let saved = SAVED.with(|s| s.borrow_mut().take());
-    let opened = OPEN.with(|o| o.borrow_mut().take());
-    let first = match (saved, opened) {
-        (Some(d), _) if awaiting => d,
-        (_, Some(plan)) => {
-            let mut d = new_draft(&state);
-            d.plan = plan;
-            d.saved = true;
-            d.step = 1;
-            d
+    fn name(&self, id: &RecordId) -> String {
+        self.exercise(id)
+            .map_or_else(|| "Unknown exercise".to_string(), |e| e.name.clone())
+    }
+
+    fn measure(&self, id: &RecordId) -> Measure {
+        self.exercise(id).map_or(Measure::Weight, |e| e.measure)
+    }
+
+    /// The machine the step names, else the one of the gym that has its exercise.
+    fn machine(&self, step: &PlanStep) -> Option<&Machine> {
+        let live = || self.machines.iter().filter(|m| !m.meta.is_deleted());
+        live()
+            .find(|m| Some(&m.meta.id) == step.machine.as_ref())
+            .or_else(|| live().find(|m| m.gym == self.gym && m.exercises.contains(&step.exercise)))
+    }
+
+    fn take(&mut self, picked: &Picked) {
+        if self.exercise(&picked.exercise.meta.id).is_none() {
+            self.exercises.push(picked.exercise.clone());
         }
-        _ => new_draft(&state),
-    };
-    let draft = RwSignal::new(first);
-    let message = RwSignal::new(None::<String>);
-    let deleting = RwSignal::new(None::<Plan>);
-    let saving = RwSignal::new(false);
-    let own_types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
-    let adding = RwSignal::new(false);
+    }
+}
 
-    {
-        let state = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            own_types.set(workout_types::load(&state).await);
+/// The signals of the screen. All are owned by it but `draft`, which the app keeps.
+#[derive(Clone, Copy)]
+struct Editor {
+    draft: RwSignal<Option<PlanDraft>>,
+    library: RwSignal<Library>,
+    message: RwSignal<Option<String>>,
+}
+
+impl Editor {
+    fn plan<T: Default>(&self, read: impl FnOnce(&Plan) -> T) -> T {
+        self.draft
+            .with(|d| d.as_ref().map(|d| read(&d.plan)).unwrap_or_default())
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Plan)) {
+        self.draft.update(|d| {
+            if let Some(d) = d {
+                change(&mut d.plan);
+            }
         });
     }
 
+    fn step(&self, index: usize, change: impl FnOnce(&mut PlanStep)) {
+        self.change(|p| {
+            if let Some(step) = p.steps.get_mut(index) {
+                change(step);
+            }
+        });
+    }
+
+    /// Nothing is left to lose: going back no longer asks.
+    fn settle(&self) {
+        self.draft.update(|d| {
+            if let Some(d) = d {
+                d.original = Some(d.plan.clone());
+            }
+        });
+    }
+
+    fn is_changed(&self) -> bool {
+        self.draft
+            .with_untracked(|d| d.as_ref().is_some_and(PlanDraft::is_changed))
+    }
+
+    fn add_machine(&self, machine: &Machine, exercise: &RecordId) {
+        let Some(exercise) = self
+            .library
+            .with_untracked(|l| l.exercise(exercise).cloned())
+        else {
+            return;
+        };
+        let step = new_step(&exercise, Some(machine.meta.id.clone()));
+        self.change(|p| {
+            if !p.steps.iter().any(|s| s.exercise == step.exercise) {
+                p.steps.push(step);
+            }
+        });
+    }
+}
+
+/// The plan editor.
+#[allow(non_snake_case)]
+pub fn View() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    // After a reload there is no draft: start over with a new plan.
+    if state.plan_draft.with_untracked(Option::is_none) {
+        start_new(&state);
+    }
+    let editor = Editor {
+        draft: state.plan_draft,
+        library: RwSignal::new(Library::default()),
+        message: RwSignal::new(None),
+    };
+    let loaded = RwSignal::new(false);
+    let adding = RwSignal::new(false);
+    let editing = RwSignal::new(None::<usize>);
+    let removing = RwSignal::new(None::<usize>);
+    let leaving = RwSignal::new(false);
+    let deleting = RwSignal::new(false);
+    let type_open = RwSignal::new(false);
+    let type_adding = RwSignal::new(false);
+    let saving = RwSignal::new(false);
+    let own_types: RwSignal<Vec<WorkoutType>> = RwSignal::new(Vec::new());
+    // A scanned machine with more than one exercise: which one is meant?
+    let which: RwSignal<Option<Machine>> = RwSignal::new(None);
+
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let mut names = draft.get_untracked();
-            load_names(&state, &mut names).await;
-            draft.update(|d| {
-                d.exercise_names = names.exercise_names;
-                d.exercise_muscles = names.exercise_muscles;
-                d.machine_names = names.machine_names;
-            });
-            if awaiting && let Some(id) = take_picked_machine() {
-                match pending_for(&state, &id).await {
-                    Ok(p) => draft.update(|d| {
-                        if let Some(machine) = &p.machine {
-                            d.machine_names
-                                .insert(machine.as_str().to_string(), p.machine_name.clone());
-                        }
-                        for (ex, name) in &p.options {
-                            d.exercise_names
-                                .insert(ex.as_str().to_string(), name.clone());
-                        }
-                        d.step = 1;
-                        d.pending = Some(p);
-                    }),
-                    Err(e) => message.set(Some(e)),
+            own_types.try_set(workout_types::load(&state).await);
+            let library = load(&state).await;
+            let scanned = take_picked_machine();
+            if editor.library.try_set(library).is_some() {
+                return;
+            }
+            loaded.try_set(true);
+            let Some(id) = scanned else {
+                return;
+            };
+            let machine = state.repository::<Machine>().get(&id).await.ok().flatten();
+            let Some(machine) = machine else {
+                editor
+                    .message
+                    .try_set(Some("That machine was not found.".to_string()));
+                return;
+            };
+            match machine.exercises.as_slice() {
+                [] => {
+                    editor
+                        .message
+                        .try_set(Some(format!("{} has no exercise yet.", machine.name)));
+                }
+                [one] => editor.add_machine(&machine, &one.clone()),
+                _ => {
+                    which.try_set(Some(machine));
                 }
             }
         });
     }
 
-    let step = Memo::new(move |_| draft.with(|d| d.step));
+    use_leave_guard(move || {
+        commit_typing();
+        let changed = editor.is_changed();
+        if changed {
+            editing.set(None);
+            adding.set(false);
+            leaving.set(true);
+        }
+        changed
+    });
 
-    // Moves between steps. The right move saves on the last step.
     let save = {
         let state = state.clone();
-        move || {
+        Callback::new(move |()| {
+            commit_typing();
+            leaving.set(false);
             if saving.get_untracked() {
                 return;
             }
-            let mut plan = draft.with_untracked(|d| d.plan.clone());
+            let Some(mut plan) = editor
+                .draft
+                .with_untracked(|d| d.as_ref().map(|d| d.plan.clone()))
+            else {
+                return;
+            };
             plan.name = plan.name.trim().to_string();
+            if plan.name.is_empty() {
+                plan.name = editor
+                    .library
+                    .with_untracked(|l| proposed_name(&plan.steps, &l.exercises, &l.muscles));
+            }
             // A type that was removed meanwhile is not kept.
             if let Some(key) = plan.workout_type.as_deref()
                 && own_types.with_untracked(|own| type_name(key, own).is_none())
             {
                 plan.workout_type = None;
             }
+            if plan.steps.is_empty() {
+                editor
+                    .message
+                    .set(Some("Add at least one exercise first.".to_string()));
+                return;
+            }
             if let Err(e) = validate(&plan) {
-                message.set(Some(format!("Cannot save: {e}.")));
+                editor.message.set(Some(format!("Cannot save: {e}.")));
                 return;
             }
             plan.meta.touch(state.clock.now());
@@ -305,96 +401,297 @@ pub fn View() -> impl IntoView {
             wasm_bindgen_futures::spawn_local(async move {
                 match state.repository::<Plan>().put(&plan).await {
                     Ok(()) => {
+                        editor.settle();
                         show_toast("Saved");
                         back();
                     }
-                    Err(e) => message.set(Some(format!("The plan could not be saved: {e}"))),
+                    Err(e) => {
+                        editor
+                            .message
+                            .try_set(Some(format!("The plan could not be saved: {e}")));
+                        saving.try_set(false);
+                    }
                 }
-                saving.set(false);
             });
-        }
+        })
     };
+    use_bar(
+        Signal::stored(Some(history_back())),
+        Signal::stored(Some(
+            BarAction::new("Save", save).enabled(Signal::derive(move || !saving.get())),
+        )),
+    );
 
-    let on_move = move |forward: bool| match forward {
-        true => {
-            let current = step.get_untracked();
-            if let Some(reason) = draft.with_untracked(|d| refusal(d, current)) {
-                message.set(Some(reason.to_string()));
-            } else if current == LAST_STEP {
-                save();
-            } else {
-                message.set(None);
-                draft.update(|d| d.step = current + 1);
-            }
-        }
-        false => {
-            message.set(None);
-            let current = step.get_untracked();
-            if current == 0 {
-                back();
-            } else {
-                draft.update(|d| d.step = current - 1);
+    let is_new = editor
+        .draft
+        .with_untracked(|d| d.as_ref().is_some_and(|d| d.original.is_none()));
+    let title = if is_new { "New plan" } else { "Edit plan" };
+    let name = Signal::derive(move || editor.plan(|p| p.name.clone()));
+    let placeholder = move || {
+        editor
+            .library
+            .with(|l| editor.plan(|p| proposed_name(&p.steps, &l.exercises, &l.muscles)))
+    };
+    let name_field = move || {
+        // Rebuilt only when the proposal changes, which typing a name does not.
+        let placeholder = Memo::new(move |_| placeholder());
+        move || {
+            view! {
+                <TextField
+                    label="Plan name"
+                    value=name
+                    on_input=Callback::new(move |v: String| editor.change(|p| p.name = v))
+                    placeholder=placeholder.get()
+                />
             }
         }
     };
-    {
-        let on_move = StoredValue::new_local(on_move);
-        let back_action = BarAction::new(
-            "Back",
-            Callback::new(move |()| on_move.with_value(|f| f(false))),
-        );
-        let back = Signal::stored(Some(back_action));
-        let next = Signal::derive(move || {
-            let label = if step.get() == LAST_STEP {
-                "Save"
-            } else {
-                "Next"
-            };
-            Some(
-                BarAction::new(
-                    label,
-                    Callback::new(move |()| on_move.with_value(|f| f(true))),
-                )
-                .enabled(Signal::derive(move || !saving.get())),
-            )
+    let rows = move || {
+        let steps = editor.plan(|p| p.steps.clone());
+        if steps.is_empty() {
+            return view! { <Text>"Add the exercises of this plan."</Text> }.into_any();
+        }
+        let rows = editor.library.with(|l| {
+            steps
+                .iter()
+                .enumerate()
+                .map(|(i, step)| {
+                    let title = l.name(&step.exercise);
+                    let value = target_text(step, l.measure(&step.exercise));
+                    view! {
+                        <SwipeRow label="Remove" on_swipe=Callback::new(move |()| removing.set(Some(i)))>
+                            <MenuRow
+                                wrap=true
+                                title=title
+                                value=Signal::stored(value)
+                                on_press=Callback::new(move |()| editing.set(Some(i)))
+                            />
+                        </SwipeRow>
+                    }
+                })
+                .collect_view()
         });
-        use_bar(back, next);
-    }
+        view! { <MenuGroup footer="Tap an exercise to set its targets.">{rows}</MenuGroup> }
+            .into_any()
+    };
+    let type_value = Signal::derive(move || {
+        let key = editor.plan(|p| p.workout_type.clone());
+        own_types.with(|own| {
+            key.and_then(|k| type_name(&k, own).map(str::to_string))
+                .unwrap_or_else(|| "None".to_string())
+        })
+    });
 
-    let title = Signal::derive(move || STEP_TITLES[step.get().min(LAST_STEP)].to_string());
-
-    let body = {
+    let add_sheet = {
         let state = state.clone();
-        move || match step.get() {
-            0 => name_step(draft, deleting, own_types, adding),
-            1 => add_step_view(&state, draft, message),
-            2 => order_step(&state, draft),
-            _ => review_step(draft),
+        move || {
+            if !adding.get() || !loaded.get() {
+                return None;
+            }
+            let person = state
+                .active_person
+                .get_untracked()
+                .map_or_else(|| RecordId::new(""), |p| p.meta.id);
+            let gym = editor.library.with_untracked(|l| l.gym.clone());
+            let marked = Signal::derive(move || {
+                editor.plan(|p| {
+                    p.steps
+                        .iter()
+                        .map(|s| s.exercise.clone())
+                        .collect::<Vec<_>>()
+                })
+            });
+            let on_pick = Callback::new(move |picked: Picked| {
+                editor.library.update(|l| l.take(&picked));
+                let step = new_step(&picked.exercise, None);
+                editor.change(|p| {
+                    if !p.steps.iter().any(|s| s.exercise == step.exercise) {
+                        p.steps.push(step);
+                    }
+                });
+            });
+            let on_scan = Callback::new(move |()| {
+                adding.set(false);
+                navigate(Screen::Identify(IdentifyIntent::PickScan));
+            });
+            Some(view! {
+                <AddExerciseSheet
+                    gym=gym
+                    person=person
+                    marked=marked
+                    bare=true
+                    on_pick=on_pick
+                    on_scan=on_scan
+                    on_close=Callback::new(move |()| adding.set(false))
+                />
+            })
         }
     };
 
+    let which_sheet = move || {
+        let machine = which.get()?;
+        let rows = editor.library.with(|l| {
+            machine
+                .exercises
+                .iter()
+                .map(|id| {
+                    let (id, machine) = (id.clone(), machine.clone());
+                    view! {
+                        <MenuRow
+                            wrap=true
+                            title=l.name(&id)
+                            chevron=false
+                            on_press=Callback::new(move |()| {
+                                editor.add_machine(&machine, &id);
+                                which.set(None);
+                            })
+                        />
+                    }
+                })
+                .collect_view()
+        });
+        Some(view! {
+            <Sheet title="Which exercise?" on_close=Callback::new(move |()| which.set(None))>
+                <MenuGroup header=machine.name.clone()>{rows}</MenuGroup>
+            </Sheet>
+        })
+    };
+
+    let step_sheet = move || {
+        let index = editing.get()?;
+        Some(step_sheet(editor, index, editing, removing))
+    };
+
+    let type_sheet = move || {
+        if !type_open.get() {
+            return None;
+        }
+        let choices = Memo::new(move |_| own_types.with(|own| workout_types::choices(own)));
+        let labels = Signal::derive(move || {
+            choices.with(|c| c.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>())
+        });
+        let selected = Signal::derive(move || {
+            let key = editor.plan(|p| p.workout_type.clone());
+            // A key that no longer names a type counts as no type.
+            let key = own_types.with(|own| key.filter(|k| type_name(k, own).is_some()));
+            Some(choices.with(|c| workout_types::choice_index(c, key.as_deref())))
+        });
+        let pick = Callback::new(move |i: usize| {
+            let key = choices.with(|c| c.get(i).and_then(|(key, _)| key.clone()));
+            editor.change(|p| p.workout_type = key);
+            type_open.set(false);
+        });
+        Some(view! {
+            <Sheet title="Type" on_close=Callback::new(move |()| type_open.set(false))>
+                <Stack>
+                    <Choice options=labels selected=selected on_select=pick />
+                    <Button
+                        label="Add a type"
+                        variant=ButtonVariant::Tonal
+                        on_press=Callback::new(move |()| type_adding.set(true))
+                    />
+                </Stack>
+            </Sheet>
+        })
+    };
+
+    let leave_dialog = move || {
+        leaving.get().then(|| {
+            let discard = Callback::new(move |()| {
+                leaving.set(false);
+                editor.settle();
+                back();
+            });
+            view! {
+                <Dialog
+                    title="Save plan?"
+                    actions=vec![
+                        DialogAction::new(
+                            "Keep editing",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| leaving.set(false)),
+                        ),
+                        DialogAction::new("Discard", ButtonVariant::Danger, discard),
+                        DialogAction::new("Save", ButtonVariant::Primary, save),
+                    ]
+                >
+                    <Text>"The changes to this plan are not saved yet."</Text>
+                </Dialog>
+            }
+        })
+    };
+
+    let remove_dialog = {
+        let clock = state.clock;
+        move || {
+            let i = removing.get()?;
+            let id = editor.plan(|p| p.steps.get(i).map(|s| s.exercise.clone()))?;
+            let name = editor.library.with_untracked(|l| l.name(&id));
+            let confirm = Callback::new(move |()| {
+                removing.set(None);
+                editor.change(|p| {
+                    let _ = remove_step(p, i, &clock);
+                });
+            });
+            Some(view! {
+                <Dialog
+                    title="Remove exercise?"
+                    actions=vec![
+                        DialogAction::new(
+                            "Keep",
+                            ButtonVariant::Plain,
+                            Callback::new(move |()| removing.set(None)),
+                        ),
+                        DialogAction::new("Remove", ButtonVariant::Danger, confirm),
+                    ]
+                >
+                    <Text>{format!("{name} will be removed from the plan.")}</Text>
+                </Dialog>
+            })
+        }
+    };
+
+    let delete_row = (!is_new).then(|| {
+        view! {
+            <MenuGroup>
+                <MenuRow
+                    wrap=true
+                    title="Delete plan"
+                    icon=IconName::Trash
+                    tone=RowTone::Danger
+                    on_press=Callback::new(move |()| deleting.set(true))
+                />
+            </MenuGroup>
+        }
+    });
     let delete_dialog = {
         let state = state.clone();
         move || {
-            let plan = deleting.get()?;
-            let confirm = {
-                let state = state.clone();
-                let plan = plan.clone();
-                Callback::new(move |()| {
-                    deleting.set(None);
-                    let (state, id) = (state.clone(), plan.meta.id.clone());
-                    wasm_bindgen_futures::spawn_local(async move {
-                        let now = state.clock.now();
-                        match state.repository::<Plan>().soft_delete(&id, now).await {
-                            Ok(()) => {
-                                show_toast("Plan deleted");
-                                back();
-                            }
-                            Err(e) => message.set(Some(format!("Could not delete: {e}"))),
+            if !deleting.get() {
+                return None;
+            }
+            let (id, name) = editor.plan(|p| Some((p.meta.id.clone(), p.name.clone())))?;
+            let state = state.clone();
+            let confirm = Callback::new(move |()| {
+                deleting.set(false);
+                let (state, id) = (state.clone(), id.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let now = state.clock.now();
+                    match state.repository::<Plan>().soft_delete(&id, now).await {
+                        Ok(()) => {
+                            editor.settle();
+                            show_toast("Plan deleted");
+                            // Past the page of the plan that is gone.
+                            open_tab(Screen::Plans);
                         }
-                    });
-                })
-            };
+                        Err(e) => {
+                            editor
+                                .message
+                                .try_set(Some(format!("Could not delete: {e}")));
+                        }
+                    }
+                });
+            });
             Some(view! {
                 <Dialog
                     title="Delete plan?"
@@ -402,12 +699,12 @@ pub fn View() -> impl IntoView {
                         DialogAction::new(
                             "Keep",
                             ButtonVariant::Plain,
-                            Callback::new(move |()| deleting.set(None)),
+                            Callback::new(move |()| deleting.set(false)),
                         ),
                         DialogAction::new("Delete", ButtonVariant::Danger, confirm),
                     ]
                 >
-                    <Text>{format!("{} will be removed from the plan list.", plan.name)}</Text>
+                    <Text>{format!("{name} will be removed from the plan list.")}</Text>
                 </Dialog>
             })
         }
@@ -415,583 +712,260 @@ pub fn View() -> impl IntoView {
 
     view! {
         <Page scroll=true>
-            <Stack>
-                {move || message.get().map(|m| view! { <Banner message=m /> })}
-                <StepView count=STEP_TITLES.len() index=step title=title>
-                    {body}
-                </StepView>
-                {delete_dialog}
-                <AddTypeDialog
-                    open=adding
-                    types=own_types
-                    on_added=Callback::new(move |added: WorkoutType| {
-                        draft.update(|d| d.plan.workout_type = Some(added.key().to_string()));
-                    })
-                />
+            <Stack gap=Gap::Large>
+                <PageTitle title=title />
+                {move || editor.message.get().map(|m| view! { <Banner message=m /> })}
+                {name_field()}
+                <Stack>
+                    {rows}
+                    <Button
+                        label="Add exercise"
+                        variant=ButtonVariant::Tonal
+                        on_press=Callback::new(move |()| {
+                            editor.message.set(None);
+                            adding.set(true);
+                        })
+                    />
+                </Stack>
+                <MenuGroup>
+                    <MenuRow
+                        wrap=true
+                        title="Type"
+                        value=type_value
+                        on_press=Callback::new(move |()| type_open.set(true))
+                    />
+                </MenuGroup>
+                {delete_row}
             </Stack>
+            {add_sheet}
+            {which_sheet}
+            {step_sheet}
+            {type_sheet}
+            {remove_dialog}
+            {leave_dialog}
+            {delete_dialog}
+            <AddTypeDialog
+                open=type_adding
+                types=own_types
+                on_added=Callback::new(move |added: WorkoutType| {
+                    editor.change(|p| p.workout_type = Some(added.key().to_string()));
+                })
+            />
         </Page>
     }
 }
 
-fn name_step(
-    draft: RwSignal<Draft>,
-    deleting: RwSignal<Option<Plan>>,
-    own_types: RwSignal<Vec<WorkoutType>>,
-    adding: RwSignal<bool>,
-) -> AnyView {
-    let choices = Memo::new(move |_| own_types.with(|own| workout_types::choices(own)));
-    let labels = Signal::derive(move || {
-        choices.with(|c| c.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>())
-    });
-    let selected = Signal::derive(move || {
-        let key = draft.with(|d| d.plan.workout_type.clone());
-        // A key that no longer names a type counts as no type.
-        let key = own_types.with(|own| key.filter(|k| type_name(k, own).is_some()));
-        Some(choices.with(|c| workout_types::choice_index(c, key.as_deref())))
-    });
-    let pick = Callback::new(move |i: usize| {
-        let key = choices.with(|c| c.get(i).and_then(|(key, _)| key.clone()));
-        draft.update(|d| d.plan.workout_type = key);
-    });
-    let name = Signal::derive(move || draft.with(|d| d.plan.name.clone()));
-    let delete_row = move || {
-        draft.with(|d| d.saved).then(|| {
-            view! {
-                <MenuGroup>
-                    <MenuRow
-                        title="Delete plan"
-                        icon=IconName::Trash
-                        tone=RowTone::Danger
-                        on_press=Callback::new(move |()| {
-                            deleting.set(Some(draft.with_untracked(|d| d.plan.clone())))
-                        })
-                    />
-                </MenuGroup>
-            }
-        })
-    };
-    view! {
-        <Stack gap=Gap::Large>
-            <Stack>
-                <TextField
-                    label="Plan name"
-                    value=name
-                    on_input=Callback::new(move |v: String| {
-                        draft.update(|d| d.plan.name = v);
-                    })
-                    placeholder="Push day"
-                />
-                <Text variant=TextVariant::Caption>"Tap Next to add exercises."</Text>
-            </Stack>
-            <Stack>
-                <Text variant=TextVariant::Caption>"Workout type"</Text>
-                <Choice options=labels selected=selected on_select=pick />
-                <MenuGroup>
-                    <MenuRow
-                        title="Add a type"
-                        icon=IconName::Plus
-                        on_press=Callback::new(move |()| adding.set(true))
-                    />
-                </MenuGroup>
-            </Stack>
-            {delete_row}
-        </Stack>
-    }
-    .into_any()
-}
-
-fn add_step_view(
-    state: &AppState,
-    draft: RwSignal<Draft>,
-    message: RwSignal<Option<String>>,
-) -> AnyView {
-    let state = state.clone();
-    let has_pending = Memo::new(move |_| draft.with(|d| d.pending.is_some()));
-    let choosing = RwSignal::new(false);
-    let library: RwSignal<Vec<Exercise>> = RwSignal::new(Vec::new());
-    let machines: RwSignal<Vec<Machine>> = RwSignal::new(Vec::new());
-    let own: RwSignal<Vec<pumpen_core::muscle::MuscleGroup>> = RwSignal::new(Vec::new());
-    {
-        let state = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            library.try_set(state.exercises().list().await.unwrap_or_default());
-            machines.try_set(
-                state
-                    .repository::<Machine>()
-                    .list()
-                    .await
-                    .unwrap_or_default(),
-            );
-            own.try_set(muscle_groups::load(&state).await);
-        });
-    }
-    let choose = Callback::new(move |()| choosing.set(true));
-    let pick = Callback::new(move |id: RecordId| {
-        choosing.set(false);
-        let Some(name) = library
-            .with_untracked(|all| all.iter().find(|e| e.meta.id == id).map(|e| e.name.clone()))
-        else {
-            return;
-        };
-        draft.update(|d| {
-            d.exercise_names
-                .insert(id.as_str().to_string(), name.clone());
-            d.pending = Some(Pending {
-                machine: None,
-                machine_name: name.clone(),
-                options: vec![(id, name)],
-                chosen: Some(0),
-                sets: DEFAULT_SETS,
-                reps: DEFAULT_REPS,
-            });
-        });
-    });
-    let content = move || {
-        {
-            if has_pending.get() {
-                pending_view(state.clone(), draft, message).into_any()
-            } else {
-                let scan = Callback::new(move |()| {
-                    SAVED.with(|s| *s.borrow_mut() = Some(draft.get_untracked()));
-                    AWAITING_PICK.with(|a| a.set(true));
-                    navigate(Screen::Identify(IdentifyIntent::Pick));
-                });
-                let from_machines = Callback::new(move |()| {
-                    SAVED.with(|s| *s.borrow_mut() = Some(draft.get_untracked()));
-                    AWAITING_PICK.with(|a| a.set(true));
-                    navigate(Screen::Identify(IdentifyIntent::PickRegistered));
-                });
-                let rows = move || {
-                    let d = draft.get();
-                    let rows = d
-                        .plan
-                        .steps
-                        .iter()
-                        .map(|s| {
-                            view! {
-                                <ListItem
-                                    title=exercise_name(&d, s)
-                                    subtitle=step_subtitle(&d, s)
-                                    on_press=Callback::new(|()| {})
-                                />
-                            }
-                        })
-                        .collect_view();
-                    view! { <List>{rows}</List> }
-                };
-                view! {
-                    <Stack>
-                        <Button label="Choose an exercise" on_press=choose />
-                        <Button
-                            label="Choose from my machines"
-                            variant=ButtonVariant::Plain
-                            on_press=from_machines
-                        />
-                        <Button
-                            label="Scan or type a machine"
-                            variant=ButtonVariant::Plain
-                            on_press=scan
-                        />
-                        <Text variant=TextVariant::Caption>
-                            "A chosen exercise gets its machine in the gym where you train. A scanned machine is the one preferred there."
-                        </Text>
-                        {rows}
-                    </Stack>
-                }
-                .into_any()
-            }
-        }
-        .into_any()
-    };
-    view! {
-        {content}
-        <Show when=move || choosing.get()>
-            <Dialog
-                title="Choose an exercise"
-                actions=vec![
-                    DialogAction::new(
-                        "Cancel",
-                        ButtonVariant::Plain,
-                        Callback::new(move |()| choosing.set(false)),
-                    ),
-                ]
-            >
-                {move || {
-                    let all = library.get();
-                    let live: Vec<&Exercise> = all.iter().filter(|e| !e.meta.is_deleted()).collect();
-                    if live.is_empty() {
-                        return view! {
-                            <Text>
-                                "No exercises yet. Add some under Exercises on Home, or on a machine."
-                            </Text>
-                        }
-                        .into_any();
-                    }
-                    group_by_muscle(&live, &machines.get(), &own.get())
-                        .into_iter()
-                        .map(|group| {
-                            let rows = group
-                                .rows
-                                .into_iter()
-                                .map(|row| {
-                                    let id = row.id;
-                                    view! {
-                                        <MenuRow
-                                            title=row.name
-                                            chevron=false
-                                            on_press=Callback::new(move |()| pick.run(id.clone()))
-                                        />
-                                    }
-                                })
-                                .collect_view();
-                            view! { <MenuGroup header=group.title>{rows}</MenuGroup> }
-                        })
-                        .collect_view()
-                        .into_any()
-                }}
-            </Dialog>
-        </Show>
-    }
-    .into_any()
-}
-
-fn pending_view(
-    state: AppState,
-    draft: RwSignal<Draft>,
-    message: RwSignal<Option<String>>,
+/// A stepper over the whole numbers from 1 to `max`, with its unit below the number.
+fn count_stepper(
+    value: Signal<u32>,
+    max: u32,
+    unit: &'static str,
+    set: Callback<u32>,
+    on_error: Callback<String>,
 ) -> impl IntoView {
-    let _ = &state;
-    let machine = draft.with_untracked(|d| {
-        d.pending
-            .as_ref()
-            .map(|p| p.machine_name.clone())
-            .unwrap_or_default()
-    });
-    let options = Signal::derive(move || {
-        draft.with(|d| {
-            d.pending
-                .as_ref()
-                .map(|p| p.options.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>())
-                .unwrap_or_default()
-        })
-    });
-    let chosen = Signal::derive(move || draft.with(|d| d.pending.as_ref().and_then(|p| p.chosen)));
-    let many = draft.with_untracked(|d| d.pending.as_ref().is_some_and(|p| p.options.len() > 1));
-    let sets =
-        Signal::derive(move || draft.with(|d| d.pending.as_ref().map(|p| p.sets as usize - 1)));
-    let reps =
-        Signal::derive(move || draft.with(|d| d.pending.as_ref().map(|p| p.reps as usize - 1)));
-    let labels = Signal::stored(number_labels());
-    let set_sets = move |n: u32| {
-        draft.update(|d| {
-            if let Some(p) = d.pending.as_mut() {
-                p.sets = n;
-            }
-        })
-    };
-    let set_reps = move |n: u32| {
-        draft.update(|d| {
-            if let Some(p) = d.pending.as_mut() {
-                p.reps = n;
-            }
-        })
-    };
-    let commit = {
-        let clock = state.clock;
-        move |()| {
-            let Some(p) = draft.with_untracked(|d| d.pending.clone()) else {
-                return;
-            };
-            let Some((exercise, _)) = p.chosen.and_then(|i| p.options.get(i).cloned()) else {
-                message.set(Some("Pick the exercise first.".to_string()));
-                return;
-            };
-            let step = PlanStep {
-                exercise,
-                machine: p.machine,
-                target_sets: p.sets,
-                target_reps: p.reps,
-            };
-            let mut failure = None;
-            draft.update(|d| match add_step(&mut d.plan, step, &clock) {
-                Ok(()) => d.pending = None,
-                Err(e) => failure = Some(e),
-            });
-            message.set(failure.map(|e| format!("Cannot add: {e}.")));
-        }
-    };
-    let choose_picker = many.then(|| {
-        view! {
-            <Text>"This machine has several exercises. Which one?"</Text>
-            <Choice
-                options=options
-                selected=chosen
-                on_select=Callback::new(move |i| {
-                    draft.update(|d| {
-                        if let Some(p) = d.pending.as_mut() {
-                            p.chosen = Some(i);
-                        }
-                    })
-                })
-            />
-        }
-    });
+    let labels: Vec<String> = (1..=max).map(|n| n.to_string()).collect();
     view! {
-        <Stack>
-            <Heading level=3>{machine}</Heading>
-            {choose_picker}
-            <Text variant=TextVariant::Caption>"Sets"</Text>
-            <ValueField
-                labels=labels
-                selected=sets
-                on_change=Callback::new(move |i| set_sets(i as u32 + 1))
-                on_edit=Callback::new(move |t: String| {
-                    if let Some(n) = parse_target(&t) {
-                        set_sets(n);
-                    }
-                })
-                inputmode="numeric"
-            />
-            <Text variant=TextVariant::Caption>"Reps"</Text>
-            <ValueField
-                labels=labels
-                selected=reps
-                on_change=Callback::new(move |i| set_reps(i as u32 + 1))
-                on_edit=Callback::new(move |t: String| {
-                    if let Some(n) = parse_target(&t) {
-                        set_reps(n);
-                    }
-                })
-                inputmode="numeric"
-            />
-            <Button
-                label="Add to plan"
-                disabled=Signal::derive(move || chosen.get().is_none())
-                on_press=Callback::new(commit)
-            />
-            <Button
-                label="Cancel"
-                variant=ButtonVariant::Plain
-                on_press=Callback::new(move |()| draft.update(|d| d.pending = None))
-            />
-        </Stack>
-    }
-}
-
-fn order_step(state: &AppState, draft: RwSignal<Draft>) -> AnyView {
-    let clock = state.clock;
-    // The step a swipe asked to remove; nothing is removed before the dialog is confirmed.
-    let removing = RwSignal::new(None::<usize>);
-    let rows = move || {
-        let d = draft.get();
-        let last = d.plan.steps.len().saturating_sub(1);
-        let rows = d
-            .plan
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let shift = move |to: usize| {
-                    Callback::new(move |()| {
-                        draft.update(|d| {
-                            let _ = move_step(&mut d.plan, i, to, &clock);
-                        })
-                    })
-                };
-                let title = format!("{}. {}", i + 1, exercise_name(&d, s));
-                let subtitle = step_subtitle(&d, s);
-                view! {
-                    <SwipeRow
-                        label="Remove"
-                        on_swipe=Callback::new(move |()| removing.set(Some(i)))
-                    >
-                    <ListItem
-                        title=title
-                        subtitle=subtitle
-                        on_press=Callback::new(|()| {})
-                    >
-                        <Row gap=Gap::Small>
-                            <Button
-                                label="Up"
-                                variant=ButtonVariant::Plain
-                                disabled=i == 0
-                                on_press=shift(i.saturating_sub(1))
-                            />
-                            <Button
-                                label="Down"
-                                variant=ButtonVariant::Plain
-                                disabled=i == last
-                                on_press=shift(i + 1)
-                            />
-                            <Button
-                                label="Remove"
-                                variant=ButtonVariant::Plain
-                                on_press=Callback::new(move |()| {
-                                    draft.update(|d| {
-                                        let _ = remove_step(&mut d.plan, i, &clock);
-                                    })
-                                })
-                            />
-                        </Row>
-                    </ListItem>
-                    </SwipeRow>
-                }
+        <Stepper
+            labels=Signal::stored(labels)
+            selected=Signal::derive(move || Some((value.get().clamp(1, max) - 1) as usize))
+            on_change=Callback::new(move |i: usize| set.run(i as u32 + 1))
+            on_edit=Callback::new(move |text: String| match text.trim().parse::<u32>() {
+                Ok(n) if (1..=max).contains(&n) => set.run(n),
+                _ => on_error.run(format!("Enter a whole number from 1 to {max} {unit}.")),
             })
-            .collect_view();
-        view! { <List>{rows}</List> }
-    };
-    let remove_dialog = move || {
-        let i = removing.get()?;
-        let name = draft.with_untracked(|d| d.plan.steps.get(i).map(|s| exercise_name(d, s)))?;
-        let confirm = Callback::new(move |()| {
-            removing.set(None);
-            draft.update(|d| {
-                let _ = remove_step(&mut d.plan, i, &clock);
-            });
-        });
-        Some(view! {
-            <Dialog
-                title="Remove exercise?"
-                actions=vec![
-                    DialogAction::new(
-                        "Keep",
-                        ButtonVariant::Plain,
-                        Callback::new(move |()| removing.set(None)),
-                    ),
-                    DialogAction::new("Remove", ButtonVariant::Danger, confirm),
-                ]
-            >
-                <Text>{format!("{name} will be removed from the plan.")}</Text>
-            </Dialog>
-        })
-    };
-    view! {
-        <Stack>
-            <Text variant=TextVariant::Caption>
-                "Move exercises up or down, or remove one. Tap Next to review."
-            </Text>
-            {rows}
-            {remove_dialog}
-        </Stack>
+            unit=unit
+            inputmode="numeric"
+            decrease_label=format!("Fewer {unit}")
+            increase_label=format!("More {unit}")
+        />
     }
-    .into_any()
 }
 
-fn review_step(draft: RwSignal<Draft>) -> AnyView {
-    let rows = move || {
-        let d = draft.get();
-        let rows = d
-            .plan
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                view! {
-                    <ListItem
-                        title=format!("{}. {}", i + 1, exercise_name(&d, s))
-                        subtitle=step_subtitle(&d, s)
-                        on_press=Callback::new(|()| {})
+/// The targets of one exercise, with "Move up", "Move down" and "Remove".
+fn step_sheet(
+    editor: Editor,
+    index: usize,
+    editing: RwSignal<Option<usize>>,
+    removing: RwSignal<Option<usize>>,
+) -> impl IntoView {
+    let error = RwSignal::new(None::<String>);
+    let on_error = Callback::new(move |m| error.set(Some(m)));
+    let step = editor
+        .draft
+        .with_untracked(|d| d.as_ref().and_then(|d| d.plan.steps.get(index).cloned()));
+    let step = step?;
+    let (title, measure, weights) = editor.library.with_untracked(|l| {
+        (
+            l.name(&step.exercise),
+            l.measure(&step.exercise),
+            weight_list(l.machine(&step), l.exercise(&step.exercise)),
+        )
+    });
+    let count = editor.plan(|p| p.steps.len());
+    let sets = RwSignal::new(step.target_sets);
+    let set_sets = Callback::new(move |n| {
+        error.set(None);
+        sets.set(n);
+        editor.step(index, |s| s.target_sets = n);
+    });
+    let targets = match measure {
+        Measure::Duration => {
+            let minutes = RwSignal::new((step.target_seconds.unwrap_or(DEFAULT_SECONDS) + 30) / 60);
+            let set_minutes = Callback::new(move |n: u32| {
+                error.set(None);
+                minutes.set(n);
+                editor.step(index, |s| s.target_seconds = Some(n * 60));
+            });
+            count_stepper(minutes.into(), MAX_MINUTES, "min", set_minutes, on_error).into_any()
+        }
+        _ => {
+            let values = Values {
+                reps: RwSignal::new(step.target_reps),
+                load: RwSignal::new(step.target_weight.map(Load::Weight)),
+                on_reps: Callback::new(move |_| {}),
+                on_load: Callback::new(move |_| {}),
+                on_error,
+            };
+            let values = Values {
+                on_reps: Callback::new(move |n| {
+                    error.set(None);
+                    values.reps.set(n);
+                    editor.step(index, |s| s.target_reps = n);
+                }),
+                on_load: Callback::new(move |load: Load| {
+                    error.set(None);
+                    // 0 takes the weight back.
+                    let weight = match load {
+                        Load::Weight(g) if g != Grams::new(0) => Some(g),
+                        _ => None,
+                    };
+                    values.load.set(weight.map(Load::Weight));
+                    editor.step(index, |s| s.target_weight = weight);
+                }),
+                ..values
+            };
+            let load =
+                (measure == Measure::Weight).then(|| load_stepper(measure, &weights, values));
+            view! { {reps_stepper(values)} {load} }.into_any()
+        }
+    };
+    let close = Callback::new(move |()| {
+        commit_typing();
+        editing.set(None);
+    });
+    let clock = expect_context::<AppState>().clock;
+    let shift = move |to: usize| {
+        Callback::new(move |()| {
+            commit_typing();
+            editor.change(|p| {
+                let _ = move_step(p, index, to, &clock);
+            });
+            editing.set(Some(to));
+        })
+    };
+    Some(view! {
+        <Sheet title=title close_label="Done" on_close=close>
+            <Stack>
+                {move || error.get().map(|m| view! { <Banner message=m /> })}
+                {count_stepper(sets.into(), MAX_SETS, "sets", set_sets, on_error)}
+                {targets}
+                <ButtonRow>
+                    <Button
+                        label="Move up"
+                        variant=ButtonVariant::Tonal
+                        disabled={index == 0}
+                        on_press=shift(index.saturating_sub(1))
                     />
-                }
-            })
-            .collect_view();
-        view! { <List>{rows}</List> }
-    };
-    view! {
-        <Stack>
-            <Heading level=3>{move || draft.with(|d| d.plan.name.trim().to_string())}</Heading>
-            {rows}
-            <Text variant=TextVariant::Caption>
-                "Tap Save to keep the plan."
-            </Text>
-        </Stack>
-    }
-    .into_any()
+                    <Button
+                        label="Move down"
+                        variant=ButtonVariant::Tonal
+                        disabled={index + 1 >= count}
+                        on_press=shift(index + 1)
+                    />
+                </ButtonRow>
+                <Button
+                    label="Remove"
+                    variant=ButtonVariant::Plain
+                    on_press=Callback::new(move |()| {
+                        editing.set(None);
+                        removing.set(Some(index));
+                    })
+                />
+            </Stack>
+        </Sheet>
+    })
+}
+
+/// The names of the exercises of `steps`, for a line of a card.
+pub(super) fn exercise_names(steps: &[PlanStep], exercises: &HashMap<RecordId, String>) -> String {
+    steps
+        .iter()
+        .filter_map(|s| exercises.get(&s.exercise).map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pumpen_core::kinds::ExerciseKind;
     use pumpen_core::record::Timestamp;
 
-    fn draft(name: &str, steps: usize) -> Draft {
-        let step = |i: usize| PlanStep {
-            exercise: RecordId::new(format!("e{i}")),
-            machine: None,
-            target_sets: 3,
-            target_reps: 10,
-        };
-        Draft {
-            plan: Plan {
-                meta: RecordMeta::new(RecordId::new("p"), Timestamp(1)),
-                name: name.to_string(),
-                steps: (0..steps).map(step).collect(),
-                workout_type: None,
-            },
-            step: 0,
-            exercise_names: HashMap::new(),
-            exercise_muscles: HashMap::new(),
-            machine_names: HashMap::new(),
-            pending: None,
-            saved: false,
+    fn exercise(id: &str, muscle: &str, measure: Measure) -> Exercise {
+        Exercise {
+            meta: RecordMeta::new(RecordId::new(id), Timestamp(1)),
+            name: id.to_string(),
+            kind: ExerciseKind::Machine,
+            measure,
+            aliases: Vec::new(),
+            muscles: vec![muscle.to_string()],
+            workout_types: Vec::new(),
         }
     }
 
     #[test]
-    fn targets_are_numbers_from_one_to_the_maximum() {
-        assert_eq!(parse_target(" 12 "), Some(12));
-        assert_eq!(parse_target("0"), None);
-        assert_eq!(parse_target("100"), None);
-        assert_eq!(parse_target("x"), None);
-        assert_eq!(number_labels().len(), MAX_TARGET as usize);
+    fn a_pick_gets_three_sets_of_ten_or_ten_minutes() {
+        let press = new_step(&exercise("press", "quads", Measure::Weight), None);
+        assert_eq!(target_text(&press, Measure::Weight), "3 \u{d7} 10");
+        let bike = new_step(&exercise("bike", "cardio", Measure::Duration), None);
+        assert_eq!((bike.target_sets, bike.target_seconds), (1, Some(600)));
+        assert_eq!(target_text(&bike, Measure::Duration), "10\u{a0}min");
     }
 
     #[test]
-    fn moving_on_needs_a_name_and_for_later_steps_exercises() {
-        assert!(refusal(&draft(" ", 2), 0).is_some());
-        assert!(refusal(&draft("Push", 0), 0).is_none());
-        assert!(refusal(&draft("Push", 0), 1).is_some());
-        assert!(refusal(&draft("Push", 1), 3).is_none());
-    }
-
-    #[test]
-    fn a_pending_exercise_blocks_leaving_the_add_step() {
-        let mut d = draft("Push", 1);
-        d.pending = Some(Pending {
-            machine: Some(RecordId::new("m")),
-            machine_name: "Press".into(),
-            options: vec![],
-            chosen: None,
-            sets: 3,
-            reps: 10,
-        });
-        assert!(refusal(&d, 1).is_some());
-    }
-
-    #[test]
-    fn step_text_names_the_exercise_and_targets() {
-        let mut d = draft("Push", 1);
-        d.exercise_names.insert("e0".into(), "Chest press".into());
-        d.plan.steps[0].machine = Some(RecordId::new("m"));
-        d.machine_names.insert("m".into(), "Press 3".into());
-        let s = &d.plan.steps[0];
-        assert_eq!(exercise_name(&d, s), "Chest press");
-        assert_eq!(step_subtitle(&d, s), "3 x 10, Press 3");
-    }
-
-    #[test]
-    fn a_step_without_a_machine_shows_the_primary_muscle() {
-        let mut d = draft("Push", 1);
-        let s = d.plan.steps[0].clone();
-        assert_eq!(step_subtitle(&d, &s), "3 x 10");
-        d.exercise_muscles.insert("e0".into(), "Chest".into());
-        assert_eq!(step_subtitle(&d, &s), "3 x 10, Chest");
-        // A machine, when there is one, wins.
-        d.plan.steps[0].machine = Some(RecordId::new("m"));
-        d.machine_names.insert("m".into(), "Press 3".into());
+    fn targets_read_with_weight_and_sets() {
+        let mut step = new_step(&exercise("press", "quads", Measure::Weight), None);
+        step.target_reps = 12;
+        step.target_weight = Some(Grams::new(30_000));
         assert_eq!(
-            step_subtitle(&d, &d.plan.steps[0].clone()),
-            "3 x 10, Press 3"
+            target_text(&step, Measure::Weight),
+            "3 \u{d7} 12 \u{b7} 30\u{a0}kg"
+        );
+        assert_eq!(target_text(&step, Measure::Level), "3 \u{d7} 12");
+        step.target_seconds = Some(1200);
+        assert_eq!(
+            target_text(&step, Measure::Duration),
+            "3 \u{d7} 20\u{a0}min"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_plan_is_named_after_its_two_main_muscles() {
+        let all = vec![
+            exercise("row", "back", Measure::Weight),
+            exercise("press", "chest", Measure::Weight),
+            exercise("fly", "chest", Measure::Weight),
+        ];
+        let steps = |ids: &[&str]| -> Vec<PlanStep> {
+            ids.iter()
+                .map(|id| new_step(all.iter().find(|e| e.name == *id).unwrap(), None))
+                .collect()
+        };
+        assert_eq!(proposed_name(&[], &all, &[]), "My workout");
+        assert_eq!(proposed_name(&steps(&["row"]), &all, &[]), "Back");
+        assert_eq!(
+            proposed_name(&steps(&["row", "press", "fly"]), &all, &[]),
+            "Chest and back"
         );
     }
 }

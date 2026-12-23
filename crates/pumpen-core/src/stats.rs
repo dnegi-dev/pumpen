@@ -946,6 +946,8 @@ mod tests {
             machine: None,
             target_sets: 3,
             target_reps: 10,
+            target_weight: None,
+            target_seconds: None,
             replaces: None,
         }
     }

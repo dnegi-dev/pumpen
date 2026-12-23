@@ -165,7 +165,7 @@ pub(super) fn wake_lock_release() {
 }
 
 /// Takes over a value that is still being typed: leaving the field commits it.
-pub(super) fn commit_typing() {
+pub(crate) fn commit_typing() {
     let field = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.active_element())

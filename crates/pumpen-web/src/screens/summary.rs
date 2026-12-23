@@ -315,7 +315,7 @@ fn number_items(
 }
 
 /// The name proposed for a plan: the two muscles trained most, `Chest and back`.
-fn plan_name_for(muscles: &[String]) -> String {
+pub(super) fn plan_name_for(muscles: &[String]) -> String {
     match muscles {
         [] => "My workout".to_string(),
         [one] => one.clone(),
