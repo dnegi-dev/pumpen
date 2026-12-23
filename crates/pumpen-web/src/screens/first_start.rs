@@ -6,7 +6,7 @@
 use leptos::prelude::*;
 use pumpen_core::gym::Gym;
 use pumpen_core::logging::AppSettings;
-use pumpen_core::person::{HoldTime, Person, next_free_color, validate_name};
+use pumpen_core::person::{Person, next_free_color, validate_name};
 use pumpen_core::ports::{Clock, IdSource, Repository};
 use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
 use pumpen_core::workout::Workout;
@@ -44,7 +44,6 @@ fn person_for(
         aliases: Vec::new(),
         color: next_free_color(existing),
         photo: None,
-        hold_time: HoldTime::default(),
     })
 }
 

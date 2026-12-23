@@ -1,15 +1,14 @@
 //! App root. Owned by task #37.
 //!
-//! Opens the database, then shows the screen for the current navigation state with the single
-//! magic button on top. Screens only combine `pumpen-ui` components.
+//! Opens the database, then shows the screen for the current navigation state with the tab bar
+//! or the tap bar below it. Screens only combine `pumpen-ui` components.
 
 use leptos::prelude::*;
-use pumpen_core::logging::{NavStyle, ScreenTransition};
+use pumpen_core::logging::ScreenTransition;
 use pumpen_ui::bottom_bar::BottomBar;
 use pumpen_ui::feedback::Toast;
 use pumpen_ui::icon::IconName;
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::magic_button::MagicButton;
 use pumpen_ui::motion::{Mode, Transition};
 use pumpen_ui::style::Styles;
 use pumpen_ui::tab_bar::{Tab, TabBar};
@@ -58,25 +57,13 @@ pub fn App() -> impl IntoView {
 }
 
 /// Provides the state and navigation, shows the current screen and, below it, the tab bar on the
-/// four root screens, else the magic button or the tap bar as the Navigation setting says
-/// (ADR 0012 and 0013), in the workout too.
+/// four root screens, else the tap bar; the workout has its own dock (ADR 0012, 0013 and 0014).
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
-    let hold_time = state.hold_time;
     let transition = state.screen_transition;
-    let nav_style = state.nav_style;
     provide_context(state);
     let nav = Nav::install(screen);
     let current = nav.screen();
-    // The style decides everywhere, the workout included (ADR 0009 and 0012, amendments).
-    // Held moves use the hold time; the instant style has none.
-    let button_hold = Signal::derive(move || {
-        if nav_style.get() == NavStyle::FloatingInstant {
-            0
-        } else {
-            hold_time.get()
-        }
-    });
     // The workout has its own dock instead of the tap bar.
     let in_workout = Memo::new(move |_| matches!(current.get(), Screen::Workout(_)));
     view! {
@@ -140,15 +127,6 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
                         ]
                         current=tab
                         on_select=Callback::new(|i: usize| open_tab(TABS[i].clone()))
-                    />
-                }
-                .into_any()
-            } else if nav_style.get() != NavStyle::Bar {
-                view! {
-                    <MagicButton
-                        moves=nav.moves()
-                        hold_ms=button_hold
-                        on_move=Callback::new(move |direction| nav.on_move(direction))
                     />
                 }
                 .into_any()

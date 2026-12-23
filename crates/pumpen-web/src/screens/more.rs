@@ -63,7 +63,6 @@ pub fn View() -> impl IntoView {
         let value_signal: Signal<String> = value.into();
         view! {
             <MenuRow
-                wrap=true
                 title=title
                 icon=icon
                 value=value_signal
@@ -88,13 +87,11 @@ pub fn View() -> impl IntoView {
                 </MenuGroup>
                 <MenuGroup>
                     <MenuRow
-                wrap=true
                         title="Backup and restore"
                         icon=IconName::Archive
                         on_press=Callback::new(|()| navigate(Screen::Backup))
                     />
                     <MenuRow
-                wrap=true
                         title="Settings"
                         icon=IconName::Gear
                         on_press=Callback::new(|()| navigate(Screen::Settings))

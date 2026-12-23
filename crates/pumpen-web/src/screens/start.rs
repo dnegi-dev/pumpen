@@ -1,14 +1,14 @@
 //! Screen `start`. Owned by task #42. Opened from Today as "Choose gym and people" (#306).
 //!
-//! Gym (by position or picked) -> today's group, by a tap on a face (in the magic button styles
-//! also by a swipe in the carousel) -> plan -> the tap bar's Next starts the workout (ADR 0012).
+//! Gym (by position or picked) -> today's group, by a tap on a face -> plan -> the tap bar's
+//! Next starts the workout (ADR 0012).
 //! [`begin`] is the one way a workout is started, here and on Today.
 
 use leptos::prelude::*;
 use pumpen_core::adapt;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{GeoPoint, Gym, choose_gym, confirm_position, order_for_picking};
-use pumpen_core::logging::{AppSettings, DEFAULT_WEEKLY_GOAL, NavStyle};
+use pumpen_core::logging::{AppSettings, DEFAULT_WEEKLY_GOAL};
 use pumpen_core::machine::Machine;
 use pumpen_core::person::{Person, initials};
 use pumpen_core::plan::Plan;
@@ -17,7 +17,6 @@ use pumpen_core::record::{RecordId, RecordMeta, Timestamp};
 use pumpen_core::workout::Workout;
 use pumpen_ui::avatar::{AvatarChip, AvatarToggles};
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::feedback::Banner;
 use pumpen_ui::icon::IconName;
 use pumpen_ui::input::TextField;
@@ -55,7 +54,6 @@ pub(crate) fn with_last_gym(
             color_mode: Default::default(),
             screen_transition: Default::default(),
             ui_scale: Default::default(),
-            nav_style: Default::default(),
             rest_reminder: Default::default(),
             backup_reminder: Default::default(),
             rest_sound: Default::default(),
@@ -280,22 +278,6 @@ pub fn View() -> impl IntoView {
     }
 
     let people = Signal::derive(move || loaded.get().map(|l| l.people).unwrap_or_default());
-    let items = Signal::derive(move || {
-        let group = group.get();
-        people
-            .get()
-            .iter()
-            .map(|p| CarouselItem {
-                key: p.meta.id.as_str().to_string(),
-                image: p.photo.clone(),
-                initials: initials(&p.name),
-                color: p.color.clone(),
-                dimmed: !group.contains(&p.meta.id),
-                caption: None,
-            })
-            .collect::<Vec<_>>()
-    });
-
     let chips = Signal::derive(move || {
         people
             .get()
@@ -577,38 +559,7 @@ pub fn View() -> impl IntoView {
                     }}
                     {move || (!fixed_gym()).then(&gym_section)}
                     <Heading>"Today's group"</Heading>
-                    {
-                        let nav_style = state.nav_style;
-                        let hold_time = state.hold_time;
-                        move || {
-                            if nav_style.get() == NavStyle::Bar {
-                                view! {
-                                    <AvatarToggles
-                                        chips=chips
-                                        on=on
-                                        on_toggle=tap_person
-                                        named=true
-                                    />
-                                }
-                                    .into_any()
-                            } else {
-                                view! {
-                                    <Text variant=TextVariant::Caption>
-                                        "Tap a person to add or take them out, or swipe down or up and hold."
-                                    </Text>
-                                    <Carousel
-                                        items=items
-                                        selected=selected
-                                        hold_ms=hold_time
-                                        on_swipe_down=Callback::new(move |i| change_group(i, true))
-                                        on_swipe_up=Callback::new(move |i| change_group(i, false))
-                                        on_tap=tap_person
-                                    />
-                                }
-                                    .into_any()
-                            }
-                        }
-                    }
+                    <AvatarToggles chips=chips on=on on_toggle=tap_person named=true />
                     <MenuGroup>
                         <MenuRow
                             title="People"
@@ -638,7 +589,6 @@ pub fn View() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpen_core::person::HoldTime;
 
     fn id(s: &str) -> RecordId {
         RecordId::new(s)
@@ -651,7 +601,6 @@ mod tests {
             aliases: vec![],
             color: "#336699".to_string(),
             photo: None,
-            hold_time: HoldTime::default(),
         }
     }
 
@@ -683,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn group_is_listed_in_carousel_order() {
+    fn group_is_listed_in_list_order() {
         let people = vec![person("a"), person("b"), person("c")];
         let group = vec![id("c"), id("a")];
         assert_eq!(group_in_order(&people, &group), vec![id("a"), id("c")]);

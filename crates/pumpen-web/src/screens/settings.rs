@@ -9,8 +9,8 @@ use pumpen_core::backup::BackupReminder;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::logging::{
-    AppSettings, ColorMode, DEFAULT_WEEKLY_GOAL, NavStyle, RestReminder, RestSound,
-    ScreenTransition, SetLogging, Suggestions, UiScale, WorkoutScreen,
+    AppSettings, ColorMode, DEFAULT_WEEKLY_GOAL, RestReminder, RestSound, ScreenTransition,
+    SetLogging, Suggestions, UiScale, WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
 use pumpen_core::plan::Plan;
@@ -104,18 +104,6 @@ async fn save_ui_scale(state: AppState, scale: UiScale) -> Result<(), String> {
 async fn save_color_mode(state: AppState, mode: ColorMode) -> Result<(), String> {
     let mut settings = load_app_settings(&state).await?;
     settings.color_mode = mode;
-    settings.meta.touch(state.clock.now());
-    state
-        .repository::<AppSettings>()
-        .put(&settings)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Saves the navigation style in the phone-wide record.
-async fn save_nav_style(state: AppState, value: NavStyle) -> Result<(), String> {
-    let mut settings = load_app_settings(&state).await?;
-    settings.nav_style = value;
     settings.meta.touch(state.clock.now());
     state
         .repository::<AppSettings>()
@@ -317,33 +305,9 @@ fn color_mode_label(mode: ColorMode) -> &'static str {
     }
 }
 
-/// The label of a navigation style.
-fn nav_style_label(style: NavStyle) -> &'static str {
-    match style {
-        NavStyle::Bar => "Bar",
-        NavStyle::FloatingHeld => "Round button, held",
-        NavStyle::FloatingInstant => "Round button, instant",
-    }
-}
-
 /// The summary of the Display row, for example `Auto · 100 %`.
 fn display_summary(mode: ColorMode, scale: UiScale) -> String {
     format!("{} \u{b7} {} %", color_mode_label(mode), scale.percent())
-}
-
-/// The caption that explains one navigation style.
-fn nav_caption(style: NavStyle) -> &'static str {
-    match style {
-        NavStyle::Bar => {
-            "Back and Next at the bottom, one tap. In the workout the bar also has Start set and Stop set."
-        }
-        NavStyle::FloatingHeld => {
-            "Drag to Back (left) or Next (right) and hold for the hold time. The workout moves are held too."
-        }
-        NavStyle::FloatingInstant => {
-            "Drag to Back or Next and let go, no hold. The same in the workout."
-        }
-    }
 }
 
 /// The phone-wide appearance values, loaded in the background.
@@ -372,7 +336,6 @@ fn types_summary(own: usize) -> String {
 #[allow(non_snake_case)]
 pub fn View() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let nav_style = state.nav_style;
     let (color_mode, ui_scale) = load_look(&state);
     let own_count = RwSignal::new(0_usize);
     let own_muscles = RwSignal::new(0_usize);
@@ -617,12 +580,6 @@ pub fn View() -> impl IntoView {
                             display_summary(color_mode.get(), ui_scale.get())
                         })
                         on_press=open(SettingsPart::Display)
-                    />
-                    <MenuRow
-                        title="Navigation"
-                        icon=IconName::List
-                        value=Signal::derive(move || nav_style_label(nav_style.get()).to_string())
-                        on_press=open(SettingsPart::Navigation)
                     />
                     <MenuRow
                         title="Gym"
@@ -956,7 +913,6 @@ pub fn Part() -> impl IntoView {
         .unwrap_or(SettingsPart::Display);
     let title = match part {
         SettingsPart::Display => "Display",
-        SettingsPart::Navigation => "Navigation",
         SettingsPart::Gym => "Gym",
         SettingsPart::WorkoutTypes => "Workout types",
         SettingsPart::MuscleGroups => "Muscle groups",
@@ -968,7 +924,6 @@ pub fn Part() -> impl IntoView {
                 <PageTitle title=title overline="Settings" />
                 {match part {
                     SettingsPart::Display => view! { <DisplayPart error=error /> }.into_any(),
-                    SettingsPart::Navigation => view! { <NavigationPart error=error /> }.into_any(),
                     SettingsPart::Gym => view! { <GymPart error=error /> }.into_any(),
                     SettingsPart::WorkoutTypes => {
                         view! { <WorkoutTypesPart error=error /> }.into_any()
@@ -1088,50 +1043,6 @@ fn DisplayPart(error: RwSignal<String>) -> impl IntoView {
                 <Choice options=motion_options selected=motion_selected on_select=apply_motion />
             </Stack>
         </Section>
-    }
-}
-
-/// How Back, Next and the workout moves work, with one caption for the selected option.
-#[component]
-fn NavigationPart(error: RwSignal<String>) -> impl IntoView {
-    let state = expect_context::<AppState>();
-    let nav_style = state.nav_style;
-    let nav_options = Signal::stored(vec![
-        nav_style_label(NavStyle::Bar).to_string(),
-        nav_style_label(NavStyle::FloatingHeld).to_string(),
-        nav_style_label(NavStyle::FloatingInstant).to_string(),
-    ]);
-    let nav_selected = Signal::derive(move || {
-        Some(match nav_style.get() {
-            NavStyle::Bar => 0,
-            NavStyle::FloatingHeld => 1,
-            NavStyle::FloatingInstant => 2,
-        })
-    });
-    let apply_nav = Callback::new(move |i: usize| {
-        let value = match i {
-            0 => NavStyle::Bar,
-            1 => NavStyle::FloatingHeld,
-            _ => NavStyle::FloatingInstant,
-        };
-        // Applied at once; the save follows.
-        nav_style.set(value);
-        error.set(String::new());
-        let state = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = save_nav_style(state, value).await {
-                error.set(format!("The navigation style could not be saved: {e}"));
-            }
-        });
-    });
-    view! {
-        <Stack>
-            <Text variant=TextVariant::Caption>
-                "How you move between screens and in the workout. The bar and the instant button start and stop a set with one tap or lift, so a stray touch can do it; a logged set can still be fixed, and a skipped step undone."
-            </Text>
-            <Choice options=nav_options selected=nav_selected on_select=apply_nav />
-            <Text variant=TextVariant::Caption>{move || nav_caption(nav_style.get())}</Text>
-        </Stack>
     }
 }
 
@@ -1638,21 +1549,6 @@ mod tests {
             display_summary(ColorMode::Auto, UiScale::default()),
             format!("Auto \u{b7} {} %", UiScale::default().percent())
         );
-    }
-
-    #[test]
-    fn every_nav_style_has_its_own_label_and_caption() {
-        let styles = [
-            NavStyle::Bar,
-            NavStyle::FloatingHeld,
-            NavStyle::FloatingInstant,
-        ];
-        for a in styles {
-            for b in styles {
-                assert_eq!(a == b, nav_style_label(a) == nav_style_label(b));
-                assert_eq!(a == b, nav_caption(a) == nav_caption(b));
-            }
-        }
     }
 
     #[test]

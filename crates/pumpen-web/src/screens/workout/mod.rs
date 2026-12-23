@@ -1,12 +1,9 @@
 //! Screen `workout`. Owned by task #43.
 //!
-//! The magic button logs the sets: Up starts, Down stops, Right moves on to the next exercise
-//! and Left goes back; every move is held ([ADR 0009]). Above it the screen shows whose turn it
-//! is (a small carousel that also joins and removes people), the values of the set and the
-//! machine's settings. A value changed during an exercise applies at once; after the set the
-//! screen asks where to keep it ([ADR 0008]).
+//! The dock logs the sets with one main button (ADR 0013). Above it the screen shows whose turn
+//! it is, the values of the set and the machine's settings. A value changed during an exercise
+//! applies at once; after the set the screen asks where to keep it ([ADR 0008]).
 //!
-//! [ADR 0009]: ../../../../docs/adr/0009-swipe-workout-with-magic-button-and-avatar-carousel.md
 //! [ADR 0008]: ../../../../docs/adr/0008-typed-machine-settings-and-workout-participants.md
 
 mod actions;
@@ -27,11 +24,11 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::logging::{
-    AppSettings, Load, NavStyle, NextOutcome, PrefillInput, REST_MAX_MS, REST_MIN_MS, RestLeft,
-    RestReminder, RestSound, RowToday, Set as LoggedSet, SetLogging, SetValues, Suggestions,
-    WorkoutScreen, current_step, elapsed_ms, finish_running, last_time, log_set_now, next_active,
-    next_exercise, prefill, remove_set, rest_left, rest_ms, resume_step, running_set, set_rows,
-    start_set, stop_set, update_values,
+    AppSettings, Load, NextOutcome, PrefillInput, REST_MAX_MS, REST_MIN_MS, RestLeft, RestReminder,
+    RestSound, RowToday, Set as LoggedSet, SetLogging, SetValues, Suggestions, WorkoutScreen,
+    current_step, elapsed_ms, finish_running, last_time, log_set_now, next_active, next_exercise,
+    prefill, remove_set, rest_left, rest_ms, resume_step, running_set, set_rows, start_set,
+    stop_set, update_values,
 };
 use pumpen_core::machine::Machine;
 use pumpen_core::muscle::{MuscleGroup, muscle_name};
@@ -53,22 +50,17 @@ use pumpen_core::workout_type::{WorkoutType, type_name};
 use pumpen_ui::avatar::{AvatarChip, PersonChips};
 use pumpen_ui::badge::Badge;
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::carousel::{Carousel, CarouselItem};
 use pumpen_ui::display::{SetList, SetMark, SetRow as ListRow};
 use pumpen_ui::dock::Dock;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction, TimeBar, Toast, ToastTone};
-use pumpen_ui::gesture::Direction;
 use pumpen_ui::input::{Stepper, Toggle, ValueField};
 use pumpen_ui::layout::{Gap, Justify, Page, Row, Stack};
-use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow};
 use pumpen_ui::sheet::Sheet;
 use pumpen_ui::swipe_row::SwipeRow;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
-use crate::nav::{
-    IdentifyIntent, Nav, Screen, back_home, navigate, replace, show_toast, use_moves,
-};
+use crate::nav::{IdentifyIntent, Nav, Screen, back_home, navigate, replace, show_toast};
 use crate::screens::add_exercise::{AddExerciseSheet, Picked};
 use crate::screens::exercises::group_by_muscle;
 use crate::screens::identify::take_picked_machine;
@@ -416,14 +408,6 @@ fn displayed_step(
     current_step(&seen, person, sets, skips).map(|s| s.id.clone())
 }
 
-/// The workout is at its end when no active person has an open exercise left.
-fn at_end(workout: &Workout, sets: &[LoggedSet], skips: &[Skip]) -> bool {
-    workout.active_participants().into_iter().all(|person| {
-        let seen = seen_by(workout, person, sets, skips);
-        current_step(&seen, person, sets, skips).is_none()
-    })
-}
-
 /// The sets of `person` on `step` that were stopped.
 fn logged_on<'a>(
     sets: &'a [LoggedSet],
@@ -642,7 +626,7 @@ type Pending = (RecordId, RecordId, u32, Option<Load>);
 struct Ctx {
     state: AppState,
     data: RwSignal<Option<Data>>,
-    /// The index of the person in the middle of the carousel.
+    /// The index of the selected person.
     selected: RwSignal<usize>,
     message: RwSignal<Option<String>>,
     /// True while a write of a move is under way.
@@ -1170,7 +1154,7 @@ impl Ctx {
         })
     }
 
-    /// After a stopped set the carousel turns to the next person, per the phone setting.
+    /// After a stopped set the selection turns to the next person, per the phone setting.
     fn turn_to_next(&self, person: &RecordId) {
         let Some(data) = self.data.get_untracked() else {
             return;
@@ -1282,7 +1266,7 @@ impl Ctx {
         }
     }
 
-    /// Swipe down on the carousel: the person joins.
+    /// The person joins.
     fn join(&self, index: usize) {
         let Some(data) = self.data.get_untracked() else {
             return;
@@ -1306,7 +1290,7 @@ impl Ctx {
         }
     }
 
-    /// Swipe up on the carousel: the person leaves.
+    /// The person leaves.
     fn leave(&self, index: usize) {
         let Some(data) = self.data.get_untracked() else {
             return;
@@ -1326,9 +1310,7 @@ impl Ctx {
         let mut workout = data.workout.clone();
         match workout.leave(&id, &self.state.clock) {
             Ok(()) => {
-                if self.selected.get_untracked() == index
-                    && self.state.nav_style.get_untracked() == NavStyle::Bar
-                {
+                if self.selected.get_untracked() == index {
                     let other = workout
                         .active_participants()
                         .first()
@@ -1771,36 +1753,6 @@ impl Ctx {
         });
     }
 
-    fn carousel_items(&self) -> Vec<CarouselItem> {
-        let now = self.now.get();
-        let cursor = self.cursor.get();
-        let adjust = self.adjust.get();
-        self.data.with(|d| {
-            let Some(d) = d else {
-                return Vec::new();
-            };
-            let active = d.workout.active_participants();
-            let caption = |p: &Person| {
-                let state = person_state(d, p, now, &cursor, &adjust);
-                Some(match state {
-                    Some(state) => format!("{} \u{b7} {state}", p.name),
-                    None => p.name.clone(),
-                })
-            };
-            d.people
-                .iter()
-                .map(|p| CarouselItem {
-                    key: p.meta.id.as_str().to_string(),
-                    image: p.photo.clone(),
-                    initials: initials(&p.name),
-                    color: p.color.clone(),
-                    dimmed: !active.contains(&&p.meta.id),
-                    caption: caption(p),
-                })
-                .collect()
-        })
-    }
-
     /// The rest reminder of the phone.
     fn reminder(d: &Data) -> RestReminder {
         d.app.as_ref().map(|a| a.rest_reminder).unwrap_or_default()
@@ -2064,16 +2016,6 @@ mod tests {
             displayed_step(&w, &id("a"), &sets, &[skip], None),
             Some(w.steps[1].id.clone())
         );
-    }
-
-    #[test]
-    fn the_end_is_reached_when_every_active_person_is_done() {
-        let w = workout(&["a", "b"], 1);
-        assert!(!at_end(&w, &[], &[]));
-        let sets = vec![set(&w, "a", 0, 10, Some(20))];
-        assert!(!at_end(&w, &sets, &[]));
-        let sets = vec![set(&w, "a", 0, 10, Some(20)), set(&w, "b", 0, 10, Some(20))];
-        assert!(at_end(&w, &sets, &[]));
     }
 
     #[test]
@@ -2422,7 +2364,7 @@ mod tests {
     }
 
     #[test]
-    fn the_carousel_caption_follows_the_reminder() {
+    fn the_rest_caption_follows_the_reminder() {
         assert_eq!(rest_caption(24_000, RestReminder::S90, 0), "1:06 left");
         assert_eq!(rest_caption(90_000, RestReminder::S90, 0), "Ready");
         assert_eq!(rest_caption(24_000, RestReminder::Off, 0), "Rest 0:24");
@@ -2546,7 +2488,6 @@ mod tests {
                 aliases: vec![],
                 color: "#336699".to_string(),
                 photo: None,
-                hold_time: Default::default(),
             }
         };
         let all = vec![

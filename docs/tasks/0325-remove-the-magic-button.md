@@ -39,4 +39,6 @@ There is one way to move through the app. The code and the setting of the magic 
 
 ## Deviations
 
-none
+- Pages without a bar (first start, loading) no longer keep 9.5rem free at the bottom for the button; only the home indicator area stays free.
+- Also removed as unused: `Direction::opposite`, `Direction::is_horizontal`, `Nav::can_back`, `Ctx::up` and the workout's `at_end` with its test.
+- Quality goal 2 in the overview ("swipe-based navigation") does not name the magic button and stays; the owner may want to reword it.

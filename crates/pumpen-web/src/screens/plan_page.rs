@@ -100,7 +100,6 @@ pub fn View() -> impl IntoView {
                 .map(|(name, target)| {
                     view! {
                         <MenuRow
-                            wrap=true
                             title=name
                             value=Signal::stored(target)
                             chevron=false

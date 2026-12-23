@@ -436,19 +436,6 @@ impl Default for UiScale {
     }
 }
 
-/// How the user moves between screens outside the workout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NavStyle {
-    /// The bottom bar with Back and Next, plain taps.
-    #[default]
-    Bar,
-    /// The floating magic button; a move is held for the hold time.
-    FloatingHeld,
-    /// The floating magic button; a move reacts without a hold.
-    FloatingInstant,
-}
-
 /// The person who is active after a set by `current`, or `None` if nobody is active.
 /// If `current` left the workout, the next active participant after their place is chosen.
 pub fn next_active(
@@ -775,8 +762,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub ui_scale: UiScale,
     #[serde(default)]
-    pub nav_style: NavStyle,
-    #[serde(default)]
     pub rest_reminder: RestReminder,
     #[serde(default)]
     pub backup_reminder: BackupReminder,
@@ -820,7 +805,6 @@ impl AppSettings {
             color_mode: ColorMode::default(),
             screen_transition: ScreenTransition::default(),
             ui_scale: UiScale::default(),
-            nav_style: NavStyle::default(),
             rest_reminder: RestReminder::default(),
             backup_reminder: BackupReminder::default(),
             rest_sound: RestSound::default(),
@@ -1150,19 +1134,6 @@ mod tests {
     }
 
     #[test]
-    fn nav_style_is_snake_case_and_defaults_to_bar() {
-        assert_eq!(
-            serde_json::to_string(&NavStyle::FloatingInstant).unwrap(),
-            r#""floating_instant""#
-        );
-        let held: AppSettings =
-            serde_json::from_str(r#"{"id":"x","updated_at":1,"nav_style":"floating_held"}"#)
-                .unwrap();
-        assert_eq!(held.nav_style, NavStyle::FloatingHeld);
-        assert_eq!(NavStyle::default(), NavStyle::Bar);
-    }
-
-    #[test]
     fn app_settings_defaults_and_roundtrip() {
         let s = AppSettings::new(&SeqIdSource::new(), &FixedClock::new(Timestamp(1)));
         assert_eq!(s.active_person_mode, ActivePersonMode::NextInGroup);
@@ -1174,7 +1145,6 @@ mod tests {
         assert_eq!(old.color_mode, ColorMode::Auto);
         assert_eq!(old.screen_transition, ScreenTransition::Slide);
         assert_eq!(old.ui_scale.percent(), 100);
-        assert_eq!(old.nav_style, NavStyle::Bar);
         assert_eq!(old.single_gym, None);
         let single: AppSettings =
             serde_json::from_str(r#"{"id":"x","updated_at":1,"single_gym":"g"}"#).unwrap();

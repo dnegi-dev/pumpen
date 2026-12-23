@@ -328,7 +328,6 @@ impl Ctx {
                 value=value
                 leading=leading
                 chevron=false
-                wrap=true
                 on_press=Callback::new(move |()| this.pick(&source))
             />
         }

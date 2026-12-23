@@ -185,53 +185,6 @@ pub fn View() -> impl IntoView {
         });
     }
 
-    // The moves of the magic button, where that is the navigation style.
-    {
-        let c = c.clone();
-        Effect::new(move |_| {
-            let c = c.clone();
-            let one_tap = c.data.with(|d| d.as_ref().is_none_or(one_tap));
-            let ended = c.data.with(|d| {
-                d.as_ref()
-                    .is_some_and(|d| at_end(&d.workout, &d.sets, &d.skips))
-            });
-            let spec = |direction, label: &str| MoveSpec {
-                direction,
-                label: label.to_string(),
-            };
-            // Nothing to log or to finish before the first exercise.
-            let empty = c
-                .data
-                .with(|d| d.as_ref().is_some_and(|d| d.workout.steps.is_empty()));
-            let mut moves = vec![spec(Direction::Left, "Back")];
-            if empty {
-                use_moves(moves, move |_| back_home());
-                return;
-            }
-            if one_tap {
-                moves.push(spec(Direction::Up, "Log set"));
-            } else {
-                moves.push(spec(Direction::Up, "Start set"));
-                moves.push(spec(Direction::Down, "Stop set"));
-            }
-            moves.push(spec(
-                Direction::Right,
-                if ended {
-                    "Finish workout"
-                } else {
-                    "Next exercise"
-                },
-            ));
-            use_moves(moves, move |direction| match direction {
-                Direction::Up => c.press(Ctx::up),
-                Direction::Down => c.press(Ctx::stop),
-                Direction::Right if ended => c.ask_finish(),
-                Direction::Right => c.press(Ctx::next),
-                _ => back_home(),
-            });
-        });
-    }
-
     let content = {
         let c = c.clone();
         move || {
@@ -410,8 +363,7 @@ impl Ctx {
         }
     }
 
-    /// The faces of the phone's people, when there is more than one: chips to tap in the bar
-    /// style, the carousel with its swipes in the magic button styles.
+    /// The faces of the phone's people, when there is more than one, as chips to tap.
     fn faces(&self) -> Option<AnyView> {
         if self
             .data
@@ -419,83 +371,52 @@ impl Ctx {
         {
             return None;
         }
-        if self.state.nav_style.get_untracked() == NavStyle::Bar {
-            let c = self.clone();
-            // The people in the workout, by their place in the list.
-            let shown = Memo::new(move |_| {
-                c.data.with(|d| {
-                    d.as_ref().map_or_else(Vec::new, |d| {
-                        let active = d.workout.active_participants();
-                        (0..d.people.len())
-                            .filter(|i| active.contains(&&d.people[*i].meta.id))
-                            .collect::<Vec<_>>()
-                    })
-                })
-            });
-            let c = self.clone();
-            let chips = Signal::derive(move || {
-                let (now, cursor, adjust) = (c.now.get(), c.cursor.get(), c.adjust.get());
-                c.data.with(|d| {
-                    d.as_ref().map_or_else(Vec::new, |d| {
-                        shown
-                            .get()
-                            .into_iter()
-                            .filter_map(|i| d.people.get(i))
-                            .map(|p| AvatarChip {
-                                name: p.name.clone(),
-                                caption: person_state(d, p, now, &cursor, &adjust)
-                                    .unwrap_or_default(),
-                                initials: initials(&p.name),
-                                color: p.color.clone(),
-                                image: p.photo.clone(),
-                            })
-                            .collect()
-                    })
-                })
-            });
-            let selected = self.selected;
-            let at = Signal::derive(move || {
-                let selected = selected.get();
-                shown.with(|s| s.iter().position(|i| *i == selected))
-            });
-            let c = self.clone();
-            let pick = Callback::new(move |i: usize| {
-                commit_typing();
-                if let Some(index) = shown.with_untracked(|s| s.get(i).copied()) {
-                    c.message.set(None);
-                    c.selected.set(index);
-                }
-            });
-            return Some(
-                view! { <PersonChips chips=chips selected=at on_select=pick /> }.into_any(),
-            );
-        }
-        // A memo, so the carousel is told only when an avatar really changes; otherwise it would
-        // re-select the old avatar while the carousel is being turned to the next person.
         let c = self.clone();
-        let items = Memo::new(move |_| c.carousel_items());
-        let (hold, style) = (self.state.hold_time, self.state.nav_style);
-        // The carousel swipes keep the hold only in the held style (ADR 0009, amendment).
-        let swipe_hold = Signal::derive(move || {
-            if style.get() == NavStyle::FloatingHeld {
-                hold.get()
-            } else {
-                0
+        // The people in the workout, by their place in the list.
+        let shown = Memo::new(move |_| {
+            c.data.with(|d| {
+                d.as_ref().map_or_else(Vec::new, |d| {
+                    let active = d.workout.active_participants();
+                    (0..d.people.len())
+                        .filter(|i| active.contains(&&d.people[*i].meta.id))
+                        .collect::<Vec<_>>()
+                })
+            })
+        });
+        let c = self.clone();
+        let chips = Signal::derive(move || {
+            let (now, cursor, adjust) = (c.now.get(), c.cursor.get(), c.adjust.get());
+            c.data.with(|d| {
+                d.as_ref().map_or_else(Vec::new, |d| {
+                    shown
+                        .get()
+                        .into_iter()
+                        .filter_map(|i| d.people.get(i))
+                        .map(|p| AvatarChip {
+                            name: p.name.clone(),
+                            caption: person_state(d, p, now, &cursor, &adjust).unwrap_or_default(),
+                            initials: initials(&p.name),
+                            color: p.color.clone(),
+                            image: p.photo.clone(),
+                        })
+                        .collect()
+                })
+            })
+        });
+        let selected = self.selected;
+        let at = Signal::derive(move || {
+            let selected = selected.get();
+            shown.with(|s| s.iter().position(|i| *i == selected))
+        });
+        let c = self.clone();
+        let pick = Callback::new(move |i: usize| {
+            commit_typing();
+            if let Some(index) = shown.with_untracked(|s| s.get(i).copied()) {
+                c.message.set(None);
+                c.selected.set(index);
             }
         });
-        let (join, leave) = (self.clone(), self.clone());
-        Some(
-            view! {
-                <Carousel
-                    items=items
-                    selected=self.selected
-                    hold_ms=swipe_hold
-                    on_swipe_down=Callback::new(move |i| join.join(i))
-                    on_swipe_up=Callback::new(move |i| leave.leave(i))
-                />
-            }
-            .into_any(),
-        )
+        Some(view! { <PersonChips chips=chips selected=at on_select=pick /> }.into_any())
     }
 
     /// The part of the page that depends on the selected person and their exercise.
@@ -514,18 +435,12 @@ impl Ctx {
             } else {
                 "All exercises are done."
             };
-            // The bar style has "Pick an exercise" in the dock.
-            let bar = self.state.nav_style.get_untracked() == NavStyle::Bar;
-            let add = (!empty || !bar).then(|| {
+            // "Pick an exercise" is in the dock.
+            let add = (!empty).then(|| {
                 let this = self.clone();
-                let label = if empty {
-                    "Pick an exercise"
-                } else {
-                    "Add exercise"
-                };
                 view! {
                     <Button
-                        label=label
+                        label="Add exercise"
                         variant=ButtonVariant::Plain
                         on_press=Callback::new(move |()| this.add_open.set(true))
                     />
