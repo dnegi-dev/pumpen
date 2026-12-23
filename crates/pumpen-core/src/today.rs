@@ -72,6 +72,8 @@ pub fn repeat(
             machine: machines.get(i).cloned().flatten(),
             target_sets: s.target_sets,
             target_reps: s.target_reps,
+            target_weight: s.target_weight,
+            target_seconds: s.target_seconds,
             replaces: None,
         })
         .collect();
@@ -119,6 +121,8 @@ pub fn plan_from_workout(
                 machine: last.machine.clone(),
                 target_sets: u32::try_from(done.len()).unwrap_or(u32::MAX),
                 target_reps: reps,
+                target_weight: None,
+                target_seconds: None,
             })
         })
         .collect();
@@ -221,6 +225,8 @@ mod tests {
                 machine: None,
                 target_sets: 3,
                 target_reps: 10,
+                target_weight: None,
+                target_seconds: None,
             }],
             workout_type: None,
         }
@@ -306,6 +312,8 @@ mod tests {
             machine: Some(id("old-machine")),
             target_sets: 4,
             target_reps: 8,
+            target_weight: None,
+            target_seconds: None,
             replaces: Some(id("pulldown")),
         }];
         let new = repeat(&last, id("gym2"), &[], &[id("me")], &ids, &clock);
@@ -330,6 +338,8 @@ mod tests {
                 machine: None,
                 target_sets: 5,
                 target_reps: 5,
+                target_weight: None,
+                target_seconds: None,
             };
             w.add_step(step, &ids, &clock).unwrap();
         }

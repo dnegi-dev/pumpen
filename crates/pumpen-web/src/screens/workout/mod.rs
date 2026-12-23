@@ -79,6 +79,7 @@ use crate::screens::summary::{
 use crate::screens::workout_types;
 use crate::state::AppState;
 
+pub(crate) use self::device::commit_typing;
 use self::device::*;
 pub use self::screen::View;
 use self::words::*;
@@ -233,6 +234,8 @@ fn fit_of(data: &Data, exercise: &RecordId, step: &Step) -> Fit {
         machine: None,
         target_sets: step.target_sets,
         target_reps: step.target_reps,
+        target_weight: step.target_weight,
+        target_seconds: step.target_seconds,
     };
     adapt::fit_step(
         &probe,
@@ -321,6 +324,9 @@ fn plan_with_replacement(
     let mut changed = plan.clone();
     changed.steps[index].exercise = slot.exercise.clone();
     changed.steps[index].machine = slot.machine.clone();
+    // The planned weight and time belonged to the exercise that was there.
+    changed.steps[index].target_weight = None;
+    changed.steps[index].target_seconds = None;
     changed.meta.touch(now);
     Some(changed)
 }
@@ -333,6 +339,8 @@ fn ready_here(data: &Data) -> Vec<(RecordId, RecordId)> {
         machine: None,
         target_sets: 1,
         target_reps: 1,
+        target_weight: None,
+        target_seconds: None,
         replaces: None,
     };
     data.exercises
@@ -937,12 +945,14 @@ impl Ctx {
             last_time: &last,
             target_reps: step.target_reps,
             measure,
-            first_weight: Some(first_weight(
-                snap.exercise
-                    .as_ref()
-                    .map_or(ExerciseKind::Machine, |e| e.kind),
-                &weight_list(snap.machine.as_ref(), snap.exercise.as_ref()),
-            )),
+            first_weight: step.planned_weight().or_else(|| {
+                Some(first_weight(
+                    snap.exercise
+                        .as_ref()
+                        .map_or(ExerciseKind::Machine, |e| e.kind),
+                    &weight_list(snap.machine.as_ref(), snap.exercise.as_ref()),
+                ))
+            }),
         })
     }
 
@@ -1462,6 +1472,8 @@ impl Ctx {
             machine,
             target_sets,
             target_reps,
+            target_weight: None,
+            target_seconds: None,
         };
         if let Err(e) = workout.add_step(step, &self.state.ids, &self.state.clock) {
             self.say(e.to_string());
@@ -1984,6 +1996,8 @@ mod tests {
                 machine: None,
                 target_sets: 3,
                 target_reps: 10,
+                target_weight: None,
+                target_seconds: None,
             };
             w.add_step(step, &ids, &clock).unwrap();
         }
@@ -2471,6 +2485,8 @@ mod tests {
                     machine: None,
                     target_sets: 3,
                     target_reps: 10,
+                    target_weight: None,
+                    target_seconds: None,
                 })
                 .collect(),
             workout_type: None,

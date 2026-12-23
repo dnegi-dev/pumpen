@@ -102,6 +102,8 @@ pub enum Screen {
     WorkoutDetail(RecordId),
     /// The saved plans: open one or start a new one.
     Plans,
+    /// The page of one plan: what it holds, Start and Edit.
+    Plan(RecordId),
     PlanWizard,
     /// The exercise library, grouped by what each trains.
     Exercises,
@@ -219,6 +221,8 @@ impl History {
 }
 
 type Handler = Rc<dyn Fn(Direction)>;
+/// Says whether the screen keeps the user when they go back; see [`use_leave_guard`].
+type Guard = Rc<dyn Fn() -> bool>;
 
 /// Navigation state, provided through context by the shell.
 #[derive(Clone, Copy)]
@@ -235,6 +239,7 @@ pub struct Nav {
     toast: RwSignal<Option<String>>,
     /// The tab to show once the browser has gone back to the first entry.
     pending_tab: StoredValue<Option<Screen>, LocalStorage>,
+    guard: StoredValue<Option<(u32, Guard)>, LocalStorage>,
 }
 
 /// What a screen put on the tap bar.
@@ -287,6 +292,7 @@ impl Nav {
             bar_token: StoredValue::new(0),
             toast: RwSignal::new(None),
             pending_tab: StoredValue::new_local(None),
+            guard: StoredValue::new_local(None),
         };
         replace_entry(0);
         // An app that opens on the running workout has Home below it, so back leads there.
@@ -335,6 +341,14 @@ impl Nav {
 
     fn on_popstate(&self) {
         let before = self.index.get_untracked();
+        // A screen with unsaved changes stays: its entry is put back and it asks.
+        if entry_index() < before
+            && let Some((_, guard)) = self.guard.get_value()
+            && guard()
+        {
+            push_entry(before);
+            return;
+        }
         let known = self
             .history
             .try_update_value(|h| h.go_to(entry_index()))
@@ -589,6 +603,27 @@ pub fn use_moves(moves: Vec<MoveSpec>, on_move: impl Fn(Direction) + 'static) {
         if nav.token.try_get_value() == Some(token) {
             nav.moves.set(Vec::new());
             nav.handler.set_value(None);
+        }
+    });
+}
+
+/// While the calling screen is shown, a step back first asks `blocks`. When it returns true the
+/// screen stays, and it is up to `blocks` to say so, for example with a dialog.
+pub fn use_leave_guard(blocks: impl Fn() -> bool + 'static) {
+    let nav = nav();
+    let token = nav.token.try_update_value(|t| {
+        *t = t.wrapping_add(1);
+        *t
+    });
+    let token = token.unwrap_or_default();
+    nav.guard.set_value(Some((token, Rc::new(blocks))));
+    on_cleanup(move || {
+        if nav
+            .guard
+            .try_with_value(|g| g.as_ref().is_some_and(|(t, _)| *t == token))
+            == Some(true)
+        {
+            nav.guard.set_value(None);
         }
     });
 }

@@ -9,6 +9,7 @@ use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
 use pumpen_core::logging::{AppSettings, NavStyle, ScreenTransition};
 use pumpen_core::person::{HoldTime, Person};
+use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
 use pumpen_core::record::{Record, RecordId, stores};
 use pumpen_core::settings::MachineSetting;
@@ -40,6 +41,30 @@ pub struct AppState {
     /// Today's group on the Start screen, kept while the owner looks at the people list and
     /// comes back. Cleared when a workout starts.
     pub today_group: RwSignal<Vec<RecordId>>,
+    /// The plan in the editor, kept until it is saved or discarded.
+    pub plan_draft: RwSignal<Option<PlanDraft>>,
+}
+
+/// A plan being edited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanDraft {
+    pub plan: Plan,
+    /// The plan as saved; `None` for a new one.
+    pub original: Option<Plan>,
+}
+
+impl PlanDraft {
+    /// Whether leaving would lose something.
+    pub fn is_changed(&self) -> bool {
+        match &self.original {
+            Some(original) => &self.plan != original,
+            None => {
+                !self.plan.name.trim().is_empty()
+                    || !self.plan.steps.is_empty()
+                    || self.plan.workout_type.is_some()
+            }
+        }
+    }
 }
 
 impl AppState {
@@ -76,6 +101,7 @@ impl AppState {
             single_gym: RwSignal::new(single_gym),
             active_workout: RwSignal::new(running),
             today_group: RwSignal::new(Vec::new()),
+            plan_draft: RwSignal::new(None),
         };
         state.set_active_person(first);
         Ok((state, screen))

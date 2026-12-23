@@ -202,6 +202,27 @@ mod tests {
     /// 2026-12-12 00:00 UTC.
     const DAY_2026_12_12: Timestamp = Timestamp(1_797_033_600_000);
 
+    #[test]
+    fn an_export_with_planned_weight_and_time_imports_again_at_version_3() {
+        let mut data = StoreData::new();
+        data.insert(
+            stores::PLANS.into(),
+            vec![json!({"id": "p", "updated_at": 1, "name": "A", "steps": [
+                {"exercise": "e", "target_sets": 3, "target_reps": 12, "target_weight": 30000},
+                {"exercise": "b", "target_sets": 1, "target_reps": 1, "target_seconds": 600},
+                {"exercise": "old", "target_sets": 3, "target_reps": 10}
+            ]})],
+        );
+        let json = backup_to_json(&build_backup("0.1.0", DAY_2026_12_12, data.clone()));
+        assert!(json.contains("\"format_version\": 3") || json.contains("\"format_version\":3"));
+        let parsed = parse_backup(&json).unwrap();
+        let plan: crate::plan::Plan =
+            serde_json::from_value(parsed.file.stores[stores::PLANS][0].clone()).unwrap();
+        assert_eq!(plan.steps[0].target_weight.map(|g| g.get()), Some(30_000));
+        assert_eq!(plan.steps[1].target_seconds, Some(600));
+        assert_eq!(plan.steps[2].target_weight, None);
+    }
+
     fn sample_stores() -> StoreData {
         let mut data = StoreData::new();
         data.insert(

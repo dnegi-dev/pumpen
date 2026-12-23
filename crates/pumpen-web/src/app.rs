@@ -105,6 +105,7 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             Screen::Trends => screens::trends::View().into_any(),
             Screen::WorkoutDetail(_) => screens::history::Detail().into_any(),
             Screen::Plans => screens::plans::View().into_any(),
+            Screen::Plan(_) => screens::plan_page::View().into_any(),
             Screen::PlanWizard => screens::plan::View().into_any(),
             Screen::Exercises => screens::exercises::View().into_any(),
             Screen::ExerciseNew => screens::exercise::New().into_any(),

@@ -19,6 +19,7 @@ pub mod muscle_groups;
 pub mod people;
 pub mod person_form;
 pub mod plan;
+pub mod plan_page;
 pub mod plans;
 pub mod reminder;
 pub mod scan_setup;
