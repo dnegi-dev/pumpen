@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted, partly superseded by [0012](0012-tap-bar-outside-the-workout.md): it now applies to the workout screen only; logging and people changed by [0013](0013-propose-first-and-one-tap-logging.md) |
+| Status | Superseded by [0014](0014-remove-the-magic-button.md) and [0013](0013-propose-first-and-one-tap-logging.md) |
 | Date | 2026-12-12 |
 | Deciders | dnegi-dev |
 | Resolves | R6 and R8 from the [overview](../architecture/overview.md#7-risks-and-open-decisions) |
