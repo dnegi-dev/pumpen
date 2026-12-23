@@ -32,6 +32,23 @@ pub const CSS: &str = r##"
   --pu-shadow-color: light-dark(rgba(20, 30, 60, 0.16), rgba(0, 0, 0, 0.45));
   --pu-shadow-1: 0 1px 2px var(--pu-shadow-color);
   --pu-shadow-2: 0 6px 18px var(--pu-shadow-color);
+  --pu-success: light-dark(#0f7a4a, #4fd296);
+  --pu-success-tint: light-dark(#daf4e6, #123626);
+  --pu-success-fg: light-dark(#ffffff, #08150e);
+  --pu-reward: light-dark(#805300, #ffcb52);
+  --pu-reward-tint: light-dark(#fff0c9, #3a2c0b);
+  --pu-tag-1: light-dark(#d7e6ff, #1d2f57);
+  --pu-tag-1-fg: light-dark(#0b3f8f, #b9d0ff);
+  --pu-tag-2: light-dark(#ffe0cc, #4a2714);
+  --pu-tag-2-fg: light-dark(#8a3500, #ffc4a0);
+  --pu-tag-3: light-dark(#d8f3df, #143d27);
+  --pu-tag-3-fg: light-dark(#0d5a2c, #a9e8c0);
+  --pu-tag-4: light-dark(#ffd9e2, #4d1a29);
+  --pu-tag-4-fg: light-dark(#8f1237, #ffbccd);
+  --pu-tag-5: light-dark(#fff0c2, #3f310a);
+  --pu-tag-5-fg: light-dark(#6d4a00, #ffdf85);
+  --pu-tag-6: light-dark(#e9defc, #33215c);
+  --pu-tag-6-fg: light-dark(#4d2496, #d6c2ff);
   --pu-primary: var(--pu-accent);
   --pu-primary-fg: var(--pu-accent-fg);
   --pu-touch: 3rem;
@@ -131,10 +148,10 @@ html, body {
   bottom: var(--pu-bottom-reserve);
   background: linear-gradient(to top, var(--pu-bg), transparent);
 }
-:root:has(.pu-bar) {
+:root:has(.pu-bar, .pu-tabbar) {
   --pu-bottom-reserve: var(--pu-bar-reserve);
 }
-:root:has(.pu-bar) .pu-page {
+:root:has(.pu-bar, .pu-tabbar) .pu-page {
   padding-bottom: calc(var(--pu-pad) + var(--pu-bar-reserve));
 }
 .pu-stack, .pu-row {
@@ -572,6 +589,10 @@ mod tests {
             crate::magic_button::CSS,
             crate::carousel::CSS,
             crate::avatar::CSS,
+            crate::badge::CSS,
+            crate::tab_bar::CSS,
+            crate::sheet::CSS,
+            crate::display::CSS,
         ];
         for css in modules {
             let rest = without_root_blocks(css);
@@ -622,6 +643,62 @@ mod tests {
         )));
         assert!(super::CSS.contains(r#":root[data-theme="dark"]"#));
         assert!(super::CSS.contains(r#":root[data-theme="light"]"#));
+    }
+
+    /// The light and dark hex value of a color token.
+    fn token(name: &str) -> [[u8; 3]; 2] {
+        let value = super::CSS
+            .split(&format!("{name}: light-dark("))
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .unwrap_or_else(|| panic!("no hex token {name}"));
+        let mut colors = value.split(',').map(|hex| {
+            let n = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16).expect(name);
+            [(n >> 16) as u8, (n >> 8) as u8, n as u8]
+        });
+        [colors.next().expect(name), colors.next().expect(name)]
+    }
+
+    /// Relative luminance as in WCAG 2.
+    fn luminance(rgb: [u8; 3]) -> f64 {
+        let [r, g, b] = rgb.map(|c| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    #[test]
+    fn text_on_the_new_color_tokens_has_enough_contrast() {
+        let mut pairs: Vec<(String, String)> = [
+            ("success-fg", "success"),
+            ("success", "success-tint"),
+            ("success", "bg"),
+            ("success", "surface"),
+            ("reward", "reward-tint"),
+            ("reward", "bg"),
+            ("reward", "surface"),
+        ]
+        .map(|(a, b)| (format!("--pu-{a}"), format!("--pu-{b}")))
+        .to_vec();
+        for i in 1..=6 {
+            pairs.push((format!("--pu-tag-{i}-fg"), format!("--pu-tag-{i}")));
+        }
+        for (text, background) in pairs {
+            let (t, b) = (token(&text), token(&background));
+            for mode in 0..2 {
+                let (x, y) = (luminance(t[mode]), luminance(b[mode]));
+                let ratio = (x.max(y) + 0.05) / (x.min(y) + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{text} on {background}, mode {mode}: {ratio:.2}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! A `Banner` and a `Dialog` stay until the user acts on them. A `Toast` is the exception: it
 //! fades by itself after a short time.
 
+use crate::icon::{Icon, IconName, IconSize};
 use crate::layout::{Gap, Stack};
 use crate::text::{Button, ButtonVariant, Heading, Text};
 use leptos::prelude::*;
@@ -65,6 +66,7 @@ pub const CSS: &str = r##"
   bottom: calc(var(--pu-bottom-reserve, 0px) + var(--pu-gap-m));
   z-index: 700;
   box-sizing: border-box;
+  width: max-content;
   max-width: min(28rem, calc(100% - 2 * var(--pu-pad)));
   padding: var(--pu-gap-s) var(--pu-pad);
   border-radius: var(--pu-radius-m);
@@ -83,6 +85,40 @@ pub const CSS: &str = r##"
 .pu-toast-shown {
   opacity: 1;
   visibility: visible;
+}
+.pu-toast-with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pu-space-1) var(--pu-gap-m);
+}
+.pu-toast-reward {
+  background: var(--pu-reward-tint);
+  color: var(--pu-reward);
+  box-shadow: inset 0 0 0 2px var(--pu-reward), var(--pu-shadow-2);
+}
+.pu-toast-action {
+  min-height: var(--pu-touch);
+  min-width: var(--pu-touch);
+  padding: 0 var(--pu-space-3);
+  border: 0;
+  border-radius: var(--pu-radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pu-toast-shown .pu-toast-action {
+  pointer-events: auto;
+}
+.pu-toast-action:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .pu-toast {
@@ -143,6 +179,31 @@ pub const CSS: &str = r##"
   font-size: min(var(--pu-text-caption), 11cqw);
   line-height: var(--pu-leading-caption);
   color: var(--pu-muted);
+}
+.pu-goal-arc {
+  fill: none;
+  stroke: var(--pu-success);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+.pu-goal-arc-empty {
+  stroke: none;
+}
+.pu-goal-mark {
+  color: var(--pu-success);
+}
+.pu-goal-mark .pu-icon {
+  width: 36cqw;
+  height: 36cqw;
+  stroke-width: 3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pu-goal-arc {
+    animation: pu-goal-grow 700ms ease-out backwards;
+  }
+  @keyframes pu-goal-grow {
+    from { stroke-dasharray: 0 283; }
+  }
 }
 .pu-segments-wrap {
   container-type: inline-size;
@@ -271,21 +332,56 @@ pub fn Dialog(
     }
 }
 
-/// A short message above the bottom bar that fades by itself. Setting `message` to `Some(text)`
-/// shows it for `duration_ms` milliseconds; setting it again restarts the time. The element is
-/// always present as a polite live region (`role="status"`), so assistive technology reads each
-/// new message. It sits above the bar and the magic button and below the `Dialog` layer.
+/// How a `Toast` looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastTone {
+    /// The default: inverted colors.
+    #[default]
+    Plain,
+    /// Amber, for good news.
+    Reward,
+}
+
+/// How long a toast with an action stays, in milliseconds.
+const ACTION_TOAST_MS: u64 = 5000;
+
+/// The time a toast is shown: one with an action stays 5 seconds, so it can be reached.
+fn toast_ms(has_action: bool, duration_ms: u64) -> u64 {
+    if has_action {
+        ACTION_TOAST_MS
+    } else {
+        duration_ms
+    }
+}
+
+/// A short message above the bottom bar or dock that fades by itself. Setting `message` to
+/// `Some(text)` shows it for `duration_ms` milliseconds; setting it again restarts the time. The
+/// element is always present as a polite live region (`role="status"`), so assistive technology
+/// reads each new message. It sits above the bar and the magic button and below the `Dialog` layer.
+///
+/// With a non-empty `action_label` the toast has a button and stays 5 seconds; a tap runs
+/// `on_action` once and hides the toast. `action_label` and `tone` are read when the message is
+/// set, so set them together with it.
 #[component]
 pub fn Toast(
     #[prop(into)] message: Signal<Option<String>>,
     #[prop(default = 2000)] duration_ms: u64,
+    #[prop(into, optional)] action_label: Signal<String>,
+    #[prop(optional)] on_action: Option<Callback<()>>,
+    #[prop(into, optional)] tone: Signal<ToastTone>,
 ) -> impl IntoView {
     let text = RwSignal::new(String::new());
+    let action = RwSignal::new(String::new());
+    let look = RwSignal::new(ToastTone::Plain);
     let shown = RwSignal::new(false);
     let ticket = StoredValue::new(0_u64);
     Effect::new(move |_| {
         if let Some(next) = message.get() {
+            let label = action_label.get_untracked();
+            let time = toast_ms(!label.is_empty(), duration_ms);
             text.set(next);
+            action.set(label);
+            look.set(tone.get_untracked());
             shown.set(true);
             let mine = ticket.get_value() + 1;
             ticket.set_value(mine);
@@ -295,13 +391,32 @@ pub fn Toast(
                         shown.try_set(false);
                     }
                 },
-                Duration::from_millis(duration_ms),
+                Duration::from_millis(time),
             );
         }
     });
+    let press = move |_| {
+        if shown.get_untracked() {
+            shown.set(false);
+            if let Some(on_action) = on_action {
+                on_action.run(());
+            }
+        }
+    };
     view! {
-        <div class="pu-toast" class:pu-toast-shown=move || shown.get() role="status">
-            {move || text.get()}
+        <div
+            class="pu-toast"
+            class:pu-toast-shown=move || shown.get()
+            class:pu-toast-with-action=move || !action.with(String::is_empty)
+            class:pu-toast-reward=move || look.get() == ToastTone::Reward
+            role="status"
+        >
+            <span>{move || text.get()}</span>
+            <Show when=move || !action.with(String::is_empty)>
+                <button type="button" class="pu-toast-action" on:click=press>
+                    {move || action.get()}
+                </button>
+            </Show>
         </div>
     }
 }
@@ -351,6 +466,58 @@ pub fn ProgressRing(
                     {move || if done.get() { format!("\u{2713} {}", value.get()) } else { value.get() }}
                 </div>
                 <div class="pu-ring-caption">{move || caption.get()}</div>
+            </div>
+        </div>
+    }
+}
+
+/// The share of a goal that is reached, or `None` when there is no goal.
+fn goal_fraction(value: u32, target: u32) -> Option<f64> {
+    (target > 0).then(|| (f64::from(value) / f64::from(target)).min(1.0))
+}
+
+/// A ring for `value` of `target`, with a check mark in place of the numbers once the goal is
+/// reached. It grows in once, unless motion is reduced. `label` is read by assistive technology.
+#[component]
+pub fn GoalRing(
+    #[prop(into)] value: Signal<u32>,
+    #[prop(into)] target: Signal<u32>,
+    #[prop(into)] label: Signal<String>,
+) -> impl IntoView {
+    let dash = move || {
+        let (dash, gap) = ring_dash(goal_fraction(value.get(), target.get()));
+        format!("{dash:.2} {gap:.2}")
+    };
+    let reached = move || goal_fraction(value.get(), target.get()) == Some(1.0);
+    let empty = move || goal_fraction(value.get(), target.get()).is_none_or(|f| f == 0.0);
+    view! {
+        <div class="pu-ring" role="img" aria-label=move || label.get()>
+            <svg class="pu-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="pu-ring-track" cx="50" cy="50" r="45" />
+                <circle
+                    class="pu-goal-arc"
+                    class:pu-goal-arc-empty=empty
+                    cx="50"
+                    cy="50"
+                    r="45"
+                    stroke-dasharray=dash
+                />
+            </svg>
+            <div class="pu-ring-text" aria-hidden="true">
+                <Show
+                    when=reached
+                    fallback=move || {
+                        view! {
+                            <div class="pu-ring-value">
+                                {move || format!("{}/{}", value.get(), target.get())}
+                            </div>
+                        }
+                    }
+                >
+                    <div class="pu-goal-mark">
+                        <Icon name=IconName::Check size=IconSize::Large />
+                    </div>
+                </Show>
             </div>
         </div>
     }
@@ -501,5 +668,23 @@ mod tests {
             .next()
             .unwrap();
         assert!(rule.contains("flex-wrap: wrap"));
+    }
+
+    #[test]
+    fn a_toast_with_an_action_stays_five_seconds() {
+        assert_eq!(toast_ms(true, 2000), 5000);
+        assert_eq!(toast_ms(false, 3000), 3000);
+        assert!(CSS.contains(".pu-toast-shown .pu-toast-action"));
+        assert!(CSS.contains(".pu-toast-reward"));
+    }
+
+    #[test]
+    fn goal_ring_is_capped_and_grows_only_with_motion() {
+        assert_eq!(goal_fraction(1, 2), Some(0.5));
+        assert_eq!(goal_fraction(3, 2), Some(1.0));
+        assert_eq!(goal_fraction(1, 0), None);
+        let guard = CSS.rfind("prefers-reduced-motion: no-preference").unwrap();
+        assert!(!CSS[..guard].contains("animation"));
+        assert!(CSS[guard..].contains("pu-goal-grow"));
     }
 }

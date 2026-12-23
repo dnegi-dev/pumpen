@@ -168,6 +168,54 @@ button.pu-cal-cell:focus-visible {
     color: var(--pu-muted);
   }
 }
+.pu-week {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: 100%;
+  color: var(--pu-fg);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pu-week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--pu-space-1);
+  min-width: 0;
+}
+.pu-week-letter {
+  font-size: min(var(--pu-text-caption), 7cqw);
+  line-height: var(--pu-leading-caption);
+  color: var(--pu-muted);
+}
+.pu-week-mark {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(2.375rem, 90%);
+  aspect-ratio: 1;
+  border: 2px solid var(--pu-border);
+  border-radius: 50%;
+  font-size: min(var(--pu-text-caption), 6cqw);
+}
+.pu-week-today .pu-week-mark {
+  border: 3px solid var(--pu-accent-text);
+}
+.pu-week-today .pu-week-letter {
+  color: var(--pu-fg);
+  font-weight: 700;
+}
+.pu-week-done .pu-week-mark {
+  border-color: var(--pu-success);
+  background: var(--pu-success);
+  color: var(--pu-success-fg);
+  font-weight: 700;
+}
+.pu-week-done.pu-week-today .pu-week-mark {
+  border-color: var(--pu-accent-text);
+}
 .pu-step-wrap {
   container-type: inline-size;
   width: 100%;
@@ -229,6 +277,60 @@ button.pu-cal-cell:focus-visible {
   }
 }
 "##;
+
+/// One day of a `WeekStrip`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WeekDay {
+    /// The short name above the circle, one or two letters.
+    pub letter: String,
+    /// The number of the day.
+    pub number: String,
+    /// Filled, with a check mark in place of the number.
+    pub done: bool,
+    /// Outlined as the current day.
+    pub today: bool,
+}
+
+fn week_day_class(day: &WeekDay) -> &'static str {
+    match (day.done, day.today) {
+        (true, true) => "pu-week-day pu-week-done pu-week-today",
+        (true, false) => "pu-week-day pu-week-done",
+        (false, true) => "pu-week-day pu-week-today",
+        (false, false) => "pu-week-day",
+    }
+}
+
+/// Seven days in a row. The whole strip is one image for assistive technology, read as `label`.
+#[component]
+pub fn WeekStrip(
+    #[prop(into)] days: Signal<Vec<WeekDay>>,
+    #[prop(into)] label: Signal<String>,
+) -> impl IntoView {
+    let items = move || {
+        days.get()
+            .into_iter()
+            .map(|day| {
+                let class = week_day_class(&day);
+                let mark = if day.done {
+                    "\u{2713}".to_string()
+                } else {
+                    day.number
+                };
+                view! {
+                    <div class=class aria-hidden="true">
+                        <span class="pu-week-letter">{day.letter}</span>
+                        <span class="pu-week-mark">{mark}</span>
+                    </div>
+                }
+            })
+            .collect_view()
+    };
+    view! {
+        <div class="pu-week" role="img" aria-label=move || label.get()>
+            {items}
+        </div>
+    }
+}
 
 /// Days per row of a `CalendarGrid`.
 const WEEK: usize = 7;
@@ -501,5 +603,20 @@ mod tests {
         for word in ["workout", "machine", "plan", "gym", "person", "exercise"] {
             assert!(!code.contains(word), "domain word: {word}");
         }
+    }
+
+    #[test]
+    fn week_days_show_done_and_today_apart() {
+        let day = |done, today| WeekDay {
+            done,
+            today,
+            ..WeekDay::default()
+        };
+        assert_eq!(week_day_class(&day(false, false)), "pu-week-day");
+        assert!(week_day_class(&day(true, false)).contains("pu-week-done"));
+        assert!(week_day_class(&day(false, true)).contains("pu-week-today"));
+        let both = week_day_class(&day(true, true));
+        assert!(both.contains("pu-week-done") && both.contains("pu-week-today"));
+        assert!(CSS.contains("repeat(7, minmax(0, 1fr))"));
     }
 }
