@@ -120,12 +120,20 @@ impl Ctx {
         let c = self.clone();
         let side = ViewFn::from(move || {
             let c = c.clone();
-            view! {
-                <Button
-                    label="Exercises"
-                    variant=ButtonVariant::Plain
-                    on_press=Callback::new(move |()| c.open_sheet())
-                />
+            move || {
+                let c = c.clone();
+                let empty = c
+                    .data
+                    .with(|d| d.as_ref().is_some_and(|d| d.workout.steps.is_empty()));
+                (!empty).then(|| {
+                    view! {
+                        <Button
+                            label="Exercises"
+                            variant=ButtonVariant::Plain
+                            on_press=Callback::new(move |()| c.open_sheet())
+                        />
+                    }
+                })
             }
         });
         let c = self.clone();
