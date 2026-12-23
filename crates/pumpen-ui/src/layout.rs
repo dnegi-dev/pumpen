@@ -77,9 +77,8 @@ pub const CSS: &str = r##"
   --pu-leading-body: 1.4;
   --pu-leading-large: 1.2;
   --pu-leading-display: 1.1;
-  --pu-magic-reserve: calc(9.5rem + env(safe-area-inset-bottom, 0px));
   --pu-bar-reserve: calc(3.5rem + 2 * var(--pu-space-3) + env(safe-area-inset-bottom, 0px));
-  --pu-bottom-reserve: var(--pu-magic-reserve);
+  --pu-bottom-reserve: env(safe-area-inset-bottom, 0px);
   --pu-ease: 400ms ease-in-out;
 }
 :root[data-theme="dark"] {
@@ -590,8 +589,6 @@ mod tests {
             crate::feedback::CSS,
             crate::input::CSS,
             crate::wizard::CSS,
-            crate::magic_button::CSS,
-            crate::carousel::CSS,
             crate::avatar::CSS,
             crate::badge::CSS,
             crate::tab_bar::CSS,
@@ -632,8 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn page_reserves_the_magic_button_footprint() {
-        assert!(super::CSS.contains("--pu-magic-reserve"));
+    fn page_follows_the_system_color_scheme() {
         assert!(super::CSS.contains("color-scheme: light dark"));
     }
 

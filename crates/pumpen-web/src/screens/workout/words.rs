@@ -103,7 +103,7 @@ pub(super) fn spoken_text(ms: i64) -> String {
     }
 }
 
-/// The caption of a person in the carousel while they rest: the time left when the reminder
+/// The caption under a person's face while they rest: the time left when the reminder
 /// is on, else the time rested.
 pub(super) fn rest_caption(ms: i64, reminder: RestReminder, adjust_ms: i64) -> String {
     match rest_left(ms, reminder, adjust_ms) {

@@ -1,14 +1,14 @@
 //! App state. Owned by task #37.
 //!
 //! `AppState` is provided through context by the shell. It owns the open database, the browser
-//! adapters and the signals every screen reads: the active person, the hold time and the
+//! adapters and the signals every screen reads: the active person and the
 //! running workout.
 
 use leptos::prelude::*;
 use pumpen_core::exercise::Exercise;
 use pumpen_core::gym::Gym;
-use pumpen_core::logging::{AppSettings, NavStyle, ScreenTransition};
-use pumpen_core::person::{HoldTime, Person};
+use pumpen_core::logging::{AppSettings, ScreenTransition};
+use pumpen_core::person::Person;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::Repository;
 use pumpen_core::record::{Record, RecordId, stores};
@@ -28,12 +28,8 @@ pub struct AppState {
     pub ids: BrowserIdSource,
     /// The person whose turn it is. `None` until a person exists.
     pub active_person: RwSignal<Option<Person>>,
-    /// Hold time of the active person in ms; the default while there is none.
-    pub hold_time: RwSignal<u32>,
     /// How screens change; phone-wide, kept in `AppSettings`.
     pub screen_transition: RwSignal<ScreenTransition>,
-    /// How to move between screens outside the workout; phone-wide, kept in `AppSettings`.
-    pub nav_style: RwSignal<NavStyle>,
     /// `Some(gym)`: the owner always trains in this gym (Settings > Gym); the app never asks.
     pub single_gym: RwSignal<Option<RecordId>>,
     /// The workout without `ended_at`, if any.
@@ -84,7 +80,6 @@ impl AppState {
             .as_ref()
             .map_or_else(ScreenTransition::default, |s| s.screen_transition);
         let single_gym = settings.as_ref().and_then(|s| s.single_gym.clone());
-        let nav_style = settings.map_or_else(NavStyle::default, |s| s.nav_style);
         let mut data = db.export_all().await?;
         let workouts = data.remove(stores::WORKOUTS).unwrap_or_default();
         let running = running_workout(&workouts);
@@ -95,9 +90,7 @@ impl AppState {
             clock: BrowserClock,
             ids: BrowserIdSource,
             active_person: RwSignal::new(None),
-            hold_time: RwSignal::new(HoldTime::DEFAULT_MS),
             screen_transition: RwSignal::new(transition),
-            nav_style: RwSignal::new(nav_style),
             single_gym: RwSignal::new(single_gym),
             active_workout: RwSignal::new(running),
             today_group: RwSignal::new(Vec::new()),
@@ -107,13 +100,8 @@ impl AppState {
         Ok((state, screen))
     }
 
-    /// Makes `person` the active one and takes over their hold time.
+    /// Makes `person` the active one.
     pub fn set_active_person(&self, person: Option<Person>) {
-        self.hold_time.set(
-            person
-                .as_ref()
-                .map_or(HoldTime::DEFAULT_MS, |p| p.hold_time.millis()),
-        );
         self.active_person.set(person);
     }
 

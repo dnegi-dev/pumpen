@@ -336,7 +336,6 @@ pub fn View() -> impl IntoView {
                 <Button label="New plan" large=true on_press=new_plan />
                 <MenuGroup>
                     <MenuRow
-                        wrap=true
                         title="Start from a template"
                         icon=IconName::List
                         on_press=Callback::new(|()| navigate(Screen::WeekTemplates))

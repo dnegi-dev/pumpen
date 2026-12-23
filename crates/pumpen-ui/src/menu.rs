@@ -297,13 +297,9 @@ pub fn MenuRow(
     #[prop(optional)] leading: Option<ViewFn>,
     #[prop(optional)] tone: RowTone,
     #[prop(default = true)] chevron: bool,
-    /// Every row wraps; kept so that callers need no change.
-    #[prop(optional)]
-    wrap: bool,
     #[prop(into, optional)] detail: String,
     #[prop(into, optional)] reward: String,
 ) -> impl IntoView {
-    let _ = wrap;
     let leading_view = leading.map(|view| view.run());
     let icon_view = icon.map(|name| view! { <Icon name=name size=IconSize::Small /> });
     let value_view = value.map(|value| {

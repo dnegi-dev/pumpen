@@ -1784,7 +1784,6 @@ fn detail_group(e: ExerciseView) -> impl IntoView {
                 <MenuRow
                     title=e.best
                     value=Signal::stored(e.total)
-                    wrap=true
                     chevron=false
                     on_press=Callback::new(|()| {})
                 />

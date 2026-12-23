@@ -12,107 +12,6 @@ pub const PERSON_PALETTE: [&str; 8] = [
 /// Longest allowed name, in characters.
 pub const NAME_MAX_CHARS: usize = 60;
 
-/// Hold time of the magic button in whole milliseconds: 500 to 5000, default 2000.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "u32", into = "u32")]
-pub struct HoldTime(u32);
-
-impl HoldTime {
-    pub const MIN_MS: u32 = 500;
-    pub const MAX_MS: u32 = 5000;
-    pub const DEFAULT_MS: u32 = 2000;
-
-    /// A hold time of `ms` milliseconds, or an error outside 500 to 5000.
-    pub fn new(ms: u32) -> Result<Self, HoldTimeError> {
-        if (Self::MIN_MS..=Self::MAX_MS).contains(&ms) {
-            Ok(Self(ms))
-        } else {
-            Err(HoldTimeError(ms))
-        }
-    }
-
-    /// The hold time in milliseconds.
-    pub fn millis(self) -> u32 {
-        self.0
-    }
-
-    /// Distance between two steps of the settings screen, in ms.
-    pub const STEP_MS: u32 = 250;
-
-    /// `ms` pulled into 500 to 5000.
-    pub fn clamped(ms: u32) -> Self {
-        Self(ms.clamp(Self::MIN_MS, Self::MAX_MS))
-    }
-
-    /// Every step from 500 to 5000 ms in `STEP_MS` distance, ascending.
-    pub fn steps() -> Vec<HoldTime> {
-        (Self::MIN_MS..=Self::MAX_MS)
-            .step_by(Self::STEP_MS as usize)
-            .map(Self)
-            .collect()
-    }
-
-    /// The index of this hold time in `steps()`, or `None` when it lies between two steps.
-    pub fn step_index(self) -> Option<usize> {
-        let offset = self.0 - Self::MIN_MS;
-        offset
-            .is_multiple_of(Self::STEP_MS)
-            .then_some((offset / Self::STEP_MS) as usize)
-    }
-
-    /// The hold time of step `index`; an index past the end gives the maximum.
-    pub fn from_step(index: usize) -> Self {
-        let ms = u32::try_from(index)
-            .unwrap_or(u32::MAX)
-            .saturating_mul(Self::STEP_MS)
-            .saturating_add(Self::MIN_MS);
-        Self::clamped(ms)
-    }
-
-    /// Parses text typed by the user ("2500", "2500 ms") and clamps it to the range.
-    /// `None` when the text holds no number.
-    pub fn parse_clamped(text: &str) -> Option<Self> {
-        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-        if digits.is_empty() {
-            return None;
-        }
-        // A number too long for u32 is far above the range.
-        Some(Self::clamped(digits.parse().unwrap_or(u32::MAX)))
-    }
-}
-
-impl Default for HoldTime {
-    fn default() -> Self {
-        Self(Self::DEFAULT_MS)
-    }
-}
-
-impl TryFrom<u32> for HoldTime {
-    type Error = HoldTimeError;
-
-    fn try_from(ms: u32) -> Result<Self, Self::Error> {
-        Self::new(ms)
-    }
-}
-
-impl From<HoldTime> for u32 {
-    fn from(hold: HoldTime) -> Self {
-        hold.0
-    }
-}
-
-/// A hold time outside 500 to 5000 ms; carries the rejected value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HoldTimeError(pub u32);
-
-impl std::fmt::Display for HoldTimeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "hold time must be 500 to 5000 ms, got {} ms", self.0)
-    }
-}
-
-impl std::error::Error for HoldTimeError {}
-
 /// A person who trains. Has no login; see ADR 0006 and ADR 0009.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
@@ -126,8 +25,6 @@ pub struct Person {
     /// A data URL of the 256 px JPEG, if any.
     #[serde(default)]
     pub photo: Option<String>,
-    #[serde(default)]
-    pub hold_time: HoldTime,
 }
 
 impl Record for Person {
@@ -249,53 +146,7 @@ mod tests {
             aliases: vec![],
             color: color.to_string(),
             photo: None,
-            hold_time: HoldTime::default(),
         }
-    }
-
-    #[test]
-    fn hold_time_steps_clamp_and_parse() {
-        let steps = HoldTime::steps();
-        assert_eq!(steps.len(), 19);
-        assert_eq!(steps[0].millis(), 500);
-        assert_eq!(steps[18].millis(), 5000);
-        assert!(steps.contains(&HoldTime::default()));
-        assert_eq!(HoldTime::default().step_index(), Some(6));
-        assert_eq!(HoldTime::new(2100).unwrap().step_index(), None);
-        assert_eq!(HoldTime::from_step(0).millis(), 500);
-        assert_eq!(HoldTime::from_step(6).millis(), 2000);
-        assert_eq!(HoldTime::from_step(99).millis(), 5000);
-        assert_eq!(HoldTime::clamped(0).millis(), 500);
-        assert_eq!(HoldTime::clamped(99_999).millis(), 5000);
-        assert_eq!(HoldTime::parse_clamped("100").unwrap().millis(), 500);
-        assert_eq!(HoldTime::parse_clamped("9000 ms").unwrap().millis(), 5000);
-        assert_eq!(HoldTime::parse_clamped("2750").unwrap().millis(), 2750);
-        assert_eq!(
-            HoldTime::parse_clamped("99999999999999").unwrap().millis(),
-            5000
-        );
-        assert_eq!(HoldTime::parse_clamped("abc"), None);
-    }
-
-    #[test]
-    fn hold_time_bounds_and_default() {
-        assert!(HoldTime::new(499).is_err());
-        assert_eq!(HoldTime::new(500).unwrap().millis(), 500);
-        assert_eq!(HoldTime::new(5000).unwrap().millis(), 5000);
-        assert!(HoldTime::new(5001).is_err());
-        assert_eq!(HoldTime::default().millis(), 2000);
-        assert_eq!(HoldTimeError(499).0, 499);
-    }
-
-    #[test]
-    fn hold_time_serde_rejects_out_of_range() {
-        assert_eq!(serde_json::to_string(&HoldTime::default()).unwrap(), "2000");
-        assert!(serde_json::from_str::<HoldTime>("499").is_err());
-        assert!(serde_json::from_str::<HoldTime>("5001").is_err());
-        assert_eq!(
-            serde_json::from_str::<HoldTime>("750").unwrap().millis(),
-            750
-        );
     }
 
     #[test]
@@ -366,12 +217,10 @@ mod tests {
         let mut p = person("p1", PERSON_PALETTE[3]);
         p.aliases = vec!["Annie".into()];
         p.photo = Some("data:image/jpeg;base64,AAAA".into());
-        p.hold_time = HoldTime::new(3500).unwrap();
         let json = serde_json::to_value(&p).unwrap();
         assert_eq!(json["id"], "p1");
         assert_eq!(json["updated_at"], 1);
         assert!(json.get("deleted_at").is_some());
-        assert_eq!(json["hold_time"], 3500);
         let back: Person = serde_json::from_value(json).unwrap();
         assert_eq!(back, p);
     }

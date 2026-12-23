@@ -2,20 +2,16 @@
 //!
 //! The shell keeps the list of screens the user has opened and mirrors it in the browser
 //! history: every `navigate` adds an entry, so the system back goes back one pumpen screen
-//! and lands where the magic button's left move would (ADR 0009). Each entry carries its
+//! and lands where the bar's Back would (ADR 0014). Each entry carries its
 //! index in `history.state`; a `popstate` looks the screen up by that index.
 //!
-//! The workout registers what the magic button's directions do with `use_moves`; the shell owns
-//! the single `MagicButton` and maps Left to back unless the screen registers its own Left.
-//! Every other screen sets the tap bar with `use_bar` or `use_next` (ADR 0012).
+//! Every screen but the workout sets the tap bar with `use_bar` or `use_next` (ADR 0012).
 
 use std::rc::Rc;
 
 use leptos::prelude::*;
 use pumpen_core::record::RecordId;
 use pumpen_ui::bottom_bar::BarAction;
-use pumpen_ui::gesture::Direction;
-use pumpen_ui::magic_button::MoveSpec;
 use pumpen_ui::motion::{Change, Slide};
 use wasm_bindgen::JsValue;
 
@@ -61,8 +57,6 @@ pub enum MachinePart {
 pub enum SettingsPart {
     /// Appearance, size and motion.
     Display,
-    /// How Back, Next and the workout moves work.
-    Navigation,
     /// Always the same gym, or choose each time.
     Gym,
     /// The own workout types: add and remove.
@@ -220,7 +214,6 @@ impl History {
     }
 }
 
-type Handler = Rc<dyn Fn(Direction)>;
 /// Says whether the screen keeps the user when they go back; see [`use_leave_guard`].
 type Guard = Rc<dyn Fn() -> bool>;
 
@@ -231,8 +224,6 @@ pub struct Nav {
     index: RwSignal<usize>,
     change: RwSignal<Change>,
     history: StoredValue<History, LocalStorage>,
-    moves: RwSignal<Vec<MoveSpec>>,
-    handler: StoredValue<Option<Handler>, LocalStorage>,
     token: StoredValue<u32>,
     bar: RwSignal<Option<Bar>>,
     bar_token: StoredValue<u32>,
@@ -285,8 +276,6 @@ impl Nav {
             index: RwSignal::new(0),
             change: RwSignal::new(Change::INITIAL),
             history: StoredValue::new_local(History::new(first.clone())),
-            moves: RwSignal::new(Vec::new()),
-            handler: StoredValue::new_local(None),
             token: StoredValue::new(0),
             bar: RwSignal::new(None),
             bar_token: StoredValue::new(0),
@@ -325,11 +314,6 @@ impl Nav {
     /// The latest toast message, for the `Toast` the shell shows above the bar.
     pub fn toast_message(&self) -> Signal<Option<String>> {
         self.toast.read_only().into()
-    }
-
-    /// True when the system back or the back move has a pumpen screen to go to.
-    pub fn can_back(&self) -> bool {
-        self.index.get() > 0
     }
 
     fn show(&self, slide: Slide) {
@@ -452,47 +436,6 @@ impl Nav {
         }
     }
 
-    /// The moves the magic button offers: the screen's own, plus Back on Left when the screen
-    /// did not register a Left of its own and there is a screen to go back to.
-    pub fn moves(&self) -> Signal<Vec<MoveSpec>> {
-        let nav = *self;
-        Signal::derive(move || {
-            if !matches!(nav.screen.get(), Screen::Workout(_)) {
-                return nav.bar_moves();
-            }
-            let mut moves = nav.moves.get();
-            if !moves.iter().any(|m| m.direction == Direction::Left) && nav.can_back() {
-                moves.insert(
-                    0,
-                    MoveSpec {
-                        direction: Direction::Left,
-                        label: "Back".to_string(),
-                    },
-                );
-            }
-            moves
-        })
-    }
-
-    /// The moves of the floating button outside the workout: the same registration as the bar,
-    /// Back on Left and Next on Right (ADR 0012, amendment).
-    fn bar_moves(&self) -> Vec<MoveSpec> {
-        let mut moves = Vec::new();
-        if let Some(back) = self.bar_back().get() {
-            moves.push(MoveSpec {
-                direction: Direction::Left,
-                label: back.label,
-            });
-        }
-        if let Some(next) = self.bar_next().get() {
-            moves.push(MoveSpec {
-                direction: Direction::Right,
-                label: next.label,
-            });
-        }
-        moves
-    }
-
     /// The Back side of the tap bar: the screen's own, else Back in history (not on Home).
     pub fn bar_back(&self) -> Signal<Option<BarAction>> {
         let nav = *self;
@@ -512,31 +455,6 @@ impl Nav {
     pub fn bar_middle(&self) -> Signal<Option<BarAction>> {
         let nav = *self;
         Signal::derive(move || nav.bar.get().and_then(|bar| bar.middle.get()))
-    }
-
-    /// Runs a confirmed move of the magic button.
-    pub fn on_move(&self, direction: Direction) {
-        if !matches!(self.screen.get_untracked(), Screen::Workout(_)) {
-            let action = match direction {
-                Direction::Left => self.bar_back().get_untracked(),
-                Direction::Right => self.bar_next().get_untracked(),
-                _ => None,
-            };
-            if let Some(action) = action
-                && action.enabled.get_untracked()
-            {
-                action.on_press.run(());
-            }
-            return;
-        }
-        let registered = self
-            .moves
-            .with_untracked(|m| m.iter().any(|m| m.direction == direction));
-        if registered && let Some(handler) = self.handler.get_value() {
-            handler(direction);
-        } else if direction == Direction::Left {
-            self.back();
-        }
     }
 }
 
@@ -584,27 +502,6 @@ pub fn back_home() {
 /// Goes back `steps` screens at once, like pressing the system back `steps` times.
 pub fn back_by(steps: usize) {
     nav().back_by(steps);
-}
-
-/// Registers what the magic button's directions do on the calling screen, and clears them when
-/// the screen goes away. A Left move that is not registered goes back; register Left to
-/// override its label and action.
-pub fn use_moves(moves: Vec<MoveSpec>, on_move: impl Fn(Direction) + 'static) {
-    let nav = nav();
-    let token = nav.token.try_update_value(|t| {
-        *t = t.wrapping_add(1);
-        *t
-    });
-    let token = token.unwrap_or_default();
-    nav.moves.set(moves);
-    nav.handler.set_value(Some(Rc::new(on_move)));
-    on_cleanup(move || {
-        // A newer screen may already have registered its moves.
-        if nav.token.try_get_value() == Some(token) {
-            nav.moves.set(Vec::new());
-            nav.handler.set_value(None);
-        }
-    });
 }
 
 /// While the calling screen is shown, a step back first asks `blocks`. When it returns true the

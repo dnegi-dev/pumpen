@@ -339,7 +339,6 @@ impl Ctx {
                 detail=entry.also.clone().unwrap_or_default()
                 leading=leading
                 chevron=false
-                wrap=true
                 on_press=Callback::new(move |()| this.pick(&source))
             />
         }

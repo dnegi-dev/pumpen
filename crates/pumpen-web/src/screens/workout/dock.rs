@@ -1,5 +1,5 @@
-//! The dock: rest or set time, reps and weight, and the one main button. It is built once per
-//! navigation style, so the button stays where it is.
+//! The dock: rest or set time, reps and weight, and the one main button. It is built once, so
+//! the button stays where it is.
 
 use super::*;
 use pumpen_core::weights::WeightList;
@@ -81,17 +81,6 @@ impl Ctx {
         }
     }
 
-    /// Up on the magic button: log, or start and stop.
-    pub(super) fn up(&self) {
-        match self.main_now(false) {
-            Main::Stop(_) => self.say("A set is already running."),
-            Main::StopTimer(_) => self.stop(),
-            Main::StartTimer | Main::Start(_) => self.start(),
-            Main::Log(_) => self.log_now(),
-            _ => self.one_more(),
-        }
-    }
-
     /// One more set of the exercise, after the planned ones.
     pub(super) fn one_more(&self) {
         let Some(snap) = self.snap(false) else {
@@ -133,10 +122,6 @@ impl Ctx {
                 })
             }
         });
-        // The magic button does what the main button does, and lies where that would be.
-        if self.state.nav_style.get_untracked() != NavStyle::Bar {
-            return view! { <Dock top=top side=side floating=true>{fields}</Dock> }.into_any();
-        }
         let c = self.clone();
         let label = Memo::new(move |_| {
             let main = c.main_now(true);
