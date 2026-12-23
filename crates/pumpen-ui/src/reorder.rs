@@ -10,7 +10,7 @@
 use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
 
-/// How far (CSS px) outside the list the finger may go before the row goes back.
+/// How far (CSS px) to the side of the list the finger may go before the row goes back.
 const LEAVE_PX: f64 = 48.0;
 /// The height of the zones at the edges of the visible area in which the page scrolls along.
 const EDGE_PX: f64 = 64.0;
@@ -226,10 +226,9 @@ impl List {
             let Some(d) = drag else {
                 return;
             };
-            let outside = d.y < rect.top() - LEAVE_PX
-                || d.y > rect.bottom() + LEAVE_PX
-                || d.x < rect.left() - LEAVE_PX
-                || d.x > rect.right() + LEAVE_PX;
+            // Above or below the list the row waits at its end: with the page scrolling along,
+            // the finger is often past it.
+            let outside = d.x < rect.left() - LEAVE_PX || d.x > rect.right() + LEAVE_PX;
             let dy = if outside {
                 0.0
             } else {

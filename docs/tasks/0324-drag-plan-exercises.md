@@ -26,7 +26,7 @@ The editor can already move an exercise, but only with "Move up" and "Move down"
 
 - **Handle:** every row of the plan editor has a handle at its right end, in place of the arrow, when there are 2 or more exercises. Its touch area is at least 48 × 48 px.
 - **Dragging** starts at once on the handle, without a hold. The row is lifted (shadow), follows the finger up and down, and the others make room. Letting go puts it there. Near the upper or lower edge of the visible list, the page scrolls along.
-- Leaving the list or a `pointercancel` puts the row back. Nothing is saved until the plan is saved, as with every change in the editor.
+- Leaving the list to the side or a `pointercancel` puts the row back. Nothing is saved until the plan is saved, as with every change in the editor.
 - **Outside the handle** nothing changes: a tap opens the targets, a swipe to the side removes, a movement up or down scrolls.
 - **Without dragging:** "Move up" and "Move down" stay in the sheet. With a keyboard, the arrow keys move the row while its handle has the focus. A screen reader hears "Leg press, 2 of 4" after a move.
 - **Component:** `ReorderList` in `pumpen-ui`, generic, with `on_move(from, to)`. Where a row lands is a pure function with tests: `target_index(from, dy, heights) -> usize`, for rows of different height. The handle sets `touch-action: none`. With reduced motion the rows jump instead of sliding.
@@ -50,6 +50,6 @@ The editor can already move an exercise, but only with "Move up" and "Move down"
 ## Deviations
 
 - The page scrolls along only once the finger has moved toward that edge, so picking up a row that is already there scrolls nothing. It stops when the end of the list is visible.
-- "Leaving the list" means more than 48 px outside it; the row is then shown at its old place and stays there when let go.
+- "Leaving the list" means more than 48 px to its left or right; the row is then shown at its old place and stays there when let go. Above or below the list it goes to the first or last place. Changed after the first version, in which a row dragged past the end while the page scrolled along jumped back.
 - A row is passed when the leading edge of the dragged row is beyond its middle, not its own middle, so that a tall row can reach both ends.
 - The handle has no 48 px guard to the screen edge: it is at the right end of the row, as designed.
