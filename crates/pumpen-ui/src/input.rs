@@ -466,6 +466,8 @@ pub fn ValueField(
     let editing = RwSignal::new(false);
     let draft = RwSignal::new(String::new());
     let input_ref = NodeRef::<leptos::html::Input>::new();
+    let before = StoredValue::new(String::new());
+    let (blur, keys) = typed_field_handlers(editing, draft, before, input_ref, on_edit);
 
     let shown = move || match selected.get() {
         Some(i) => labels.get().get(i).cloned().unwrap_or_default(),
@@ -490,6 +492,7 @@ pub fn ValueField(
     let begin_edit = move || {
         let text = shown();
         draft.set(text.clone());
+        before.set_value(text.clone());
         editing.set(true);
         if let Some(input) = input_ref.get_untracked() {
             input.set_value(&text);
@@ -583,7 +586,8 @@ pub fn ValueField(
                         enterkeyhint="done"
                         prop:value=move || draft.get()
                         on:input=move |ev| draft.set(event_target_value(&ev))
-                        on:blur=move |_| editing.set(false)
+                        on:blur=blur
+                        on:keydown=keys
                     />
                 </form>
             </div>
@@ -602,6 +606,48 @@ pub fn ValueField(
         </Show>
         </div>
     }
+}
+
+/// What leaving a typed field commits: the new text, or nothing when it is empty or was not
+/// changed.
+fn typed_on_blur(before: &str, text: &str) -> Option<String> {
+    let typed = text.trim();
+    (!typed.is_empty() && typed != before.trim()).then(|| typed.to_string())
+}
+
+/// Blur and Escape of a typed field. Phones without an Enter key only blur, so leaving the field
+/// commits; Enter has ended the editing before, so nothing is committed twice. Escape discards.
+fn typed_field_handlers(
+    editing: RwSignal<bool>,
+    draft: RwSignal<String>,
+    before: StoredValue<String>,
+    input: NodeRef<leptos::html::Input>,
+    on_edit: Option<Callback<String>>,
+) -> (
+    impl Fn(web_sys::FocusEvent),
+    impl Fn(web_sys::KeyboardEvent),
+) {
+    let blur = move |_| {
+        if editing.try_get_untracked() != Some(true) {
+            return;
+        }
+        editing.set(false);
+        let text = draft.get_untracked();
+        if let (Some(cb), Some(text)) = (on_edit, typed_on_blur(&before.get_value(), &text)) {
+            cb.run(text);
+        }
+    };
+    let keys = move |ev: web_sys::KeyboardEvent| {
+        if ev.key() == "Escape" {
+            ev.prevent_default();
+            ev.stop_propagation();
+            editing.set(false);
+            if let Some(input) = input.get_untracked() {
+                let _ = input.blur();
+            }
+        }
+    };
+    (blur, keys)
 }
 
 /// How long a button is held before it repeats, and the time between two repeats.
@@ -724,6 +770,8 @@ pub fn Stepper(
     let editing = RwSignal::new(false);
     let draft = RwSignal::new(String::new());
     let input_ref = NodeRef::<leptos::html::Input>::new();
+    let before = StoredValue::new(String::new());
+    let (blur, keys) = typed_field_handlers(editing, draft, before, input_ref, on_edit);
     let shown = move || match selected.get() {
         Some(i) => labels.get().get(i).cloned().unwrap_or_default(),
         None => custom_label.get(),
@@ -752,6 +800,7 @@ pub fn Stepper(
             None => custom_label.get_untracked(),
         };
         draft.set(text.clone());
+        before.set_value(text.clone());
         editing.set(true);
         if let Some(input) = input_ref.get_untracked() {
             input.set_value(&text);
@@ -794,7 +843,8 @@ pub fn Stepper(
                             enterkeyhint="done"
                             prop:value=move || draft.get()
                             on:input=move |ev| draft.set(event_target_value(&ev))
-                            on:blur=move |_| editing.set(false)
+                            on:blur=blur
+                        on:keydown=keys
                         />
                     </form>
                 </div>

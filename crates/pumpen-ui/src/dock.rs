@@ -48,6 +48,7 @@ pub const CSS: &str = r##"
 .pu-dock-row {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: var(--pu-space-2);
 }
@@ -61,12 +62,24 @@ pub const CSS: &str = r##"
 }
 .pu-dock-primary {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 .pu-dock-primary > * {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: max(60px, 3.75rem);
+}
+/* A floating round button stays above the panel, and the page and toasts stay above it. */
+:root:has(.pu-dock) .pu-magic {
+  bottom: calc(var(--pu-bar-reserve, 0px) + var(--pu-space-1));
+}
+:root:has(.pu-dock):has(.pu-magic) .pu-page {
+  padding-bottom: calc(var(--pu-pad) + var(--pu-bar-reserve) + 5.75rem);
+}
+:root:has(.pu-dock):has(.pu-magic) .pu-toast {
+  bottom: calc(var(--pu-bar-reserve, 0px) + 5.75rem);
 }
 "##;
 

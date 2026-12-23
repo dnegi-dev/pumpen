@@ -71,4 +71,16 @@ Today a set takes two taps (Start, Stop) and about three glances. While a set ru
 
 ## Deviations
 
-none
+- A typed number (`Stepper` and `ValueField`) is now committed when the field is left, not only with Enter, because the iPhone number pad has no Enter. Escape discards; an empty or unchanged value keeps the old one. The main button, the faces and "Exercises" take over a value that is still being typed before they act, so it is logged, and for the right person. Added while working on this task.
+- In the magic button styles the faces are still the carousel, so that the swipes work; it now selects on a tap and shows the name under each face. The floating button sits above the dock. Up is "Log set" also after the planned sets; Right goes to the next exercise or asks to finish.
+- "One more set" is a button right below the set rows.
+- The list of the exercises sheet shows every step of the workout, also those from before the person joined.
+- With more than one person on the phone, a new best names the person too ("Dani · New best: 55 kg × 10"), and the toast of a logged set says "Set 2 logged for Kim".
+- "Undo" is offered for sets saved with one tap and with "Log 10 min", not after "Stop set". While the question about changed settings is open, the toast waits for the answer.
+- The 800 ms lock holds for every press of the main button, not only for logging.
+- "Other options" and "Finish workout now" are gone: the options are in "Machine and options", finishing is in the exercises sheet.
+- A first set on a machine exercise without a machine here creates the machine silently; a proposal for another exercise stays in "Machine and options".
+- The exercise and person on the screen are kept in `localStorage`, so a reload and "Continue" lead back to the same place.
+- Back from the workout goes to Home also when another screen was opened before it; an app that opens on a running workout puts Home below it in the history.
+- "Log 10 min" starts a set in the past. Who saw which exercise is therefore judged by when a set ended; before, minutes logged this way hid the exercises above it.
+- `Button` got the optional prop `live` for a label that changes, `PersonChips` changes captions in place, and the dock's button row wraps at large sizes.

@@ -76,6 +76,8 @@ pub const CSS: &str = r##"
 /// Horizontal distance between neighbours, in CSS px.
 const SPACING_PX: f64 = 76.0;
 /// Interval that keeps the hold ring growing while the finger rests.
+/// How far a finger may move and still tap.
+const TAP_SLOP_PX: f64 = 10.0;
 const TICK_MS: u64 = 50;
 
 /// One avatar in a `Carousel`. `key` identifies it across changes of the list.
@@ -129,7 +131,20 @@ fn item_style(offset: i64, drag_dy: Option<f64>) -> String {
     )
 }
 
-/// A row of avatars. Swipe left or right to turn it (`selected` changes by one, no wrap). Drag the
+/// Whether the pointer stayed where it went down.
+fn is_tap(from: Point, to: Point) -> bool {
+    (to.x - from.x).hypot(to.y - from.y) <= TAP_SLOP_PX
+}
+
+/// The item `dx` pixels beside the middle one, `selected`, of `len` items.
+fn tapped_index(dx: f64, selected: usize, len: usize) -> Option<usize> {
+    let offset = (dx / SPACING_PX).round();
+    usize::try_from(selected as i64 + offset as i64)
+        .ok()
+        .filter(|i| *i < len)
+}
+
+/// A row of avatars. Tap one to select it, swipe left or right to turn it (`selected` changes by one, no wrap). Drag the
 /// selected avatar down or up and hold until the ring is full, then lift: `on_swipe_down` or
 /// `on_swipe_up` gets its index. Lifting earlier snaps it back. Swipes that start within 48 CSS px of
 /// the left or right screen edge are ignored.
@@ -270,6 +285,13 @@ pub fn Carousel(
             Some(Direction::Left) if index + 1 < len => selected.set(index + 1),
             Some(Direction::Right) if index > 0 => selected.set(index - 1),
             Some(_) => {}
+            // A tap selects the avatar under the finger.
+            None if is_tap(start.get_value(), p) => {
+                // The row is centred on the page.
+                if let Some(tapped) = tapped_index(p.x - viewport_width() / 2.0, index, len) {
+                    selected.set(tapped);
+                }
+            }
             None => match outcome {
                 Outcome::Confirmed(Direction::Down) if index < len => on_swipe_down.run(index),
                 Outcome::Confirmed(Direction::Up) if index < len => on_swipe_up.run(index),

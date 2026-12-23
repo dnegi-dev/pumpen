@@ -74,6 +74,8 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
             hold_time.get()
         }
     });
+    // The workout has its own dock instead of the tap bar.
+    let in_workout = Memo::new(move |_| matches!(current.get(), Screen::Workout(_)));
     view! {
         <Transition
             change=nav.change()
@@ -127,6 +129,8 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
                     />
                 }
                 .into_any()
+            } else if in_workout.get() {
+                ().into_any()
             } else {
                 view! { <BottomBar back=nav.bar_back() middle=nav.bar_middle() next=nav.bar_next() /> }.into_any()
             }
