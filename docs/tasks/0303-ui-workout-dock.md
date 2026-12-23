@@ -35,4 +35,8 @@ In `pumpen-ui`, no domain words:
 
 ## Deviations
 
-none
+- A tap on a stepper button steps on release, not on press, so that a scroll that starts on it changes nothing. A hold steps first after 400 ms: 18 steps in 2 s.
+- `Stepper` takes the same list and callbacks as `ValueField`. It has no swipe.
+- Numbers of more than 5 characters, such as "107.25", are drawn smaller.
+- The avatar entry of `PersonChips` is called `AvatarChip`, the prop `chips`.
+- `TimeBar` takes the share that is left, and keeps its buttons when the time is over.

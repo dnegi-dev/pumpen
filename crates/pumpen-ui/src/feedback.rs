@@ -3,6 +3,7 @@
 //! A `Banner` and a `Dialog` stay until the user acts on them. A `Toast` is the exception: it
 //! fades by itself after a short time.
 
+use crate::bottom_bar::BarAction;
 use crate::icon::{Icon, IconName, IconSize};
 use crate::layout::{Gap, Stack};
 use crate::text::{Button, ButtonVariant, Heading, Text};
@@ -204,6 +205,54 @@ pub const CSS: &str = r##"
   @keyframes pu-goal-grow {
     from { stroke-dasharray: 0 283; }
   }
+}
+.pu-timebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pu-space-2);
+}
+.pu-timebar-time {
+  flex: 1 1 8rem;
+  display: flex;
+  align-items: center;
+  gap: var(--pu-space-3);
+  min-width: 0;
+}
+.pu-timebar-value {
+  flex: none;
+  min-width: 2.6em;
+  font-size: var(--pu-text-large);
+  line-height: var(--pu-leading-large);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pu-timebar-track {
+  flex: 1 1 0;
+  min-width: 2rem;
+  height: 0.625rem;
+  overflow: hidden;
+  border-radius: 0.3125rem;
+  background: var(--pu-border);
+}
+.pu-timebar-fill {
+  height: 100%;
+  background: var(--pu-success);
+  transition: width 300ms linear;
+}
+.pu-timebar-done .pu-timebar-value {
+  color: var(--pu-success);
+}
+.pu-timebar-actions {
+  display: flex;
+  gap: var(--pu-space-2);
+  margin-left: auto;
+}
+.pu-timebar-actions > .pu-button {
+  padding: 0 var(--pu-space-3);
+  font-size: var(--pu-text-caption);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .pu-segments-wrap {
   container-type: inline-size;
@@ -523,6 +572,57 @@ pub fn GoalRing(
     }
 }
 
+/// The width of a `TimeBar`'s fill in percent; nothing is left once it is done.
+fn fill_percent(fraction: Option<f64>, done: bool) -> f64 {
+    let share = fraction.filter(|f| f.is_finite() && !done).unwrap_or(0.0);
+    share.clamp(0.0, 1.0) * 100.0
+}
+
+/// Remaining time in large digits with a bar that empties, and up to two small buttons.
+/// `fraction` is the share that is left, from 1.0 down to 0.0. Once `done`, `done_text` stands in
+/// place of `value`. `label` is read by assistive technology, as for a `ProgressRing`.
+#[component]
+pub fn TimeBar(
+    #[prop(into)] fraction: Signal<Option<f64>>,
+    #[prop(into)] value: Signal<String>,
+    #[prop(into)] done: Signal<bool>,
+    #[prop(into)] done_text: Signal<String>,
+    #[prop(into)] label: Signal<String>,
+    #[prop(optional)] actions: Vec<BarAction>,
+) -> impl IntoView {
+    let buttons = actions
+        .into_iter()
+        .take(2)
+        .map(|action| {
+            let disabled = Signal::derive(move || !action.enabled.get());
+            view! {
+                <Button
+                    label=action.label
+                    variant=ButtonVariant::Tonal
+                    on_press=action.on_press
+                    disabled=disabled
+                />
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="pu-timebar" class:pu-timebar-done=move || done.get()>
+            <div class="pu-timebar-time" role="img" aria-label=move || label.get()>
+                <div class="pu-timebar-value" aria-hidden="true">
+                    {move || if done.get() { done_text.get() } else { value.get() }}
+                </div>
+                <div class="pu-timebar-track" aria-hidden="true">
+                    <div
+                        class="pu-timebar-fill"
+                        style:width=move || format!("{:.1}%", fill_percent(fraction.get(), done.get()))
+                    ></div>
+                </div>
+            </div>
+            <div class="pu-timebar-actions">{buttons}</div>
+        </div>
+    }
+}
+
 /// State of one segment of a `SegmentBar`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentState {
@@ -686,5 +786,15 @@ mod tests {
         let guard = CSS.rfind("prefers-reduced-motion: no-preference").unwrap();
         assert!(!CSS[..guard].contains("animation"));
         assert!(CSS[guard..].contains("pu-goal-grow"));
+    }
+
+    #[test]
+    fn time_bar_empties_and_shows_done_in_the_success_color() {
+        assert_eq!(fill_percent(Some(0.5), false), 50.0);
+        assert_eq!(fill_percent(Some(2.0), false), 100.0);
+        assert_eq!(fill_percent(Some(0.5), true), 0.0);
+        assert_eq!(fill_percent(None, false), 0.0);
+        assert!(CSS.contains(".pu-timebar-done .pu-timebar-value"));
+        assert!(CSS.contains("font-variant-numeric: tabular-nums"));
     }
 }

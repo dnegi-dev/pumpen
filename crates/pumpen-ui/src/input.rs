@@ -1,4 +1,4 @@
-//! Input components: text field, value field, toggle, choice, color choice and file input.
+//! Input components: text field, value field, stepper, toggle, choice, color choice and file input.
 //! Generic, no domain words (ADR 0010).
 //!
 //! A `ValueField` steps through a list of labels with one swipe. Stepping is data entry and
@@ -169,6 +169,95 @@ pub const CSS: &str = r##"
 }
 .pu-value-edit:focus {
   outline: none;
+}
+.pu-stepper {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pu-space-1);
+  min-width: 0;
+}
+.pu-stepper-row {
+  display: flex;
+  align-items: stretch;
+}
+.pu-stepper-button {
+  flex: none;
+  box-sizing: border-box;
+  width: max(52px, min(3.25rem, 24cqw));
+  min-height: max(64px, 4rem);
+  padding: 0;
+  border: 0;
+  border-radius: var(--pu-radius-m);
+  background: var(--pu-accent-tint);
+  color: var(--pu-accent-text);
+  font: inherit;
+  font-size: var(--pu-text-large);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pu-stepper-button:active:not(:disabled) {
+  box-shadow: inset 0 0 0 2px var(--pu-accent);
+}
+.pu-stepper-button:focus-visible, .pu-stepper-value:focus-visible {
+  outline: 3px solid var(--pu-accent);
+  outline-offset: -3px;
+}
+.pu-stepper-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pu-stepper-zone {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.pu-stepper-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pu-radius-m);
+  background: transparent;
+  color: var(--pu-fg);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pu-stepper-number {
+  font-size: min(1.5rem, 14cqw);
+  line-height: var(--pu-leading-large);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pu-stepper-number-long {
+  font-size: min(1.125rem, 11cqw);
+}
+.pu-stepper-unit {
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  color: var(--pu-muted);
+}
+.pu-stepper-zone.pu-value-zone-editing .pu-stepper-value {
+  visibility: hidden;
+}
+.pu-stepper-zone .pu-value-edit {
+  font-size: max(16px, min(1.5rem, 14cqw));
+}
+.pu-field-invalid .pu-stepper-zone {
+  border-radius: var(--pu-radius-m);
+  box-shadow: inset 0 0 0 2px var(--pu-danger);
 }
 .pu-toggle {
   display: flex;
@@ -515,6 +604,209 @@ pub fn ValueField(
     }
 }
 
+/// How long a button is held before it repeats, and the time between two repeats.
+const HOLD_DELAY_MS: u64 = 400;
+const REPEAT_MS: u64 = 90;
+
+/// The wait before the next repeat, after `repeats` repeats of the same hold.
+fn hold_delay(repeats: u32) -> u64 {
+    if repeats == 0 {
+        HOLD_DELAY_MS
+    } else {
+        REPEAT_MS
+    }
+}
+
+/// Runs `step` after `hold_delay`, again and again, while `ticket` still holds `mine` and `step`
+/// says that it moved.
+fn repeat_later(
+    ticket: StoredValue<u64>,
+    mine: u64,
+    repeats: u32,
+    repeated: StoredValue<bool>,
+    step: impl Fn() -> bool + Copy + 'static,
+) {
+    set_timeout(
+        move || {
+            if ticket.try_get_value() == Some(mine) && step() {
+                repeated.try_set_value(true);
+                repeat_later(ticket, mine, repeats + 1, repeated, step);
+            }
+        },
+        std::time::Duration::from_millis(hold_delay(repeats)),
+    );
+}
+
+/// Whether the pointer of `ev` is still over the element that listens.
+fn is_over_target(ev: &web_sys::PointerEvent) -> bool {
+    let Some(target) = ev
+        .current_target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+    else {
+        return false;
+    };
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.element_from_point(ev.client_x() as f32, ev.client_y() as f32))
+        .is_some_and(|hit| target.contains(Some(&hit)))
+}
+
+/// One of the two buttons of a `Stepper`. A tap steps once. Held, it repeats until the release,
+/// until the pointer leaves it or until `step` cannot move any more.
+fn step_button(
+    text: &'static str,
+    label: String,
+    disabled: impl Fn() -> bool + Send + Sync + 'static,
+    step: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoView {
+    let ticket = StoredValue::new(0_u64);
+    let repeated = StoredValue::new(false);
+    let stop = move || {
+        ticket.try_update_value(|t| *t += 1);
+    };
+    on_cleanup(stop);
+    view! {
+        <button
+            type="button"
+            class="pu-stepper-button"
+            aria-label=label
+            disabled=disabled
+            on:pointerdown=move |ev: web_sys::PointerEvent| {
+                stop();
+                repeated.set_value(false);
+                if ev.button() == 0 {
+                    repeat_later(ticket, ticket.get_value(), 0, repeated, step);
+                }
+            }
+            on:pointermove=move |ev| {
+                if !is_over_target(&ev) {
+                    stop();
+                }
+            }
+            on:pointerup=move |_| stop()
+            on:pointercancel=move |_| stop()
+            on:pointerleave=move |_| stop()
+            on:contextmenu=move |ev| ev.prevent_default()
+            on:click=move |ev: web_sys::MouseEvent| {
+                // The click that ends a hold has already been counted; `detail` 0 is the keyboard.
+                if ev.detail() == 0 || !repeated.get_value() {
+                    step();
+                }
+            }
+        >
+            {text}
+        </button>
+    }
+}
+
+/// Whether a number needs the smaller digits to fit between the buttons.
+fn is_long(text: &str) -> bool {
+    text.chars().count() > 5
+}
+
+/// Minus, a large number with its `unit` below, and plus. It steps through a list of labels like
+/// a `ValueField`: `selected` is `None` for a typed value, then `custom_label` is shown; with
+/// `on_edit` a tap on the number opens it for typing; a non-empty `error` is shown under it.
+/// Holding a button repeats the step.
+#[component]
+pub fn Stepper(
+    #[prop(into)] labels: Signal<Vec<String>>,
+    #[prop(into)] selected: Signal<Option<usize>>,
+    on_change: Callback<usize>,
+    #[prop(into, optional)] unit: Signal<String>,
+    #[prop(optional)] on_edit: Option<Callback<String>>,
+    #[prop(into, optional)] custom_label: Signal<String>,
+    #[prop(into, default = "text".to_string())] inputmode: String,
+    #[prop(into, default = "Less".to_string())] decrease_label: String,
+    #[prop(into, default = "More".to_string())] increase_label: String,
+    #[prop(into, optional)] error: Signal<String>,
+) -> impl IntoView {
+    let editing = RwSignal::new(false);
+    let draft = RwSignal::new(String::new());
+    let input_ref = NodeRef::<leptos::html::Input>::new();
+    let shown = move || match selected.get() {
+        Some(i) => labels.get().get(i).cloned().unwrap_or_default(),
+        None => custom_label.get(),
+    };
+    let step = move |up: bool| -> bool {
+        let next = selected
+            .try_get_untracked()
+            .zip(labels.try_with_untracked(Vec::len))
+            .and_then(|(current, len)| step_index(current, len, up));
+        if let Some(i) = next {
+            on_change.run(i);
+        }
+        next.is_some()
+    };
+    let at_start = move || selected.get() == Some(0) || labels.with(Vec::is_empty);
+    let at_end = move || {
+        let len = labels.with(Vec::len);
+        len == 0 || selected.get().is_some_and(|i| i + 1 >= len)
+    };
+    let begin_edit = move |_| {
+        if on_edit.is_none() {
+            return;
+        }
+        let text = match selected.get_untracked() {
+            Some(i) => labels.with_untracked(|l| l.get(i).cloned().unwrap_or_default()),
+            None => custom_label.get_untracked(),
+        };
+        draft.set(text.clone());
+        editing.set(true);
+        if let Some(input) = input_ref.get_untracked() {
+            input.set_value(&text);
+            // Focus inside the tap handler, or iOS does not open the keyboard.
+            let _ = input.focus();
+            input.select();
+        }
+    };
+    let submit = move |ev: web_sys::SubmitEvent| {
+        ev.prevent_default();
+        editing.set(false);
+        if let (Some(cb), Some(input)) = (on_edit, input_ref.get_untracked()) {
+            let text = input.value();
+            let _ = input.blur();
+            cb.run(text);
+        }
+    };
+    view! {
+        <div class="pu-stepper" class:pu-field-invalid=move || !error.with(String::is_empty)>
+            <div class="pu-stepper-row">
+                {step_button("\u{2212}", decrease_label, at_start, move || step(false))}
+                <div class="pu-stepper-zone" class:pu-value-zone-editing=move || editing.get()>
+                    <button type="button" class="pu-stepper-value" on:click=begin_edit>
+                        <span
+                            class="pu-stepper-number"
+                            class:pu-stepper-number-long=move || is_long(&shown())
+                        >
+                            {shown}
+                        </span>
+                        <span class="pu-stepper-unit">{move || unit.get()}</span>
+                    </button>
+                    <form on:submit=submit>
+                        <input
+                            node_ref=input_ref
+                            class="pu-value-edit"
+                            type="text"
+                            tabindex="-1"
+                            aria-label=move || unit.get()
+                            inputmode=inputmode
+                            enterkeyhint="done"
+                            prop:value=move || draft.get()
+                            on:input=move |ev| draft.set(event_target_value(&ev))
+                            on:blur=move |_| editing.set(false)
+                        />
+                    </form>
+                </div>
+                {step_button("+", increase_label, at_end, move || step(true))}
+            </div>
+            <Show when=move || !error.with(String::is_empty)>
+                <p class="pu-field-error" role="alert">{move || error.get()}</p>
+            </Show>
+        </div>
+    }
+}
+
 /// A switch with a label.
 #[component]
 pub fn Toggle(
@@ -643,7 +935,7 @@ pub fn FileInput(
 
 #[cfg(test)]
 mod tests {
-    use super::{CSS, step_index};
+    use super::{CSS, hold_delay, is_long, step_index};
 
     #[test]
     fn steps_by_one() {
@@ -682,5 +974,34 @@ mod tests {
             .unwrap();
         assert!(rule.contains("text-align: center"));
         assert!(rule.contains("max-width: 100%"));
+    }
+
+    /// The repeats of a hold of `ms` milliseconds, on a list of `len` entries from `from`.
+    fn held(ms: u64, from: usize, len: usize) -> usize {
+        let (mut at, mut time, mut repeats) = (from, 0, 0);
+        loop {
+            time += hold_delay(repeats);
+            match step_index(Some(at), len, true) {
+                Some(next) if time < ms => at = next,
+                _ => return at - from,
+            }
+            repeats += 1;
+        }
+    }
+
+    #[test]
+    fn a_hold_repeats_after_400_ms_then_every_90_ms() {
+        assert_eq!(held(399, 0, 100), 0);
+        assert_eq!(held(401, 0, 100), 1);
+        assert_eq!(held(491, 0, 100), 2);
+        assert_eq!(held(2000, 0, 100), 18);
+        assert_eq!(held(2000, 0, 6), 5);
+    }
+
+    #[test]
+    fn only_numbers_of_more_than_five_characters_get_small_digits() {
+        assert!(!is_long("102.5"));
+        assert!(is_long("107.25"));
+        assert!(CSS.contains(".pu-stepper-number-long"));
     }
 }
