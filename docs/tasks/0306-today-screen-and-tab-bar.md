@@ -65,4 +65,19 @@ Ready, Dani?                        (D) (K)
 
 ## Deviations
 
-none
+- The first tap on a face says who trains (the active person is only the default); further taps
+  add or take out. So one tap on Kim starts for Kim alone, and two taps choose both.
+- The card, the week and the streak are those of the person whose turn it will be: the active
+  person if chosen, else the first one tapped.
+- "Choose gym and people" opens the Start screen with the proposed plan chosen, and picking a gym
+  there is remembered at once, so Today names it even when nothing is started.
+- On the Start screen the faces are buttons with names in the bar style. In the magic button
+  styles the carousel stays and also takes a tap.
+- "Just train" and the first workout open today's add options; the exercise list of #305 is not
+  merged yet.
+- With no gym at all, a start button opens the Start screen, which offers to add one.
+- Rows of More, Plans and the sheet put their value below the title when both do not fit
+  (new `wrap` prop of `MenuRow`), so nothing is cut at 200 %.
+- A workout can also not be replaced from the Start screen reached through the system back: the
+  running one is opened.
+- The page of the Progress tab is titled "Progress".

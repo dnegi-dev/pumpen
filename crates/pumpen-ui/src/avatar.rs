@@ -79,6 +79,44 @@ pub const CSS: &str = r##"
   font-weight: 400;
   color: var(--pu-muted);
 }
+.pu-avatar-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--pu-space-1);
+  margin-left: auto;
+}
+.pu-avatar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--pu-touch);
+  min-height: var(--pu-touch);
+  padding: 0.3125rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pu-avatar-toggle-named {
+  flex-direction: column;
+  gap: var(--pu-space-1);
+  border-radius: var(--pu-radius-m);
+  color: var(--pu-fg);
+  font: inherit;
+  font-size: var(--pu-text-caption);
+}
+.pu-avatar-toggle[aria-pressed="false"] .pu-avatar {
+  opacity: 0.45;
+}
+.pu-avatar-toggle[aria-pressed="true"] .pu-avatar {
+  box-shadow: 0 0 0 2px var(--pu-bg), 0 0 0 5px var(--pu-accent-text);
+}
+.pu-avatar-toggle:focus-visible {
+  outline: 3px solid var(--pu-accent);
+}
 .pu-avatar-img {
   width: 100%;
   height: 100%;
@@ -175,6 +213,52 @@ pub fn PersonChips(
             .collect_view()
     };
     view! { <div class="pu-avatar-chips">{items}</div> }
+}
+
+/// A row of small avatars that are each switched on or off with a tap. The name of a chip is
+/// its label for assistive technology; `on` says which are on.
+#[component]
+pub fn AvatarToggles(
+    #[prop(into)] chips: Signal<Vec<AvatarChip>>,
+    #[prop(into)] on: Signal<Vec<bool>>,
+    on_toggle: Callback<usize>,
+    /// Shows each name under its avatar.
+    #[prop(optional)]
+    named: bool,
+) -> impl IntoView {
+    // The buttons are built from the chips only, so a tap keeps the focus on its button.
+    let items = move || {
+        chips
+            .get()
+            .into_iter()
+            .enumerate()
+            .map(|(i, chip)| {
+                let pressed = move || on.with(|list| list.get(i) == Some(&true)).to_string();
+                let shown = named.then(|| chip.name.clone());
+                view! {
+                    <button
+                        type="button"
+                        class="pu-avatar-toggle"
+                        class:pu-avatar-toggle-named=named
+                        aria-label=chip.name
+                        aria-pressed=pressed
+                        on:click=move |_| on_toggle.run(i)
+                    >
+                        <span aria-hidden="true">
+                            <Avatar
+                                image=chip.image
+                                initials=chip.initials
+                                color=chip.color
+                                size=AvatarSize::Small
+                            />
+                        </span>
+                        {shown.map(|name| view! { <span aria-hidden="true">{name}</span> })}
+                    </button>
+                }
+            })
+            .collect_view()
+    };
+    view! { <div class="pu-avatar-toggles">{items}</div> }
 }
 
 #[cfg(test)]
