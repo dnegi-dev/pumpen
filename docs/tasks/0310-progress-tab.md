@@ -41,4 +41,19 @@ The tab "Progress", from top to bottom:
 
 ## Deviations
 
-none
+- "Everyone" stays as the first choice, so that nothing is lost; the tab starts with the active
+  person. "Getting stronger" is shown for one person only.
+- "Getting stronger" compares the best of the last 90 days with the first session of that time. A
+  later drop does not take an exercise off the list. Levels and times are not ranked.
+- Without a workout by this day of the month before, the sentence has no comparison.
+- "Show more" adds 20 rows each time. A month header still counts all workouts of its month.
+- Every `MenuRow` wraps now. Its `wrap` prop has no effect and stays so that callers need no
+  change. The row padding shrinks with large UI sizes.
+- The numbers on the bars are short ("4.3k") and do not grow with the UI size. The caption of the
+  chart says the selected value in full.
+- The two numbers of Trends wrap (`StatRow`), so "0 min" no longer breaks at 200 %.
+- At 200 % the page headings "Exercises" and "Machines" are a few pixels wider than their box.
+  They are fully visible; this task did not change them.
+- Criterion 5: from the tap to the list, with 150 workouts and 3,225 sets, three alternating
+  runs of seven in desktop Chromium gave medians of 308, 198 and 248 ms before and 283, 198 and
+  271 ms after. The difference is within the noise. Not measured on a phone.
