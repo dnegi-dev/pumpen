@@ -2,11 +2,11 @@
 //! one person.
 //!
 //! The list is reached from Settings and from the Start screen. A person's page is a hub of rows
-//! (name, color, photo, hold time); each row opens a `Dialog` that saves at once. Removing a
+//! (name, color, photo); each row opens a `Dialog` that saves at once. Removing a
 //! person is a soft delete behind a `Dialog`; the last person cannot be removed.
 
 use leptos::prelude::*;
-use pumpen_core::person::{HoldTime, Person, initials, next_free_color, validate_name};
+use pumpen_core::person::{Person, initials, next_free_color, validate_name};
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::{RecordId, RecordMeta};
 use pumpen_ui::avatar::{Avatar, AvatarSize};
@@ -14,10 +14,9 @@ use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::card::EmptyState;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
 use pumpen_ui::icon::IconName;
-use pumpen_ui::input::ValueField;
 use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone};
-use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
+use pumpen_ui::text::{ButtonVariant, PageTitle, Text};
 
 use crate::nav::{Nav, Screen, back, history_back, navigate, show_toast, use_bar};
 use crate::screens::person_form::{ColorField, NameField, PersonForm, PersonPreview, PhotoField};
@@ -34,11 +33,6 @@ pub(crate) fn successor(people: &[Person], removed: &RecordId) -> Option<Person>
         .iter()
         .find(|p| !p.meta.is_deleted() && &p.meta.id != removed)
         .cloned()
-}
-
-/// The text under "Hold time", for example `2000 ms`.
-fn hold_text(hold: HoldTime) -> String {
-    format!("{} ms", hold.millis())
 }
 
 /// The live people, loaded in the background; `None` while loading.
@@ -179,7 +173,6 @@ pub fn New() -> impl IntoView {
                     aliases: Vec::new(),
                     color: color.get_untracked(),
                     photo: photo.get_untracked(),
-                    hold_time: HoldTime::default(),
                 };
                 match repo.put(&person).await {
                     Ok(()) => {
@@ -222,7 +215,6 @@ enum Editing {
     Name,
     Color,
     Photo,
-    Hold,
     Remove,
 }
 
@@ -232,7 +224,6 @@ enum Edit {
     Name(String),
     Color(String),
     Photo(Option<String>),
-    Hold(HoldTime),
 }
 
 impl Edit {
@@ -241,7 +232,6 @@ impl Edit {
             Edit::Name(name) => person.name = name,
             Edit::Color(color) => person.color = color,
             Edit::Photo(photo) => person.photo = photo,
-            Edit::Hold(hold) => person.hold_time = hold,
         }
     }
 }
@@ -392,17 +382,6 @@ pub fn Detail() -> impl IntoView {
             });
         })
     };
-    let hold = Signal::derive(move || {
-        person.with(|p| p.as_ref().map_or_else(HoldTime::default, |p| p.hold_time))
-    });
-    let hold_labels = Signal::stored(
-        HoldTime::steps()
-            .into_iter()
-            .map(hold_text)
-            .collect::<Vec<_>>(),
-    );
-    let hold_selected = Signal::derive(move || hold.get().step_index());
-    let hold_custom = Signal::derive(move || hold_text(hold.get()));
     let cancel = DialogAction::new("Cancel", ButtonVariant::Plain, close);
     let value_of = move |read: fn(&Person) -> String| {
         Signal::derive(move || person.with(|p| p.as_ref().map(read).unwrap_or_default()))
@@ -441,12 +420,6 @@ pub fn Detail() -> impl IntoView {
                             if p.photo.is_some() { "Set" } else { "None" }.to_string()
                         })
                         on_press=open(Editing::Photo)
-                    />
-                    <MenuRow
-                        title="Hold time"
-                        icon=IconName::Timer
-                        value=value_of(|p| hold_text(p.hold_time))
-                        on_press=open(Editing::Hold)
                     />
                 </MenuGroup>
                 <Show when=move || person.with(Option::is_some) && !is_active.get()>
@@ -524,41 +497,6 @@ pub fn Detail() -> impl IntoView {
                         </Dialog>
                     }
                     .into_any(),
-                    Editing::Hold => view! {
-                        <Dialog
-                            title="Hold time"
-                            actions=vec![DialogAction::new("Done", ButtonVariant::Primary, close)]
-                        >
-                            <Text variant=TextVariant::Caption>
-                                "How long the round button in the workout is held to confirm a move."
-                            </Text>
-                            <ValueField
-                                labels=hold_labels
-                                selected=hold_selected
-                                custom_label=hold_custom
-                                inputmode="numeric"
-                                decrease_label="Shorter"
-                                increase_label="Longer"
-                                on_change=Callback::new(move |i| {
-                                    change.run((Edit::Hold(HoldTime::from_step(i)), false))
-                                })
-                                on_edit=Callback::new(move |text: String| {
-                                    if let Some(value) = HoldTime::parse_clamped(&text) {
-                                        change.run((Edit::Hold(value), false));
-                                    }
-                                })
-                            />
-                            <Button
-                                label="Reset"
-                                variant=ButtonVariant::Tonal
-                                disabled=Signal::derive(move || hold.get() == HoldTime::default())
-                                on_press=Callback::new(move |()| {
-                                    change.run((Edit::Hold(HoldTime::default()), false))
-                                })
-                            />
-                        </Dialog>
-                    }
-                    .into_any(),
                     Editing::Remove => {
                         let who = person.with(|p| p.as_ref().map(|p| p.name.clone()).unwrap_or_default());
                         view! {
@@ -599,7 +537,6 @@ mod tests {
             aliases: vec![],
             color: "#336699".to_string(),
             photo: None,
-            hold_time: HoldTime::default(),
         }
     }
 
@@ -622,11 +559,9 @@ mod tests {
     fn an_edit_changes_only_its_field() {
         let mut p = person("a", false);
         Edit::Color("#000000".into()).apply(&mut p);
-        Edit::Hold(HoldTime::new(3000).unwrap()).apply(&mut p);
         Edit::Photo(Some("data:x".into())).apply(&mut p);
         Edit::Name("Ann".into()).apply(&mut p);
         assert_eq!(p.color, "#000000");
-        assert_eq!(p.hold_time.millis(), 3000);
         assert_eq!(p.photo.as_deref(), Some("data:x"));
         assert_eq!(p.name, "Ann");
     }

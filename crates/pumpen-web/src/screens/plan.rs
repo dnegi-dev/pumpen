@@ -461,7 +461,6 @@ pub fn View() -> impl IntoView {
                     view! {
                         <SwipeRow label="Remove" on_swipe=Callback::new(move |()| removing.set(Some(i)))>
                             <MenuRow
-                                wrap=true
                                 title=title
                                 value=Signal::stored(value)
                                 on_press=Callback::new(move |()| editing.set(Some(i)))
@@ -538,7 +537,6 @@ pub fn View() -> impl IntoView {
                     let (id, machine) = (id.clone(), machine.clone());
                     view! {
                         <MenuRow
-                            wrap=true
                             title=l.name(&id)
                             chevron=false
                             on_press=Callback::new(move |()| {
@@ -655,7 +653,6 @@ pub fn View() -> impl IntoView {
         view! {
             <MenuGroup>
                 <MenuRow
-                    wrap=true
                     title="Delete plan"
                     icon=IconName::Trash
                     tone=RowTone::Danger
@@ -729,7 +726,6 @@ pub fn View() -> impl IntoView {
                 </Stack>
                 <MenuGroup>
                     <MenuRow
-                        wrap=true
                         title="Type"
                         value=type_value
                         on_press=Callback::new(move |()| type_open.set(true))

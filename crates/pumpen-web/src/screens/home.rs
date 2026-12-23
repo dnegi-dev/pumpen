@@ -735,7 +735,6 @@ pub fn View() -> impl IntoView {
                 };
                 view! {
                     <MenuRow
-                        wrap=true
                         title=plan.name.clone()
                         value=Signal::stored(value.to_string())
                         on_press=Callback::new(move |()| start.run(Start::Plan(id.clone())))
@@ -747,7 +746,6 @@ pub fn View() -> impl IntoView {
             let id = w.meta.id.clone();
             view! {
                 <MenuRow
-                        wrap=true
                     title="Same as last time"
                     on_press=Callback::new(move |()| start.run(Start::Repeat(id.clone())))
                 />
@@ -762,7 +760,7 @@ pub fn View() -> impl IntoView {
                 <Stack>
                     <MenuGroup>{plan_rows}{again}</MenuGroup>
                     <MenuGroup>
-                        <MenuRow wrap=true title="Choose gym and people" on_press=choose />
+                        <MenuRow title="Choose gym and people" on_press=choose />
                     </MenuGroup>
                 </Stack>
             </Sheet>

@@ -449,7 +449,7 @@ fn toast_ms(has_action: bool, duration_ms: u64) -> u64 {
 /// A short message above the bottom bar or dock that fades by itself. Setting `message` to
 /// `Some(text)` shows it for `duration_ms` milliseconds; setting it again restarts the time. The
 /// element is always present as a polite live region (`role="status"`), so assistive technology
-/// reads each new message. It sits above the bar and the magic button and below the `Dialog` layer.
+/// reads each new message. It sits above the bar and the dock and below the `Dialog` layer.
 ///
 /// With a non-empty `action_label` the toast has a button and stays 5 seconds; a tap runs
 /// `on_action` once and hides the toast. `action_label` and `tone` are read when the message is
@@ -774,8 +774,8 @@ mod tests {
             toast < dialog,
             "toast {toast} must be below dialog {dialog}"
         );
-        // The bar is 400 and the magic button 500.
-        assert!(toast > 500);
+        // The bar and the dock are 400.
+        assert!(toast > 400);
     }
 
     #[test]
