@@ -26,6 +26,7 @@ use pumpen_ui::menu::{MenuGroup, MenuRow, RowTone, SplitMenuRow};
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
 use crate::nav::{Nav, Screen, SettingsPart, navigate, show_toast};
+use crate::screens::delete_training::TrainingDataPart;
 use crate::screens::muscle_groups::{self, AddMuscleDialog};
 use crate::screens::workout_types::{self, AddTypeDialog};
 use crate::state::AppState;
@@ -34,7 +35,7 @@ use crate::state::AppState;
 const CONFIRM_WORD: &str = "DELETE";
 
 /// `true` only for exactly `DELETE`: no other case, no spaces around it.
-fn confirms_delete(typed: &str) -> bool {
+pub(super) fn confirms_delete(typed: &str) -> bool {
     typed == CONFIRM_WORD
 }
 
@@ -657,6 +658,12 @@ pub fn View() -> impl IntoView {
                         on_press=Callback::new(move |()| backup_open.set(true))
                     />
                     <MenuRow
+                        title="Delete training data"
+                        icon=IconName::Trash
+                        tone=RowTone::Danger
+                        on_press=open(SettingsPart::TrainingData)
+                    />
+                    <MenuRow
                         title="Delete all data"
                         icon=IconName::Trash
                         tone=RowTone::Danger
@@ -916,6 +923,7 @@ pub fn Part() -> impl IntoView {
         SettingsPart::Gym => "Gym",
         SettingsPart::WorkoutTypes => "Workout types",
         SettingsPart::MuscleGroups => "Muscle groups",
+        SettingsPart::TrainingData => "Delete training data",
     };
     let error = RwSignal::new(String::new());
     view! {
@@ -930,6 +938,9 @@ pub fn Part() -> impl IntoView {
                     }
                     SettingsPart::MuscleGroups => {
                         view! { <MuscleGroupsPart error=error /> }.into_any()
+                    }
+                    SettingsPart::TrainingData => {
+                        view! { <TrainingDataPart error=error /> }.into_any()
                     }
                 }}
                 <Show when=move || !error.with(String::is_empty)>

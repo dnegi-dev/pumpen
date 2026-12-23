@@ -74,4 +74,15 @@ Delete training data
 
 ## Deviations
 
-none
+- "Only plans" also removes plans that were already soft-deleted: their steps would
+  point to exercises and machines that are gone now, and nobody sees them.
+- With "Only plans" an unsaved plan draft stays usable: its exercises are not deleted,
+  and its steps lose the machine, as the saved plans do.
+- The summary ends with "of all people" only when workouts and sets are all it lists,
+  as in the two examples of this spec.
+- `Toggle` in `pumpen-ui` now puts the switch below its label when both do not fit in
+  one row. Without this the first switch was cut off at 200 %.
+- The page is the settings sub-page `SettingsPart::TrainingData`, written in
+  `screens/delete_training.rs`.
+- The forced write error of criterion 7 was made in the browser by letting
+  `IDBObjectStore.clear` throw for the third store.

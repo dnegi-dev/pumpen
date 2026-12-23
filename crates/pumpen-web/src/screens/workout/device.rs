@@ -189,6 +189,13 @@ pub(super) fn keep_place(text: &str) {
     }
 }
 
+/// Forgets the remembered place, for when its workout is deleted.
+pub(crate) fn forget_place() {
+    if let Some(storage) = local_storage() {
+        js_call(&storage, "removeItem", &[PLACE_KEY.into()]);
+    }
+}
+
 pub(super) fn kept_place() -> String {
     local_storage()
         .and_then(|s| js_call(&s, "getItem", &[PLACE_KEY.into()]))

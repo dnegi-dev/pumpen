@@ -5,6 +5,7 @@
 pub mod adapt;
 pub mod backup;
 pub mod catalog;
+pub mod cleanup;
 pub mod csv;
 pub mod exercise;
 pub mod exercise_catalog;

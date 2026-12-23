@@ -4,9 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use idb::{
-    DatabaseEvent, Event, Factory, KeyPath, ObjectStoreParams, Request, Transaction,
+    DatabaseEvent, Event, Factory, KeyPath, ObjectStoreParams, Query, Request, Transaction,
     TransactionMode, TransactionResult,
 };
+use pumpen_core::cleanup::Cleanup;
 use pumpen_core::migration::{FORMAT_VERSION, MigrationError, StoreData, convert_to_current};
 use pumpen_core::record::{Record, stores};
 use wasm_bindgen::{JsCast, JsValue};
@@ -173,6 +174,20 @@ impl Database {
         }
         Ok(())
     }
+
+    /// Carries out a clean-up in one transaction: all of it happens or none. The records are
+    /// removed for good, not soft-deleted.
+    pub async fn apply_cleanup(&self, cleanup: &Cleanup) -> Result<(), StorageError> {
+        let tx = self
+            .inner
+            .transaction(stores::ALL, TransactionMode::ReadWrite)?;
+        if let Err(e) = write_cleanup(&tx, cleanup) {
+            // Without this the transaction would commit what was already requested.
+            let _ = tx.abort();
+            return Err(e);
+        }
+        finish(tx).await
+    }
 }
 
 /// A delete that is blocked stays queued and runs as soon as the other page closes, which would
@@ -295,6 +310,23 @@ fn write_stores(tx: &Transaction, data: &StoreData) -> Result<(), StorageError> 
         for record in data.get(*name).into_iter().flatten() {
             store.put(&to_js(record)?, None)?;
         }
+        forced_failure_point()?;
+    }
+    Ok(())
+}
+
+/// The requests of [`Database::apply_cleanup`]. Must run inside one transaction; the caller
+/// aborts it on error.
+fn write_cleanup(tx: &Transaction, cleanup: &Cleanup) -> Result<(), StorageError> {
+    for (name, record) in &cleanup.change {
+        tx.object_store(name)?.put(&to_js(record)?, None)?;
+    }
+    for (name, id) in &cleanup.delete {
+        tx.object_store(name)?
+            .delete(Query::from(JsValue::from_str(id.as_str())))?;
+    }
+    for name in &cleanup.clear {
+        tx.object_store(name)?.clear()?;
         forced_failure_point()?;
     }
     Ok(())

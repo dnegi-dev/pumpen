@@ -8,6 +8,7 @@
 
 mod actions;
 mod device;
+pub(crate) use device::forget_place;
 mod dock;
 mod exercises;
 mod options;

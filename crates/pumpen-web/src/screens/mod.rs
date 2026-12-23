@@ -2,6 +2,7 @@
 
 pub mod add_exercise;
 pub mod backup;
+pub mod delete_training;
 pub mod exercise;
 pub mod exercises;
 pub mod first_start;
