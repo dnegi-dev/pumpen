@@ -265,12 +265,12 @@ fn foot_text(more: usize, minutes: Option<u32>, gym: Option<&str>) -> String {
 }
 
 /// "1 of 2 this week".
-fn week_text(days: u32, goal: u8) -> String {
+pub(super) fn week_text(days: u32, goal: u8) -> String {
     format!("{days} of {goal} this week")
 }
 
 /// "4 weeks in a row", from the second week on. Nothing is said when a streak ends.
-fn streak_text(weeks: u32) -> String {
+pub(super) fn streak_text(weeks: u32) -> String {
     if weeks < 2 {
         String::new()
     } else {

@@ -82,11 +82,11 @@ pub const CSS: &str = r##"
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--pu-gap-m);
+  gap: min(var(--pu-gap-m), 3vw);
   width: 100%;
   min-width: 0;
   min-height: 3.5rem;
-  padding: var(--pu-space-2) var(--pu-pad);
+  padding: var(--pu-space-2) min(var(--pu-pad), 4vw);
   border: 0;
   background: transparent;
   color: var(--pu-fg);
@@ -117,12 +117,10 @@ pub const CSS: &str = r##"
   font-weight: 600;
 }
 .pu-menu-value {
-  flex: 0 100 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--pu-text-caption);
   line-height: var(--pu-leading-caption);
   color: var(--pu-muted);
@@ -130,10 +128,23 @@ pub const CSS: &str = r##"
 .pu-menu-chevron {
   color: var(--pu-muted);
 }
-.pu-menu-row-wrap {
-  gap: min(var(--pu-gap-m), 8px);
-  padding-left: min(var(--pu-pad), 12px);
-  padding-right: min(var(--pu-pad), 12px);
+.pu-menu-lines {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.pu-menu-detail {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--pu-gap-s);
+  font-size: var(--pu-text-caption);
+  line-height: var(--pu-leading-caption);
+  color: var(--pu-muted);
+}
+.pu-menu-reward {
+  color: var(--pu-reward);
+  font-weight: 600;
 }
 .pu-menu-text {
   display: flex;
@@ -143,11 +154,6 @@ pub const CSS: &str = r##"
   justify-content: space-between;
   column-gap: var(--pu-gap-s);
   min-width: 0;
-}
-.pu-menu-text > .pu-menu-value {
-  flex: 0 1 auto;
-  max-width: 100%;
-  white-space: normal;
 }
 .pu-menu-row-danger,
 .pu-menu-row-danger .pu-icon {
@@ -277,7 +283,8 @@ impl RowTone {
 
 /// One tappable row of a `MenuGroup`: the whole row is a single button at least 56 px high with
 /// an optional icon (or a `leading` view such as a round picture), the `title`, a muted `value`
-/// that is cut off with an ellipsis and a chevron.
+/// and a chevron. The value goes below the title when both do not fit side by side, and nothing
+/// is cut off. `detail` and `reward` make a second line under them, `reward` in the reward color.
 /// With tone `Danger` the row is red and has no chevron; `chevron=false` also hides it.
 #[component]
 pub fn MenuRow(
@@ -288,10 +295,13 @@ pub fn MenuRow(
     #[prop(optional)] leading: Option<ViewFn>,
     #[prop(optional)] tone: RowTone,
     #[prop(default = true)] chevron: bool,
-    /// The value goes below the title when both do not fit side by side, and is never cut.
+    /// Every row wraps; kept so that callers need no change.
     #[prop(optional)]
     wrap: bool,
+    #[prop(into, optional)] detail: String,
+    #[prop(into, optional)] reward: String,
 ) -> impl IntoView {
+    let _ = wrap;
     let leading_view = leading.map(|view| view.run());
     let icon_view = icon.map(|name| view! { <Icon name=name size=IconSize::Small /> });
     let value_view = value.map(|value| {
@@ -304,24 +314,24 @@ pub fn MenuRow(
             </span>
         }
     });
-    let title_view = view! { <span class="pu-menu-title">{title}</span> };
-    let text = if wrap {
-        view! { <span class="pu-menu-text">{title_view} {value_view}</span> }.into_any()
-    } else {
+    let detail_view = (!detail.is_empty() || !reward.is_empty()).then(|| {
         view! {
-            {title_view}
-            {value_view}
+            <span class="pu-menu-detail">
+                {(!detail.is_empty()).then(|| view! { <span>{detail}</span> })}
+                {(!reward.is_empty())
+                    .then(|| view! { <span class="pu-menu-reward">{reward}</span> })}
+            </span>
         }
-        .into_any()
-    };
+    });
     view! {
-        <button
-            type="button"
-            class=tone.class()
-            class:pu-menu-row-wrap=wrap
-            on:click=move |_| on_press.run(())
-        >
-            {icon_view} {leading_view} {text} {chevron_view}
+        <button type="button" class=tone.class() on:click=move |_| on_press.run(())>
+            {icon_view} {leading_view} <span class="pu-menu-lines">
+                <span class="pu-menu-text">
+                    <span class="pu-menu-title">{title}</span>
+                    {value_view}
+                </span>
+                {detail_view}
+            </span> {chevron_view}
         </button>
     }
 }
@@ -413,8 +423,10 @@ mod tests {
     }
 
     #[test]
-    fn value_is_truncated_with_an_ellipsis() {
-        assert!(CSS.contains("text-overflow: ellipsis"));
+    fn value_wraps_and_is_never_cut() {
+        assert!(!CSS.contains("text-overflow"));
+        assert!(!CSS.contains("white-space: nowrap"));
+        assert!(CSS.contains(".pu-menu-text"));
     }
 
     #[test]

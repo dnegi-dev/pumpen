@@ -5,6 +5,20 @@ use leptos::prelude::*;
 
 /// CSS of this module, collected by `style::stylesheet`.
 pub const CSS: &str = r##"
+.pu-bar-plot {
+  position: relative;
+  container-type: inline-size;
+}
+.pu-bar-number {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 3cqw;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--pu-fg);
+}
 .pu-chart {
   display: block;
   width: 100%;
@@ -541,6 +555,9 @@ pub fn BarChart(
     #[prop(into)] summary: Signal<String>,
     #[prop(default = 120)] height: u32,
     #[prop(optional)] on_select: Option<Callback<usize>>,
+    /// A short text on top of each column, none for an empty one. Keep it to four characters.
+    #[prop(optional, into)]
+    values: Option<Signal<Vec<String>>>,
 ) -> impl IntoView {
     let total = height as f64 + MARK_BAND;
     let plot = height as f64;
@@ -614,17 +631,39 @@ pub fn BarChart(
             {hits}
         }
     };
+    let numbers = move || {
+        let texts = values?.get();
+        let list: Vec<f64> = bars.get().iter().map(|b| b.value).collect();
+        let cols = bar_layout(&list, VIEW_WIDTH, plot);
+        Some(
+            cols.into_iter()
+                .zip(texts)
+                .filter(|((_, _, _, h), _)| *h > 0.0)
+                .map(|((x, y, w, _), text)| {
+                    let style = format!(
+                        "left: {:.2}%; bottom: {:.2}%",
+                        (x + w / 2.0) / VIEW_WIDTH * 100.0,
+                        (total - y) / total * 100.0
+                    );
+                    view! { <span class="pu-bar-number" style=style aria-hidden="true">{text}</span> }
+                })
+                .collect_view(),
+        )
+    };
     view! {
         <div class="pu-bar-chart">
             <div class="pu-bar-caption">{move || caption.get()}</div>
-            <svg
-                class="pu-chart"
-                viewBox=view_box
-                role="img"
-                aria-label=move || summary.get()
-            >
-                {marks}
-            </svg>
+            <div class="pu-bar-plot">
+                <svg
+                    class="pu-chart"
+                    viewBox=view_box
+                    role="img"
+                    aria-label=move || summary.get()
+                >
+                    {marks}
+                </svg>
+                {numbers}
+            </div>
             <div class="pu-bar-axis" aria-hidden="true">
                 <span>{move || x_labels.get().0}</span>
                 <span>{move || x_labels.get().1}</span>

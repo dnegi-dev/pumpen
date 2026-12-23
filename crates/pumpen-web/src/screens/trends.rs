@@ -21,11 +21,11 @@ use pumpen_core::trends::{
 use pumpen_core::weights::format_kg_exact;
 use pumpen_core::workout::Workout;
 use pumpen_ui::card::EmptyState;
-use pumpen_ui::chart::{Bar, BarChart, BarItem, BarList, Stat, Trend};
+use pumpen_ui::chart::{Bar, BarChart, BarItem, BarList, Stat, StatRow, Trend};
 use pumpen_ui::display::{CalendarCell, CalendarGrid, StepNav, Table, TableColumn};
 use pumpen_ui::feedback::{Dialog, DialogAction};
 use pumpen_ui::input::Choice;
-use pumpen_ui::layout::{Gap, Page, Row, Stack};
+use pumpen_ui::layout::{Gap, Page, Stack};
 use pumpen_ui::menu::Disclosure;
 use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text, TextVariant};
 
@@ -243,6 +243,15 @@ impl Metric {
         }
     }
 
+    /// A bar value in at most four characters, for the top of its column.
+    fn short_text(self, value: f64) -> String {
+        match self {
+            Metric::Volume if value >= 9_950.0 => format!("{:.0}k", value / 1000.0),
+            Metric::Volume if value >= 1_000.0 => format!("{:.1}k", value / 1000.0),
+            _ => format!("{value:.0}"),
+        }
+    }
+
     /// The total of a period as text.
     fn total_text(self, total: &PeriodTotal) -> String {
         match self {
@@ -367,7 +376,7 @@ async fn load(state: &AppState) -> Loaded {
 }
 
 /// The calendar cells of `period`.
-fn calendar_cells(
+pub(super) fn calendar_cells(
     period: Period,
     today: Day,
     facts: &[WorkoutFacts],
@@ -399,6 +408,52 @@ fn calendar_cells(
             }
         })
         .collect()
+}
+
+/// Lists the workouts of a day, so that one of them can be opened for `person`.
+pub(super) fn day_dialog(
+    day: Day,
+    facts: &[WorkoutFacts],
+    person: Option<RecordId>,
+    open_day: RwSignal<Option<Day>>,
+) -> impl IntoView + use<> {
+    let rows = facts
+        .iter()
+        .filter(|f| f.day == day)
+        .map(|f| {
+            let title = format!(
+                "{} \u{b7} {}",
+                clock_time(f.started_at),
+                duration_text(f.duration_ms)
+            );
+            let id: RecordId = f.workout.clone();
+            let who = person.clone();
+            view! {
+                <Button
+                    label=title
+                    variant=ButtonVariant::Tonal
+                    on_press=Callback::new(move |()| {
+                        open_day.set(None);
+                        open_detail(who.clone(), id.clone());
+                    })
+                />
+            }
+        })
+        .collect_view();
+    view! {
+        <Dialog
+            title=day_text(day, true)
+            actions=vec![
+                DialogAction::new(
+                    "Close",
+                    ButtonVariant::Plain,
+                    Callback::new(move |()| open_day.set(None)),
+                ),
+            ]
+        >
+            <Stack gap=Gap::Small>{rows}</Stack>
+        </Dialog>
+    }
 }
 
 /// The Trends screen.
@@ -552,10 +607,10 @@ pub fn View() -> impl IntoView {
                 None => view! { <Stat value=value label=label /> }.into_any(),
             };
         let headline = view! {
-            <Row gap=Gap::Large>
+            <StatRow>
                 {stat(total.workouts.to_string(), if total.workouts == 1 { "workout" } else { "workouts" }, workouts_change)}
                 {stat(duration_text(total.duration_ms), "time", time_change)}
-            </Row>
+            </StatRow>
         };
         let empty = (total.workouts == 0).then(|| {
             view! {
@@ -643,6 +698,7 @@ pub fn View() -> impl IntoView {
             m => m,
         };
         let values: Vec<f64> = totals_all.iter().map(|t| shown.value(t)).collect();
+        let numbers: Vec<String> = values.iter().map(|v| shown.short_text(*v)).collect();
         let bars: Vec<Bar> = periods
             .iter()
             .zip(&values)
@@ -741,6 +797,7 @@ pub fn View() -> impl IntoView {
                 </Text>
                 <BarChart
                     bars=Signal::stored(bars)
+                    values=Signal::stored(numbers)
                     caption=Signal::stored(caption)
                     x_labels=Signal::stored(x_labels)
                     summary=Signal::stored(summary)
@@ -754,43 +811,9 @@ pub fn View() -> impl IntoView {
             </Stack>
         };
         // A marked day: one workout opens, several are listed.
-        let dialog = open_day.get().map(|day| {
-            let mine: Vec<&WorkoutFacts> = facts.iter().filter(|f| f.day == day).collect();
-            let rows = mine
-                .into_iter()
-                .map(|f| {
-                    let title = format!(
-                        "{} \u{b7} {}",
-                        clock_time(f.started_at),
-                        duration_text(f.duration_ms)
-                    );
-                    let id: RecordId = f.workout.clone();
-                    let who = person_id.clone();
-                    view! {
-                        <Button
-                            label=title
-                            variant=ButtonVariant::Tonal
-                            on_press=Callback::new(move |()| {
-                                open_day.set(None);
-                                open_detail(Some(who.clone()), id.clone());
-                            })
-                        />
-                    }
-                })
-                .collect_view();
-            view! {
-                <Dialog
-                    title=day_text(day, true)
-                    actions=vec![DialogAction::new(
-                        "Close",
-                        ButtonVariant::Plain,
-                        Callback::new(move |()| open_day.set(None)),
-                    )]
-                >
-                    <Stack gap=Gap::Small>{rows}</Stack>
-                </Dialog>
-            }
-        });
+        let dialog = open_day
+            .get()
+            .map(|day| day_dialog(day, facts, Some(person_id.clone()), open_day));
         let overline = entry.person.name.clone();
         view! {
             <Stack gap=Gap::Large>
