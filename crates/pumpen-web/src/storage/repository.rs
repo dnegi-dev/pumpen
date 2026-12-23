@@ -1,5 +1,6 @@
 //! `Repository<T>` on IndexedDB: one object store per record type, one transaction per call.
 
+use super::Database;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
@@ -104,6 +105,23 @@ impl<T: Record> IdbRepository<T> {
         }
         finish(tx).await?;
         Ok(doomed.len())
+    }
+}
+
+impl Database {
+    /// Writes two records in one transaction: both are saved or neither.
+    pub async fn put_pair<A: Record, B: Record>(&self, a: &A, b: &B) -> Result<(), StorageError> {
+        let (a, b) = (
+            IdbRepository::<A>::encode(a)?,
+            IdbRepository::<B>::encode(b)?,
+        );
+        let repo = self.repository::<A>();
+        let tx = repo
+            .db
+            .transaction(&[A::STORE, B::STORE], TransactionMode::ReadWrite)?;
+        tx.object_store(A::STORE)?.put(&a, None)?;
+        tx.object_store(B::STORE)?.put(&b, None)?;
+        finish(tx).await
     }
 }
 

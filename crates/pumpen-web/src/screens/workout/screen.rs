@@ -322,8 +322,8 @@ impl Ctx {
         self.data.with(|d| {
             d.as_ref().map_or_else(String::new, |d| {
                 let name = d.plan.as_ref().map_or("Free workout", |p| p.name.as_str());
-                let minutes = (now.0 - d.workout.started_at.0).max(0) / 60_000;
-                format!("{name} \u{b7} {minutes} min")
+                let time = minutes_text(now.0 - d.workout.started_at.0);
+                format!("{name} \u{b7} {time}")
             })
         })
     }
@@ -700,13 +700,11 @@ impl Ctx {
             ButtonVariant::Primary,
             Callback::new(move |()| finish.finish()),
         );
-        let open = self
-            .data
-            .with_untracked(|d| d.as_ref().map_or(0, open_sets));
+        let open = self.data.with_untracked(|d| d.as_ref().and_then(open_sets));
         let lines = self
             .finish_lines()
             .into_iter()
-            .chain([open_text(open)])
+            .chain(open.map(open_text))
             .map(|line| view! { <Text>{line}</Text> })
             .collect_view();
         view! {

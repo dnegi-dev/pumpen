@@ -14,7 +14,7 @@ use pumpen_ui::text::{Button, ButtonVariant, PageTitle, Text};
 use super::plan::{self, target_text};
 use super::plans::{day_text, start_plan};
 use super::trends::local_day;
-use crate::nav::{Screen, navigate};
+use crate::nav::Screen;
 use crate::state::AppState;
 
 /// What the page shows: the plan, its exercises with their targets and the day it was last done.
@@ -72,6 +72,7 @@ pub fn View() -> impl IntoView {
     // `None` while loading, `Some(None)` when there is no such plan.
     let shown = RwSignal::new(None::<Option<Shown>>);
     let message = RwSignal::new(None::<String>);
+    let replacing = RwSignal::new(None::<Option<Plan>>);
     let starting = RwSignal::new(false);
     {
         let state = state.clone();
@@ -90,10 +91,7 @@ pub fn View() -> impl IntoView {
             let empty = rows.is_empty();
             let edit = {
                 let (state, plan) = (state.clone(), plan.clone());
-                Callback::new(move |()| {
-                    plan::start_with(&state, plan.clone());
-                    navigate(Screen::PlanWizard);
-                })
+                Callback::new(move |()| plan::edit(&state, Some(plan.clone()), replacing))
             };
             let rows = rows
                 .into_iter()
@@ -146,6 +144,7 @@ pub fn View() -> impl IntoView {
             <Stack gap=Gap::Large>
                 {move || message.get().map(|m| view! { <Banner message=m /> })}
                 {body}
+                <plan::ReplaceDraft asking=replacing />
             </Stack>
         </Page>
     }

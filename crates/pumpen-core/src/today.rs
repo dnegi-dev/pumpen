@@ -83,10 +83,22 @@ pub fn repeat(
     workout
 }
 
+/// The length of a time-only set (no reps, weight or level), rounded to whole minutes, at least
+/// one; `None` for any other set.
+fn timed_seconds(set: &Set) -> Option<u32> {
+    if set.reps.is_some() || set.weight.is_some() || set.level.is_some() {
+        return None;
+    }
+    let ms = (set.stopped_at?.0 - set.started_at.0).max(0);
+    let minutes = ((ms + 30_000) / 60_000).max(1);
+    Some(u32::try_from(minutes.saturating_mul(60)).unwrap_or(u32::MAX))
+}
+
 /// A plan from what `person` did in `workout`: one step per workout step with a live stopped set
 /// of the person, in order, with as many target sets as sets done, the most frequent reps (the
 /// higher on a tie, at least 1) and the exercise and machine of the last of those sets. The
-/// name is trimmed. The result is not checked: see [`crate::plan::validate`].
+/// name is trimmed. A time-only step plans the length of its last set, see [`timed_seconds`];
+/// weights are not planned. The result is not checked: see [`crate::plan::validate`].
 pub fn plan_from_workout(
     workout: &Workout,
     sets: &[Set],
@@ -122,7 +134,7 @@ pub fn plan_from_workout(
                 target_sets: u32::try_from(done.len()).unwrap_or(u32::MAX),
                 target_reps: reps,
                 target_weight: None,
-                target_seconds: None,
+                target_seconds: timed_seconds(last),
             })
         })
         .collect();
@@ -271,6 +283,49 @@ mod tests {
             volume: None,
             cardio_ms: 0,
         }
+    }
+
+    #[test]
+    fn a_time_only_exercise_plans_the_length_of_its_last_set() {
+        let ids = SeqIdSource::new();
+        let clock = FixedClock::new(NOW);
+        let pick = |exercise: &str| PlanStep {
+            exercise: id(exercise),
+            machine: None,
+            target_sets: 1,
+            target_reps: 1,
+            target_weight: None,
+            target_seconds: None,
+        };
+        let base = Plan {
+            steps: vec![pick("bike"), pick("row"), pick("sprint")],
+            ..plan("base", NOW)
+        };
+        let w = Workout::start(id("gym"), Some(&base), &[], &[id("me")], &ids, &clock);
+        let timed = |step: usize, at: i64, length_ms: i64| Set {
+            reps: None,
+            stopped_at: Some(Timestamp(at + length_ms)),
+            ..set(&w, step, 0, at)
+        };
+        let sets = [
+            timed(0, 1_000, 60_000),
+            timed(0, 900_000, 620_000),
+            set(&w, 1, 10, 2_000_000),
+            timed(2, 3_000_000, 10_000),
+        ];
+        let saved = plan_from_workout(&w, &sets, &id("me"), "Bike", &ids, &clock);
+        let seconds: Vec<_> = saved.steps.iter().map(|s| s.target_seconds).collect();
+        assert_eq!(seconds, [Some(600), None, Some(60)]);
+    }
+
+    #[test]
+    fn a_plan_made_from_todays_workout_is_not_proposed_again() {
+        let plans = [plan("Just done", NOW), plan("Other", NOW)];
+        let linked = [done("Just done", ago(0), 45), done("Other", ago(3), 45)];
+        assert_eq!(
+            next_plan(&id("me"), &plans, &linked, NOW),
+            Some(id("Other"))
+        );
     }
 
     #[test]

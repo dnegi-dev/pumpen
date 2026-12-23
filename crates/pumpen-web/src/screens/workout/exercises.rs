@@ -263,6 +263,18 @@ impl Ctx {
         });
         let open = self.add_open;
         let on_close = Callback::new(move |()| open.set(false));
+        // Before the first exercise there is no "Exercises" sheet, so people join here.
+        let this = self.clone();
+        let extra = workout.steps.is_empty().then(|| {
+            ViewFn::from(move || {
+                let this = this.clone();
+                let message = this.message;
+                view! {
+                    {move || message.get().map(|m| view! { <Banner message=m /> })}
+                    {move || this.people_rows()}
+                }
+            })
+        });
         let this = self.clone();
         let on_discard = workout.steps.is_empty().then(|| {
             Callback::new(move |()| {
@@ -280,6 +292,7 @@ impl Ctx {
                     on_scan=on_scan
                     on_close=on_close
                     on_discard=on_discard
+                    extra=extra
                 />
             }
             .into_any(),

@@ -16,7 +16,7 @@ use pumpen_ui::text::{Heading, Text};
 
 use crate::nav::{Nav, Screen, TABS, open_tab};
 use crate::screens;
-use crate::state::AppState;
+use crate::state::{AppState, keep_draft};
 
 #[derive(Clone)]
 enum Boot {
@@ -61,6 +61,8 @@ pub fn App() -> impl IntoView {
 #[component]
 fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     let transition = state.screen_transition;
+    let draft = state.plan_draft;
+    Effect::new(move |_| draft.with(|d| keep_draft(d.as_ref())));
     provide_context(state);
     let nav = Nav::install(screen);
     let current = nav.screen();
