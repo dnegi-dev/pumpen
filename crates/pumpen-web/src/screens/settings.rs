@@ -13,7 +13,6 @@ use pumpen_core::logging::{
     ScreenTransition, Suggestions, UiScale, WorkoutScreen,
 };
 use pumpen_core::muscle::{self, MuscleGroup};
-use pumpen_core::person::validate_name;
 use pumpen_core::plan::Plan;
 use pumpen_core::ports::{Clock, Repository};
 use pumpen_core::record::RecordId;
@@ -1081,18 +1080,10 @@ fn GymPart(error: RwSignal<String>) -> impl IntoView {
     let single_gym = state.single_gym;
     let gyms: RwSignal<Vec<Gym>> = RwSignal::new(Vec::new());
     let choosing = RwSignal::new(false);
-    let name = RwSignal::new(String::new());
-    let name_error = RwSignal::new(String::new());
     {
         let state = state.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let list = state.gyms().list().await.unwrap_or_default();
-            if let Some(gym) = single_gym
-                .get_untracked()
-                .and_then(|id| list.iter().find(|g| g.meta.id == id))
-            {
-                name.set(gym.name.clone());
-            }
             gyms.set(list);
         });
     }
@@ -1102,11 +1093,6 @@ fn GymPart(error: RwSignal<String>) -> impl IntoView {
         single_gym.set(value.clone());
         choosing.set(false);
         error.set(String::new());
-        if let Some(gym) = value.and_then(|id| {
-            gyms.with_untracked(|l| l.iter().find(|g| g.meta.id == id).map(|g| g.name.clone()))
-        }) {
-            name.set(gym);
-        }
         let state = state.get_value();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = save_single_gym(state, single_gym.get_untracked()).await {
@@ -1137,36 +1123,6 @@ fn GymPart(error: RwSignal<String>) -> impl IntoView {
             [(id, _)] => apply.run(Some(id.clone())),
             _ => choosing.set(true),
         }
-    });
-    let rename = Callback::new(move |()| {
-        let Some(id) = single_gym.get_untracked() else {
-            return;
-        };
-        let Some(mut gym) = gyms.with_untracked(|l| l.iter().find(|g| g.meta.id == id).cloned())
-        else {
-            return;
-        };
-        match validate_name(&name.get_untracked(), &gyms.get_untracked(), Some(&id)) {
-            Ok(valid) => gym.name = valid,
-            Err(e) => {
-                name_error.set(e.to_string());
-                return;
-            }
-        }
-        name_error.set(String::new());
-        gym.meta.touch(state.with_value(|s| s.clock.now()));
-        gyms.update(|l| {
-            if let Some(slot) = l.iter_mut().find(|g| g.meta.id == id) {
-                *slot = gym.clone();
-            }
-        });
-        let state = state.get_value();
-        wasm_bindgen_futures::spawn_local(async move {
-            match state.gyms().put(&gym).await {
-                Ok(()) => show_toast("Saved"),
-                Err(e) => error.set(format!("The gym could not be saved: {e}")),
-            }
-        });
     });
     let rows = move || {
         live()
@@ -1204,20 +1160,6 @@ fn GymPart(error: RwSignal<String>) -> impl IntoView {
                         view! {
                             <Stack>
                                 <MenuGroup header="Which gym">{rows}</MenuGroup>
-                                <TextField
-                                    label="Gym name"
-                                    value=name
-                                    on_input=Callback::new(move |v: String| {
-                                        name_error.set(String::new());
-                                        name.set(v);
-                                    })
-                                    error=name_error
-                                />
-                                <Button
-                                    label="Rename gym"
-                                    variant=ButtonVariant::Tonal
-                                    on_press=rename
-                                />
                             </Stack>
                         }
                     })
