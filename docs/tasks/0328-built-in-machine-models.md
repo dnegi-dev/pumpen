@@ -379,4 +379,8 @@ This task needs the exercises of #327, so it starts after it.
 
 ## Deviations
 
-none
+- No name was left out: all 215 were found on the maker's pages on 2026-12-23. Skillrow is on neither page named for "Technogym (Other)"; it was confirmed on Technogym's product page <https://www.technogym.com/en-CA/product/skillrow_DJR0NDT.html>.
+- The form: the maker choice moved from "More details" to the top of "Make a new machine". The models open in a sheet with the search field, so that the form stays short. The free fields "Maker" and "Model" stay under "More details".
+- A proposed name that is taken in the gym gets a number.
+- The second line in the machine list stays "Maker · Model", with the dot it had before.
+- The confirm step after a catalog code no longer asks "Measured by", as the starter entries say it.
