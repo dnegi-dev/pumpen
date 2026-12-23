@@ -208,6 +208,13 @@ pub const CSS: &str = r##"
   stroke-width: 3;
 }
 @media (prefers-reduced-motion: no-preference) {
+  @keyframes pu-celebrate-in {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: none; }
+  }
+  .pu-celebrate-appear {
+    animation: pu-celebrate-in 400ms ease-out backwards;
+  }
   .pu-goal-arc {
     animation: pu-goal-grow 700ms ease-out backwards;
   }
@@ -300,6 +307,30 @@ pub const CSS: &str = r##"
 }
 .pu-segment-skipped {
   border-style: dashed;
+  color: var(--pu-muted);
+}
+.pu-celebrate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--pu-space-1);
+  min-width: 0;
+  text-align: center;
+}
+.pu-celebrate > .pu-icon {
+  width: 4rem;
+  height: 4rem;
+  color: var(--pu-success);
+}
+.pu-celebrate-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: var(--pu-text-large);
+  line-height: var(--pu-leading-large);
+}
+.pu-celebrate-caption {
+  margin: 0;
   color: var(--pu-muted);
 }
 "##;
@@ -528,6 +559,25 @@ pub fn ProgressRing(
                 </div>
                 <div class="pu-ring-caption">{move || caption.get()}</div>
             </div>
+        </div>
+    }
+}
+
+/// A mark of success (a ring or an icon) with a headline and a `caption` under it, centred.
+/// With `appear` it comes in once; with reduced motion nothing moves. An empty caption is left
+/// out.
+#[component]
+pub fn Celebrate(
+    #[prop(into)] title: String,
+    #[prop(into, optional)] caption: String,
+    #[prop(optional)] appear: bool,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <div class="pu-celebrate" class:pu-celebrate-appear=appear>
+            {children()}
+            <h2 class="pu-celebrate-title">{title}</h2>
+            {(!caption.is_empty()).then(|| view! { <p class="pu-celebrate-caption">{caption}</p> })}
         </div>
     }
 }

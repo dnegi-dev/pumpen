@@ -153,6 +153,9 @@ pub const CSS: &str = r##"
 .pu-menu-row-danger .pu-icon {
   color: var(--pu-danger);
 }
+.pu-menu-row-reward .pu-menu-title {
+  color: var(--pu-reward);
+}
 .pu-disclosure {
   display: flex;
   flex-direction: column;
@@ -253,6 +256,8 @@ pub enum RowTone {
     Normal,
     /// Red text, for an action that destroys data. It has no chevron.
     Danger,
+    /// The reward color, for something that was achieved.
+    Reward,
 }
 
 impl RowTone {
@@ -260,12 +265,13 @@ impl RowTone {
         match self {
             RowTone::Normal => "pu-menu-row",
             RowTone::Danger => "pu-menu-row pu-menu-row-danger",
+            RowTone::Reward => "pu-menu-row pu-menu-row-reward",
         }
     }
 
     /// Whether a row of this tone shows its chevron, given the `chevron` prop.
     fn shows_chevron(self, chevron: bool) -> bool {
-        chevron && self == RowTone::Normal
+        chevron && self != RowTone::Danger
     }
 }
 
