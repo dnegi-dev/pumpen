@@ -45,4 +45,18 @@ From top to bottom:
 
 ## Deviations
 
-none
+- The line under the headline says "1 of 2 training days this week", not "workouts": the goal
+  counts trained days, as on Today (#300). It can say "3 of 2" after the goal.
+- The exercise rows open the list of sets on the summary after a workout too, not only in the
+  history, so that criterion 7 works there.
+- "All 4 exercises done" counts the exercises as the finish question does.
+- The calendar row of the week became the `WeekStrip`; "Workout 2 this week · 1 h 40 min" moved
+  to "More details", next to the date, gym and duration.
+- Without weights the second number is the time, and the third is left out when there are no new
+  bests, so that no number shows twice.
+- The history detail still names skipped exercises ("2 skipped" under "What you did").
+- "Save as plan" does not link the workout to the new plan. A later visit of that workout offers
+  the button again. The plan is made from the sets of the person shown.
+- New in `pumpen-ui`: `Celebrate`, `StatRow` and `RowTone::Reward`.
+- Reduced motion was not checked in a browser; the animation is inside the
+  `no-preference` media query.

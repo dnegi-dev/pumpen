@@ -55,6 +55,12 @@ pub const CSS: &str = r##"
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.pu-stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr));
+  gap: var(--pu-gap-s);
+  text-align: center;
+}
 .pu-stat {
   display: flex;
   flex-direction: column;
@@ -411,6 +417,12 @@ pub fn Stat(
             {change_view}
         </div>
     }
+}
+
+/// `Stat`s side by side in columns of equal width, which wrap when they do not fit.
+#[component]
+pub fn StatRow(children: Children) -> impl IntoView {
+    view! { <div class="pu-stat-row">{children()}</div> }
 }
 
 /// Room under the base line of a `BarChart` for the triangle that marks the selected column.
