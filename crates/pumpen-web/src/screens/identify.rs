@@ -958,8 +958,10 @@ fn LinkStep(
             return;
         }
         let (maker_text, model_text) = (maker.get_untracked(), model.get_untracked());
-        if maker_text.trim().is_empty() {
-            error.set(Some("Type the maker from the name plate.".to_string()));
+        if maker_text.trim().is_empty() && machine_name.get_untracked().trim().is_empty() {
+            error.set(Some(
+                "Type the maker from the name plate, or a name for the machine.".to_string(),
+            ));
             return;
         }
         let typed = new_exercise.get_untracked();
@@ -1015,13 +1017,11 @@ fn LinkStep(
                     &gym,
                     &maker_text,
                     &model_text,
+                    &typed_name,
                     Catalog::builtin(),
                     &state.ids,
                     &state.clock,
                 );
-                if !typed_name.is_empty() {
-                    machine.name = typed_name;
-                }
                 machine.exercises.push(exercise);
                 let machine = match identifier {
                     Some(identifier) => {
@@ -1140,7 +1140,7 @@ fn LinkStep(
             on_input=Callback::new(move |v| machine_name.set(v))
         />
         <Text variant=TextVariant::Caption>
-            "Leave the name empty to use maker and model. Copy the name plate."
+            "Copy the name plate, or just give it a name. An empty name uses maker and model."
         </Text>
             <Choice
                 options=maker_options.clone()

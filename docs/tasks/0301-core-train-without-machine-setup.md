@@ -42,4 +42,11 @@ Each is a unit test.
 
 ## Deviations
 
-none
+- `new_from_name_plate` got a `name` parameter (after `model`), so the core never builds a machine
+  without a name. In `identify.rs` the maker is optional once a name is typed, and the hint says so.
+- `ensure_machine` numbers the name ("Leg press 2") when the gym already has another machine of
+  that name.
+- `pick_list` returns an enum: `Browse` with `recent` and `groups`, or `Found` with a flat list.
+  An own entry also names its machine at the gym. `recent` entries are not repeated in the groups.
+- `first_weight` gives the lowest value for exercises of kind `Other`.
+- `PrefillInput::first_on_list` is now `first_weight`, and `screens/workout.rs` passes it.
