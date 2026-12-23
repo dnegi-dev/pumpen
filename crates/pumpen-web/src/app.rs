@@ -14,9 +14,9 @@ use pumpen_ui::style::Styles;
 use pumpen_ui::tab_bar::{Tab, TabBar};
 use pumpen_ui::text::{Heading, Text};
 
-use crate::nav::{Nav, Screen, TABS, open_tab};
+use crate::nav::{Nav, Screen, TABS, open_tab, show_toast};
 use crate::screens;
-use crate::state::{AppState, keep_draft};
+use crate::state::{AppState, keep_draft, take_notice};
 
 #[derive(Clone)]
 enum Boot {
@@ -65,6 +65,9 @@ fn Shell(state: AppState, screen: Screen) -> impl IntoView {
     Effect::new(move |_| draft.with(|d| keep_draft(d.as_ref())));
     provide_context(state);
     let nav = Nav::install(screen);
+    if let Some(text) = take_notice() {
+        show_toast(text);
+    }
     let current = nav.screen();
     // The workout has its own dock instead of the tap bar.
     let in_workout = Memo::new(move |_| matches!(current.get(), Screen::Workout(_)));

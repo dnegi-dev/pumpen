@@ -68,6 +68,28 @@ pub fn keep_draft(draft: Option<&PlanDraft>) {
     };
 }
 
+/// Where a toast waits while the app loads again.
+const NOTICE_KEY: &str = "pumpen.notice";
+
+fn session_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok().flatten()
+}
+
+/// Keeps `text` for the toast that the next start of the app shows.
+pub fn keep_notice(text: &str) {
+    if let Some(storage) = session_storage() {
+        let _ = storage.set_item(NOTICE_KEY, text);
+    }
+}
+
+/// The text kept by [`keep_notice`], once.
+pub fn take_notice() -> Option<String> {
+    let storage = session_storage()?;
+    let text = storage.get_item(NOTICE_KEY).ok().flatten()?;
+    let _ = storage.remove_item(NOTICE_KEY);
+    Some(text)
+}
+
 /// The draft kept before the reload; a damaged one is dropped.
 fn kept_draft() -> Option<PlanDraft> {
     let storage = local_storage()?;

@@ -262,6 +262,7 @@ pub const CSS: &str = r##"
 .pu-toggle {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--pu-gap-m);
@@ -280,8 +281,12 @@ pub const CSS: &str = r##"
   cursor: pointer;
   touch-action: manipulation;
 }
+.pu-toggle > span:first-child {
+  flex: 1 1 min-content;
+}
 .pu-toggle-track {
   flex: none;
+  margin-left: auto;
   position: relative;
   width: 3.75rem;
   height: 2.25rem;

@@ -63,6 +63,8 @@ pub enum SettingsPart {
     WorkoutTypes,
     /// The own muscle groups: add and remove.
     MuscleGroups,
+    /// Delete the training history, keep machines and plans.
+    TrainingData,
 }
 
 /// A screen of the app.
