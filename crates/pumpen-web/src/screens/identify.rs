@@ -16,24 +16,29 @@ use std::rc::Rc;
 use super::machine::{measure_at, measure_options};
 use super::machines::{GymGroup, MachineRow, group_by_gym, sorted_machines};
 use leptos::prelude::*;
-use pumpen_core::catalog::Catalog;
+use pumpen_core::catalog::{Catalog, CatalogModel};
 use pumpen_core::exercise::Exercise;
+use pumpen_core::exercise_catalog::match_name;
 use pumpen_core::gym::{Gym, order_for_picking};
 use pumpen_core::kinds::{ExerciseKind, Measure};
 use pumpen_core::machine::{
     Identification, Identifier, Machine, Scanned, identify, link_identifier, new_from_name_plate,
+    proposed_name,
 };
 use pumpen_core::person::validate_name;
 use pumpen_core::ports::Repository;
+use pumpen_core::quick::{exercise_from_starter, library_exercise};
 use pumpen_core::record::{RecordId, RecordMeta};
 use pumpen_core::weights::format_kg;
 use pumpen_core::workout::Workout;
 use pumpen_ui::bottom_bar::BarAction;
 use pumpen_ui::camera::VideoView;
 use pumpen_ui::feedback::{Banner, Dialog, DialogAction};
+use pumpen_ui::icon::IconName;
 use pumpen_ui::input::{Choice, FileInput, TextField, reveal_invalid};
 use pumpen_ui::layout::{Page, Stack};
-use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow};
+use pumpen_ui::menu::{Disclosure, MenuGroup, MenuRow, SplitMenuRow};
+use pumpen_ui::sheet::Sheet;
 use pumpen_ui::text::{Button, ButtonVariant, Heading, List, ListItem, Text, TextVariant};
 
 use crate::nav::{IdentifyIntent, Nav, Screen, back, history_back, replace, use_bar};
@@ -115,11 +120,11 @@ enum Step {
     Make,
 }
 
-/// A machine offered for confirmation, with the exercise to create for it when it has none.
+/// A machine offered for confirmation, with the starter exercises of its model when it has none.
 #[derive(Clone)]
 struct Pending {
     machine: Machine,
-    exercise: Option<(String, ExerciseKind)>,
+    starters: &'static [&'static str],
     /// Names shown in the confirm step.
     exercise_names: Vec<String>,
 }
@@ -250,19 +255,37 @@ async fn ensure_exercise(
     Ok(exercise.meta.id)
 }
 
-/// Saves the confirmed machine (and its exercise, when one is to be created).
-async fn save_pending(
-    state: &AppState,
-    pending: Pending,
-    measure: Measure,
-) -> Result<RecordId, String> {
+/// The id of the exercise that counts as the starter called `name`, or of a new one made from
+/// it and saved.
+async fn ensure_starter(state: &AppState, name: &str) -> Result<RecordId, String> {
+    let Some(starter) = match_name(name) else {
+        return ensure_exercise(state, name, ExerciseKind::Machine, Measure::Weight).await;
+    };
+    let repo = state.exercises();
+    let existing = repo.list().await.map_err(store_error)?;
+    if let Some(found) = library_exercise(starter, &existing) {
+        return Ok(found.meta.id.clone());
+    }
+    let exercise = exercise_from_starter(starter, &state.ids, &state.clock);
+    repo.put(&exercise).await.map_err(store_error)?;
+    Ok(exercise.meta.id)
+}
+
+/// Adds `id` unless the list has it.
+fn add_once(list: &mut Vec<RecordId>, id: RecordId) {
+    if !list.contains(&id) {
+        list.push(id);
+    }
+}
+
+/// Saves the confirmed machine (and the exercises of its model, when it has none).
+async fn save_pending(state: &AppState, pending: Pending) -> Result<RecordId, String> {
     let mut machine = pending.machine;
-    if machine.exercises.is_empty()
-        && let Some((name, kind)) = pending.exercise
-    {
-        machine
-            .exercises
-            .push(ensure_exercise(state, &name, kind, measure).await?);
+    if machine.exercises.is_empty() {
+        for name in pending.starters {
+            let id = ensure_starter(state, name).await?;
+            add_once(&mut machine.exercises, id);
+        }
     }
     state
         .repository::<Machine>()
@@ -381,13 +404,13 @@ pub fn View() -> impl IntoView {
                     let names = exercise_names(&state, &draft.machine).await;
                     step.set(Step::Confirm(Box::new(Pending {
                         machine: draft.machine,
-                        exercise: None,
+                        starters: &[],
                         exercise_names: names,
                     })));
                 }
                 Identification::FromCatalog(mut draft) => {
                     apply_wanted_name(&mut draft.machine, wanted_name.as_deref(), &machines, error);
-                    let exercise = draft
+                    let starters = draft
                         .machine
                         .identifiers
                         .iter()
@@ -395,11 +418,11 @@ pub fn View() -> impl IntoView {
                             Identifier::QrText(t) => catalog.find_by_code(t),
                             Identifier::Number(_) => None,
                         })
-                        .map(|m| (m.exercise_name.to_string(), m.exercise_kind));
-                    let names = exercise.iter().map(|(n, _)| n.clone()).collect();
+                        .map_or(&[] as &[_], |m| m.exercises);
+                    let names = starters.iter().map(|n| n.to_string()).collect();
                     step.set(Step::Confirm(Box::new(Pending {
                         machine: draft.machine,
-                        exercise,
+                        starters,
                         exercise_names: names,
                     })));
                 }
@@ -828,8 +851,6 @@ fn ConfirmStep(
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let busy = RwSignal::new(false);
-    let measure = RwSignal::new(0usize);
-    let creates_exercise = pending.machine.exercises.is_empty() && pending.exercise.is_some();
     let machine = &pending.machine;
     let name = machine.name.clone();
     let exercises = if pending.exercise_names.is_empty() {
@@ -850,11 +871,10 @@ fn ConfirmStep(
         }
         busy.set(true);
         error.set(None);
-        let measure = measure_at(measure.get_untracked());
         let state = state.clone();
         let pending = pending.clone();
         leptos::task::spawn_local(async move {
-            match save_pending(&state, pending, measure).await {
+            match save_pending(&state, pending).await {
                 Ok(id) => finish(intent, id),
                 Err(message) => {
                     error.set(Some(message));
@@ -867,14 +887,6 @@ fn ConfirmStep(
         <Heading level=2>{name}</Heading>
         <Text>"Exercise: " {exercises}</Text>
         <Text>"Weights: " {weights}</Text>
-        <Show when=move || creates_exercise>
-            <Text>"Measured by"</Text>
-            <Choice
-                options=Signal::derive(measure_options)
-                selected=Signal::derive(move || Some(measure.get()))
-                on_select=Callback::new(move |i: usize| measure.set(i))
-            />
-        </Show>
         <Text variant=TextVariant::Caption>{codes}</Text>
         <Text>"Save this machine for this gym?"</Text>
         <Button label="Save machine" on_press=save disabled=busy />
@@ -911,6 +923,13 @@ fn LinkStep(
     let name_error = RwSignal::new(String::new());
     let exercise_error = RwSignal::new(String::new());
     let more = RwSignal::new(false);
+    // The model chosen from the list, and the exercises it brought that are still wanted.
+    let chosen_model: RwSignal<Option<&'static CatalogModel>> = RwSignal::new(None);
+    let model_exercises: RwSignal<Vec<&'static str>> = RwSignal::new(Vec::new());
+    let models_open = RwSignal::new(false);
+    let model_query = RwSignal::new(String::new());
+    // The name a model put into the name field; another model may replace it.
+    let proposed = RwSignal::new(String::new());
 
     let load_state = state.clone();
     leptos::task::spawn_local(async move {
@@ -980,8 +999,13 @@ fn LinkStep(
         error.set(None);
         name_error.set(String::new());
         exercise_error.set(String::new());
-        let typed_name = machine_name.get_untracked().trim().to_string();
+        let mut typed_name = machine_name.get_untracked().trim().to_string();
         let all = machines.get_untracked();
+        if typed_name.is_empty()
+            && let Some(chosen) = chosen_model.get_untracked()
+        {
+            typed_name = proposed_name(chosen, &create_gym, &all);
+        }
         if typed_name.is_empty() {
             if maker_text.trim().is_empty() {
                 name_error.set("Type a name, or the maker under More details.".to_string());
@@ -997,29 +1021,34 @@ fn LinkStep(
             }
         }
         let typed = new_exercise.get_untracked();
-        let chosen = picked_exercise
+        let picked = picked_exercise
             .get_untracked()
             .and_then(|i| exercises.get_untracked().get(i).map(|e| e.name.clone()));
-        let catalog = Catalog::builtin();
-        let found = catalog
-            .models_of(maker_text.trim())
+        let found = Catalog::builtin()
+            .models_of(&maker_text)
             .into_iter()
             .find(|m| m.name.eq_ignore_ascii_case(model_text.trim()));
-        let from_catalog = found.map(|m| (m.exercise_name.to_string(), m.exercise_kind));
-        let (exercise_name, kind) = if !typed.trim().is_empty() {
-            (
-                typed,
-                from_catalog.map_or(ExerciseKind::Machine, |(_, k)| k),
-            )
-        } else if let Some(name) = chosen {
-            (name, ExerciseKind::Machine)
-        } else if let Some((name, kind)) = from_catalog {
-            (name, kind)
+        let typed = (!typed.trim().is_empty()).then_some(typed);
+        // A chosen model brings its exercises; what is picked or typed is added. Without one,
+        // the typed or picked exercise counts, else those of the model typed in full.
+        let (mut starters, others) = if chosen_model.get_untracked().is_some() {
+            (model_exercises.get_untracked(), [picked, typed])
         } else {
-            exercise_error.set("Pick an exercise or type a new one.".to_string());
-            reveal_invalid();
-            return;
+            (Vec::new(), [typed.or(picked), None])
         };
+        let others: Vec<String> = others.into_iter().flatten().collect();
+        if starters.is_empty() && others.is_empty() {
+            match found {
+                Some(m) if chosen_model.get_untracked().is_none() => {
+                    starters = m.exercises.to_vec()
+                }
+                _ => {
+                    exercise_error.set("Pick an exercise or type a new one.".to_string());
+                    reveal_invalid();
+                    return;
+                }
+            }
+        }
         if !name_error.with_untracked(String::is_empty) {
             reveal_invalid();
             return;
@@ -1033,7 +1062,14 @@ fn LinkStep(
         let all = machines.get_untracked();
         leptos::task::spawn_local(async move {
             let result: Result<RecordId, String> = async {
-                let exercise = ensure_exercise(&state, &exercise_name, kind, measure_idx).await?;
+                let mut linked = Vec::new();
+                for name in starters {
+                    add_once(&mut linked, ensure_starter(&state, name).await?);
+                }
+                for name in &others {
+                    let id = ensure_exercise(&state, name, ExerciseKind::Machine, measure_idx);
+                    add_once(&mut linked, id.await?);
+                }
                 let mut machine = new_from_name_plate(
                     &gym,
                     &maker_text,
@@ -1043,7 +1079,7 @@ fn LinkStep(
                     &state.ids,
                     &state.clock,
                 );
-                machine.exercises.push(exercise);
+                machine.exercises = linked;
                 let machine = match identifier {
                     Some(identifier) => {
                         link_identifier(&machine, identifier, &all).map_err(|e| e.to_string())?
@@ -1080,14 +1116,73 @@ fn LinkStep(
             .iter()
             .position(|m| m.eq_ignore_ascii_case(current.trim()))
     });
-    let suggestions = Signal::derive(move || {
-        let maker_text = maker.get();
-        let query = model.get();
-        Catalog::builtin()
-            .search_models(maker_text.trim(), query.trim())
-            .into_iter()
-            .map(|m| m.name.to_string())
-            .collect::<Vec<_>>()
+    let has_models = move || !Catalog::builtin().models_of(&maker.get()).is_empty();
+    let forget_model = move || {
+        chosen_model.set(None);
+        model_exercises.set(Vec::new());
+    };
+    let set_maker = move |name: String| {
+        if chosen_model
+            .get_untracked()
+            .is_some_and(|m| !m.maker.eq_ignore_ascii_case(name.trim()))
+        {
+            forget_model();
+            model.set(String::new());
+            if machine_name.get_untracked() == proposed.get_untracked() {
+                machine_name.set(String::new());
+            }
+        }
+        maker.set(name);
+        name_error.set(String::new());
+    };
+    let name_gym = gym.clone();
+    let choose_model = Callback::new(move |chosen: &'static CatalogModel| {
+        let name = machines.with_untracked(|all| proposed_name(chosen, &name_gym, all));
+        let current = machine_name.get_untracked();
+        if current.trim().is_empty() || current == proposed.get_untracked() {
+            proposed.set(name.clone());
+            machine_name.set(name);
+        }
+        chosen_model.set(Some(chosen));
+        model.set(chosen.name.to_string());
+        model_exercises.set(chosen.exercises.to_vec());
+        picked_exercise.set(None);
+        name_error.set(String::new());
+        exercise_error.set(String::new());
+        models_open.set(false);
+    });
+    let model_list = move || {
+        let found = Catalog::builtin().search_models(&maker.get(), &model_query.get());
+        if found.is_empty() {
+            return view! { <Text>"No model found. Close the list and type it yourself."</Text> }
+                .into_any();
+        }
+        found
+            .chunk_by(|a, b| a.line == b.line)
+            .map(|group| {
+                let rows = group
+                    .iter()
+                    .map(|&found| {
+                        // The builtin catalog lives as long as the app.
+                        let found: &'static CatalogModel = found;
+                        view! {
+                            <MenuRow
+                                title=found.name
+                                detail=found.exercises.join(", ")
+                                chevron=false
+                                on_press=Callback::new(move |()| choose_model.run(found))
+                            />
+                        }
+                    })
+                    .collect_view();
+                view! { <MenuGroup header=group[0].line.to_string()>{rows}</MenuGroup> }
+            })
+            .collect_view()
+            .into_any()
+    };
+    let open_models = Callback::new(move |()| {
+        model_query.set(String::new());
+        models_open.set(true);
     });
     let exercise_names = Signal::derive(move || {
         exercises
@@ -1112,22 +1207,6 @@ fn LinkStep(
             })
             .collect_view()
     };
-    let suggestion_items = move || {
-        suggestions
-            .get()
-            .into_iter()
-            .map(|name| {
-                let shown = name.clone();
-                view! {
-                    <ListItem
-                        title=shown
-                        on_press=Callback::new(move |()| model.set(name.clone()))
-                    />
-                }
-            })
-            .collect_view()
-    };
-
     let link_actions = move || {
         vec![
             DialogAction::new(
@@ -1154,30 +1233,21 @@ fn LinkStep(
     let show_choices = move || loaded.get() && !without_code && has_machines() && !make_new.get();
     let details = move || {
         view! {
-            <Choice
-                options=maker_options.clone()
-                selected=maker_selected
-                on_select=Callback::new(move |i: usize| {
-                    if let Some(m) = Catalog::builtin().makers().get(i) {
-                        maker.set((*m).to_string());
-                        name_error.set(String::new());
-                    }
-                })
-            />
             <TextField
                 label="Maker"
                 value=maker
-                on_input=Callback::new(move |v| {
-                    maker.set(v);
-                    name_error.set(String::new());
-                })
+                on_input=Callback::new(set_maker)
             />
             <TextField
                 label="Model (optional)"
                 value=model
-                on_input=Callback::new(move |v| model.set(v))
+                on_input=Callback::new(move |v: String| {
+                    if chosen_model.get_untracked().is_some_and(|m| m.name != v) {
+                        forget_model();
+                    }
+                    model.set(v);
+                })
             />
-            <List>{suggestion_items}</List>
             <Text>"Measured by"</Text>
             <Choice
                 options=Signal::derive(measure_options)
@@ -1190,6 +1260,44 @@ fn LinkStep(
     let form = move || {
         view! {
             <Heading level=2>"Make a new machine"</Heading>
+            <Text>"Maker"</Text>
+            <Choice
+                options=maker_options.clone()
+                selected=maker_selected
+                on_select=Callback::new(move |i: usize| {
+                    if let Some(m) = Catalog::builtin().makers().get(i) {
+                        set_maker((*m).to_string());
+                        open_models.run(());
+                    }
+                })
+            />
+            {move || match chosen_model.get() {
+                Some(chosen) => {
+                    view! {
+                        <MenuGroup header="Model">
+                            <MenuRow
+                                title=chosen.name
+                                value=Signal::stored("Change".to_string())
+                                on_press=open_models
+                            />
+                        </MenuGroup>
+                    }
+                        .into_any()
+                }
+                None => {
+                    has_models()
+                        .then(|| {
+                            view! {
+                                <Button
+                                    label="Choose a model"
+                                    variant=ButtonVariant::Tonal
+                                    on_press=open_models
+                                />
+                            }
+                        })
+                        .into_any()
+                }
+            }}
             <TextField
                 label="Name"
                 value=machine_name
@@ -1199,12 +1307,41 @@ fn LinkStep(
                 })
                 error=name_error
             />
-            <Text>"Exercise"</Text>
+            {move || {
+                let names = model_exercises.get();
+                (!names.is_empty())
+                    .then(|| {
+                        let rows = names
+                            .into_iter()
+                            .map(|name| {
+                                view! {
+                                    <SplitMenuRow
+                                        title=name
+                                        icon=IconName::Dumbbell
+                                        value=Signal::stored(String::new())
+                                        on_press=Callback::new(|()| {})
+                                        side_icon=IconName::Trash
+                                        side_label=format!("Remove {name}")
+                                        on_side=Callback::new(move |()| {
+                                            model_exercises.update(|l| l.retain(|n| *n != name));
+                                        })
+                                    />
+                                }
+                            })
+                            .collect_view();
+                        view! { <MenuGroup header="Exercises of the model">{rows}</MenuGroup> }
+                    })
+            }}
+            <Text>
+                {move || {
+                    if chosen_model.get().is_some() { "Add an exercise" } else { "Exercise" }
+                }}
+            </Text>
             <Choice
                 options=exercise_names
                 selected=picked_exercise
                 on_select=Callback::new(move |i: usize| {
-                    picked_exercise.set(Some(i));
+                    picked_exercise.update(|p| *p = (*p != Some(i)).then_some(i));
                     exercise_error.set(String::new());
                 })
             />
@@ -1250,6 +1387,19 @@ fn LinkStep(
         <Show when=move || show_form() && !pick_existing.get()>{form()}</Show>
         <Show when=move || !pick_existing.get()>
             <Button label="Cancel" variant=ButtonVariant::Plain on_press=on_cancel />
+        </Show>
+        <Show when=move || models_open.get()>
+            <Sheet title="Models" on_close=Callback::new(move |()| models_open.set(false))>
+                <Stack>
+                    <TextField
+                        label="Search models"
+                        value=model_query
+                        on_input=Callback::new(move |v| model_query.set(v))
+                        enterkeyhint="search"
+                    />
+                    {model_list}
+                </Stack>
+            </Sheet>
         </Show>
         <Show when=move || asking.with(Option::is_some)>
             <Dialog title="Link this code to the machine?" actions=link_actions()>

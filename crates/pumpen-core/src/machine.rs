@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Catalog, CatalogKind, CatalogModel};
+use crate::exercise_catalog::match_name;
 use crate::kinds::{ExerciseKind, MachineType};
 use crate::ports::{Clock, IdSource};
 use crate::record::{Record, RecordId, RecordMeta, stores};
@@ -189,21 +190,48 @@ fn catalog_weights(model: &CatalogModel) -> WeightList {
             .ok()
         })
         .unwrap_or_else(|| {
-            default_weights(None, Some(model.machine_type), Some(model.exercise_kind))
+            let kind = model.exercises.first().and_then(|n| match_name(n));
+            default_weights(None, Some(model.machine_type), kind.map(|s| s.kind))
         })
+}
+
+/// `name`, or `name 2`, `name 3`, ... when a live machine of `gym` has the name already
+/// (ignoring case).
+pub fn free_name(name: &str, gym: &RecordId, machines: &[Machine]) -> String {
+    let taken = |candidate: &str| {
+        let candidate = candidate.to_lowercase();
+        machines.iter().any(|m| {
+            !m.meta.is_deleted() && &m.gym == gym && m.name.trim().to_lowercase() == candidate
+        })
+    };
+    if !taken(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|n| format!("{name} {n}"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// The name proposed for a machine of `model`: its main exercise, free in `gym`. Maker and model
+/// are shown as the second line.
+pub fn proposed_name(model: &CatalogModel, gym: &RecordId, machines: &[Machine]) -> String {
+    let main = model.exercises.first().copied().unwrap_or(model.name);
+    free_name(main, gym, machines)
 }
 
 fn from_catalog_model(
     gym: &RecordId,
     model: &CatalogModel,
     identifiers: Vec<Identifier>,
+    machines: &[Machine],
     ids: &dyn IdSource,
     clock: &dyn Clock,
 ) -> Machine {
     Machine {
         meta: RecordMeta::new(ids.new_id(), clock.now()),
         gym: gym.clone(),
-        name: format!("{} {}", model.maker, model.name),
+        name: proposed_name(model, gym, machines),
         maker: Some(model.maker.to_string()),
         model: Some(model.name.to_string()),
         machine_type: model.machine_type,
@@ -272,7 +300,7 @@ pub fn identify(
         return Identification::CopyFromOtherGym(MachineDraft { machine });
     }
     if let Some(model) = catalog.find_by_code(text) {
-        let machine = from_catalog_model(active_gym, model, vec![identifier], ids, clock);
+        let machine = from_catalog_model(active_gym, model, vec![identifier], machines, ids, clock);
         return Identification::FromCatalog(MachineDraft { machine });
     }
     Identification::LinkOnce
@@ -310,8 +338,9 @@ pub fn unlink_identifier(machine: &Machine, identifier: &Identifier) -> Machine 
     out
 }
 
-/// A new machine from the name plate, named `name`, or `"Maker Model"` when `name` is empty
-/// (the maker alone when the model is empty, which stores `model: None`). An empty maker stores
+/// A new machine from the name plate, named `name`. When `name` is empty it is the main exercise
+/// of the catalog model, else `"Maker Model"` (the maker alone when the model is empty, which
+/// stores `model: None`). An empty maker stores
 /// `maker: None`; the caller then has to give a name. Type, kind and weights come from
 /// the catalog model when it exists, else from `default_weights`.
 pub fn new_from_name_plate(
@@ -347,6 +376,8 @@ pub fn new_from_name_plate(
         gym: gym.clone(),
         name: if !name.is_empty() {
             name.to_string()
+        } else if let Some(main) = found.and_then(|m| m.exercises.first()) {
+            (*main).to_string()
         } else {
             format!("{maker} {model}").trim().to_string()
         },
@@ -433,10 +464,10 @@ mod tests {
             vec!["Test"],
             vec![CatalogModel {
                 maker: "Test",
+                line: "Line",
                 name: "Press",
                 machine_type: MachineType::PlateLoaded,
-                exercise_kind: ExerciseKind::Machine,
-                exercise_name: "Press",
+                exercises: &["Chest press"],
                 weights: Some(CatalogWeights {
                     start_g: 7_000,
                     step_g: 3_000,
@@ -548,7 +579,7 @@ mod tests {
         };
         let m = d.machine;
         assert_eq!(m.gym, RecordId::new(GYM_A));
-        assert_eq!(m.name, "Test Press");
+        assert_eq!(m.name, "Chest press");
         assert_eq!(m.machine_type, MachineType::PlateLoaded);
         assert_eq!(
             m.weights
@@ -615,6 +646,29 @@ mod tests {
     fn unlink_of_an_unknown_identifier_changes_nothing() {
         let m = machine("m1", GYM_A, vec![qr("X1")]);
         assert_eq!(unlink_identifier(&m, &qr("nope")), m);
+    }
+
+    #[test]
+    fn a_model_proposes_its_main_exercise_as_a_free_name() {
+        let c = Catalog::builtin();
+        let dual = c.search_models("Technogym", "700 dual abductor")[0];
+        assert_eq!(dual.exercises, ["Hip abduction", "Hip adduction"]);
+        let gym = RecordId::new(GYM_A);
+        assert_eq!(proposed_name(dual, &gym, &[]), "Hip abduction");
+        let mut taken = machine("m1", GYM_A, vec![]);
+        taken.name = "hip Abduction".into();
+        assert_eq!(proposed_name(dual, &gym, &[taken]), "Hip abduction 2");
+    }
+
+    #[test]
+    fn a_machine_saved_before_the_models_loads_unchanged() {
+        let json = r#"{"id":"m1","updated_at":1,"gym":"g","name":"Technogym Selection 700",
+            "maker":"Technogym","model":"Selection 700","machine_type":"other",
+            "exercises":["e1"],"identifiers":[],"weights":[5000,10000]}"#;
+        let m: Machine = serde_json::from_str(json).unwrap();
+        assert_eq!(m.name, "Technogym Selection 700");
+        assert_eq!(m.exercises, vec![RecordId::new("e1")]);
+        assert_eq!(m.machine_type, MachineType::Other);
     }
 
     #[test]
