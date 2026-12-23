@@ -138,6 +138,8 @@ pub const CSS: &str = r##"
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--pu-gap-s);
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--pu-text-caption);
   line-height: var(--pu-leading-caption);
   color: var(--pu-muted);

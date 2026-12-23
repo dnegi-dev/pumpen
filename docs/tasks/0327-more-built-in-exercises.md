@@ -154,4 +154,8 @@ Nearly every exercise of a normal gym is in the list, and it is found by its Ger
 
 ## Deviations
 
-none
+- "The badge color of the other leg muscles": there is none. A badge's color comes from the exercise name, not from the muscle, so nothing was added for it.
+- Order inside a group: own exercises that are no built-in one come first, by name, then everything in the order of `STARTERS` (the 42 old ones, then table 1 as listed). Before, a group was sorted by name. So a common new exercise such as Pec fly is behind "Show all".
+- An own exercise that counts as a built-in one is also found by that exercise's name and search words: an own "Beinpresse" is found by "leg press".
+- The search on the Exercises screen follows the same rules as the sheet.
+- `MenuRow`'s second line now breaks long words.
