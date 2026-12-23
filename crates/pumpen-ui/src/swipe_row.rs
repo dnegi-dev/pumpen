@@ -92,6 +92,11 @@ pub const CSS: &str = r##"
   outline: 3px solid var(--pu-outline);
   outline-offset: 2px;
 }
+.pu-menu-rows .pu-swipe,
+.pu-menu-rows .pu-swipe-front,
+.pu-menu-rows .pu-swipe-back {
+  border-radius: 0;
+}
 .pu-menu-rows > .pu-swipe + .pu-swipe > .pu-swipe-front {
   box-shadow: inset 0 1px 0 var(--pu-border);
 }

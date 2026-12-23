@@ -33,7 +33,7 @@ use pumpen_ui::text::{Button, ButtonVariant};
 use super::identify::set_next_gym;
 use super::reminder::ReminderBanner;
 use super::start::{begin, group_in_order, machines_for, preselect_plan};
-use super::summary::weight_list;
+use super::summary::{minutes_text, weight_list};
 use super::trends::local_day;
 use crate::nav::{Screen, navigate, open_tab};
 use crate::pwa;
@@ -604,8 +604,9 @@ pub fn View() -> impl IntoView {
                     .and_then(|w| w.plan.as_ref())
                     .and_then(|p| data.plan(p))
                     .map_or_else(|| "Workout".to_string(), |p| p.name.clone());
-                let minutes = workout.map(|w| (clock.now().0 - w.started_at.0).max(0) / 60_000);
-                let foot = minutes.map_or_else(String::new, |m| format!("{m}\u{a0}min"));
+                let foot = workout.map_or_else(String::new, |w| {
+                    minutes_text(clock.now().0 - w.started_at.0)
+                });
                 ("You are in the middle of", name, Vec::new(), foot)
             }
             Proposal::Plan(id) => {
